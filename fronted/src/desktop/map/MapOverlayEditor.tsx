@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { MAP_OVERLAY_MAX_LENGTH, MAP_SIZE, type MapPoint } from '@dhgc/shared/desktop'
 import { clamp } from './map-geometry'
 
@@ -35,18 +35,25 @@ function encodeOverlay(image: HTMLImageElement, frame: ReturnType<typeof imageFr
   throw new Error('图片压缩后仍然过大，请换一张图片')
 }
 
-export default function MapOverlayEditor({ overlay, onApply, onClose }: {
+export default function MapOverlayEditor({ overlay, onApply, onOpen }: {
   overlay?: string | null
   onApply(image: string | null): boolean
-  onClose(): void
+  onOpen(): void
 }) {
+  const container = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const upload = useRef({ request: 0, url: '' })
   const drag = useRef<{ pointer: number; x: number; y: number; center: MapPoint } | null>(null)
   const heading = useId()
+  const menuId = useId()
   const hint = useId()
   const grid = useId()
   const [image, setImage] = useState<HTMLImageElement | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [center, setCenter] = useState<MapPoint>(CENTER)
   const [loading, setLoading] = useState(false)
@@ -54,16 +61,49 @@ export default function MapOverlayEditor({ overlay, onApply, onClose }: {
   const frame = image && imageFrame(image, zoom, center)
   const position: MapPoint = frame ? [frame.x + frame.width / 2, frame.y + frame.height / 2] : CENTER
 
+  const closeMenu = useCallback(() => {
+    upload.current.request++
+    setMenuOpen(false)
+    setDragOver(false)
+    setLoading(false)
+    setError('')
+  }, [])
+
   useEffect(() => {
-    const element = dialog.current
+    if (!menuOpen) return
+    const closeOutside = (event: PointerEvent) => {
+      if (!container.current?.contains(event.target as Node)) closeMenu()
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [menuOpen, closeMenu])
+
+  useEffect(() => {
     const pending = upload.current
-    element?.showModal()
     return () => {
-      element?.close()
       pending.request++
       if (pending.url) URL.revokeObjectURL(pending.url)
     }
   }, [])
+
+  useEffect(() => {
+    const element = dialog.current
+    if (!editorOpen || !element) return
+    element.showModal()
+    return () => element.close()
+  }, [editorOpen])
+
+  function closeEditor() {
+    dialog.current?.close()
+    trigger.current?.focus()
+    setEditorOpen(false)
+    setImage(null)
+    setError('')
+    drag.current = null
+    const pending = upload.current
+    if (pending.url) URL.revokeObjectURL(pending.url)
+    pending.url = ''
+  }
 
   async function load(file?: File) {
     if (!file) return
@@ -87,6 +127,8 @@ export default function MapOverlayEditor({ overlay, onApply, onClose }: {
       setImage(decoded)
       setZoom(1)
       setCenter(CENTER)
+      setMenuOpen(false)
+      setEditorOpen(true)
     } catch {
       if (current === pending.request) setError('无法读取图片，请换一张图片')
     } finally {
@@ -103,87 +145,126 @@ export default function MapOverlayEditor({ overlay, onApply, onClose }: {
   function apply() {
     if (!image || !frame) return
     try {
-      if (!onApply(encodeOverlay(image, frame))) setError('暂时无法保存，请查看地图的同步状态')
+      if (onApply(encodeOverlay(image, frame))) closeEditor()
+      else setError('暂时无法保存，请查看地图的同步状态')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '无法裁剪图片')
     }
   }
 
   return (
-    <dialog ref={dialog} className="room-map-overlay-editor" aria-labelledby={heading} onCancel={event => {
+    <div ref={container} className="room-map-overlay" onKeyDown={event => {
+      if (!menuOpen || event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
-      onClose()
+      closeMenu()
+      trigger.current?.focus()
     }}>
-      <h3 id={heading}>覆盖地图</h3>
-      <label className="room-map-overlay-file">
-        上传地图图片
-        <input type="file" accept="image/*" onChange={event => {
-          void load(event.target.files?.[0])
-          event.target.value = ''
-        }} />
-      </label>
-      {(image || overlay) && (
-        <>
-          <p id={hint}>{image ? `拖动图片调整裁剪位置，或用方向键移动。仅保留 ${MAP_SIZE} × ${MAP_SIZE} 格内的部分。` : '当前覆盖图'}</p>
-          <svg
-            className={`room-map-overlay-preview ${image ? 'is-editable' : ''}`}
-            viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`}
-            aria-label="覆盖图裁剪预览"
-            aria-describedby={hint}
-            tabIndex={image ? 0 : undefined}
-            onKeyDown={event => {
-              const offsets: Record<string, MapPoint> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
-              const offset = offsets[event.key]
-              if (!offset || !image) return
+      <button ref={trigger} type="button" className="room-map-btn" aria-expanded={menuOpen}
+        aria-controls={menuId} onClick={() => {
+          if (menuOpen) closeMenu()
+          else {
+            onOpen()
+            setMenuOpen(true)
+          }
+        }}>覆盖地图</button>
+      {menuOpen && (
+        <div id={menuId} className="room-map-overlay-menu" role="group" aria-label="覆盖地图上传">
+          <input ref={fileInput} type="file" accept="image/*" aria-label="上传地图图片" hidden onChange={event => {
+            void load(event.target.files?.[0])
+            event.target.value = ''
+          }} />
+          <button type="button" className={`room-map-overlay-drop ${dragOver ? 'is-over' : ''}`}
+            onClick={() => fileInput.current?.click()}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
               event.preventDefault()
-              setCenter([position[0] + offset[0], position[1] + offset[1]])
+              event.dataTransfer.dropEffect = 'copy'
+              setDragOver(true)
             }}
-            onPointerDown={event => {
-              if (!image || event.button !== 0 || drag.current) return
-              event.currentTarget.setPointerCapture(event.pointerId)
-              drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, center: position }
+            onDragLeave={() => setDragOver(false)}
+            onDrop={event => {
+              event.preventDefault()
+              setDragOver(false)
+              void load(event.dataTransfer.files[0])
             }}
-            onPointerMove={event => {
-              const active = drag.current
-              if (!active || active.pointer !== event.pointerId) return
-              const scale = MAP_SIZE / event.currentTarget.getBoundingClientRect().width
-              setCenter([
-                active.center[0] + (event.clientX - active.x) * scale,
-                active.center[1] + (event.clientY - active.y) * scale,
-              ])
-            }}
-            onLostPointerCapture={() => { drag.current = null }}
-          >
-            <defs>
-              <pattern id={grid} width="1" height="1" patternUnits="userSpaceOnUse">
-                <path d="M 1 0 H 0 V 1" fill="none" stroke="#B8B8AE" strokeWidth=".04" />
-              </pattern>
-            </defs>
-            {image && frame
-              ? <image href={image.src} {...frame} />
-              : <image href={overlay ?? undefined} width={MAP_SIZE} height={MAP_SIZE} />}
-            <rect width={MAP_SIZE} height={MAP_SIZE} fill={`url(#${grid})`} />
-          </svg>
-        </>
+          >拖入地图图片，或点击上传</button>
+          {overlay && <button type="button" className="room-map-btn" disabled={loading} onClick={() => {
+            closeMenu()
+            setEditorOpen(true)
+          }}>查看当前覆盖图</button>}
+          {loading && <p role="status">正在读取图片…</p>}
+          {error && <p role="alert" className="room-map-notice-text">{error}</p>}
+        </div>
       )}
-      {image && (
-        <label className="room-map-overlay-zoom">
-          <span>缩放</span>
-          <input type="range" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={zoom}
-            aria-valuetext={`${Math.round(zoom * 100)}%`} onChange={event => changeZoom(event.target.valueAsNumber)} />
-          <output>{Math.round(zoom * 100)}%</output>
-        </label>
-      )}
-      {loading && <p role="status">正在读取图片…</p>}
-      {error && <p role="alert" className="room-map-notice-text">{error}</p>}
-      <div className="room-map-overlay-actions">
-        {overlay && <button type="button" className="room-map-btn" disabled={loading} onClick={() => {
-          if (!onApply(null)) setError('暂时无法移除覆盖图，请查看地图的同步状态')
-        }}>移除覆盖图</button>}
-        <button type="button" className="room-map-btn" onClick={onClose}>取消</button>
-        <button type="button" className="room-map-btn is-active" disabled={!image || loading} onClick={apply}>应用裁剪</button>
-      </div>
-    </dialog>
+      {editorOpen && <dialog ref={dialog} className="room-map-overlay-editor" aria-labelledby={heading} onCancel={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        closeEditor()
+      }}>
+        <h3 id={heading}>覆盖地图</h3>
+        {(image || overlay) && (
+          <>
+            <p id={hint}>{image ? `拖动图片调整裁剪位置，或用方向键移动。仅保留 ${MAP_SIZE} × ${MAP_SIZE} 格内的部分。` : '当前覆盖图'}</p>
+            <svg
+              className={`room-map-overlay-preview ${image ? 'is-editable' : ''}`}
+              viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`}
+              aria-label="覆盖图裁剪预览"
+              aria-describedby={hint}
+              tabIndex={image ? 0 : undefined}
+              onKeyDown={event => {
+                const offsets: Record<string, MapPoint> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+                const offset = offsets[event.key]
+                if (!offset || !image) return
+                event.preventDefault()
+                setCenter([position[0] + offset[0], position[1] + offset[1]])
+              }}
+              onPointerDown={event => {
+                if (!image || event.button !== 0 || drag.current) return
+                event.currentTarget.setPointerCapture(event.pointerId)
+                drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, center: position }
+              }}
+              onPointerMove={event => {
+                const active = drag.current
+                if (!active || active.pointer !== event.pointerId) return
+                const scale = MAP_SIZE / event.currentTarget.getBoundingClientRect().width
+                setCenter([
+                  active.center[0] + (event.clientX - active.x) * scale,
+                  active.center[1] + (event.clientY - active.y) * scale,
+                ])
+              }}
+              onLostPointerCapture={() => { drag.current = null }}
+            >
+              <defs>
+                <pattern id={grid} width="1" height="1" patternUnits="userSpaceOnUse">
+                  <path d="M 1 0 H 0 V 1" fill="none" stroke="#B8B8AE" strokeWidth=".04" />
+                </pattern>
+              </defs>
+              {image && frame
+                ? <image href={image.src} {...frame} />
+                : <image href={overlay ?? undefined} width={MAP_SIZE} height={MAP_SIZE} />}
+              <rect width={MAP_SIZE} height={MAP_SIZE} fill={`url(#${grid})`} />
+            </svg>
+          </>
+        )}
+        {image && (
+          <label className="room-map-overlay-zoom">
+            <span>缩放</span>
+            <input type="range" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={zoom}
+              aria-valuetext={`${Math.round(zoom * 100)}%`} onChange={event => changeZoom(event.target.valueAsNumber)} />
+            <output>{Math.round(zoom * 100)}%</output>
+          </label>
+        )}
+        {error && <p role="alert" className="room-map-notice-text">{error}</p>}
+        <div className="room-map-overlay-actions">
+          {overlay && !image && <button type="button" className="room-map-btn" onClick={() => {
+            if (onApply(null)) closeEditor()
+            else setError('暂时无法移除覆盖图，请查看地图的同步状态')
+          }}>移除覆盖图</button>}
+          <button type="button" className="room-map-btn" onClick={closeEditor}>{image ? '取消' : '关闭'}</button>
+          {image && <button type="button" className="room-map-btn is-active" onClick={apply}>应用裁剪</button>}
+        </div>
+      </dialog>}
+    </div>
   )
 }

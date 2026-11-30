@@ -354,7 +354,6 @@ export default function MapPanel({
   }, [addMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
   const [shape, setShape] = useState<MapShape>('rectangle')
-  const [editingOverlay, setEditingOverlay] = useState(false)
   const [image, setImage] = useState<typeof MAP_IMAGES[number]>('bard')
   const [color, setColor] = useState('#111111')
   const [width, setWidth] = useState(WIDTHS[1])
@@ -599,7 +598,10 @@ export default function MapPanel({
       })
     } else if (!cancelled && active.type === 'shape') {
       const points = shapePoints(active.shape, active.from, mapPoint(pointAt(event)))
-      if (points.length) submit({ type: 'map.stroke.add', stroke: { ...active.stroke, points } })
+      if (points.length) {
+        submit({ type: 'map.stroke.add', stroke: { ...active.stroke, points } })
+        setTool('pen')
+      }
     } else if (!cancelled && active.type === 'token') {
       const [x, y] = dragPosition(active, pointAt(event)).map(Math.round)
       if (x !== active.origin[0] || y !== active.origin[1]) {
@@ -752,12 +754,11 @@ export default function MapPanel({
           </div>
         </div>
 
-        <button type="button" className="room-map-btn" aria-haspopup="dialog" onClick={() => {
-          setAddMenuOpen(false)
-          setEditingOverlay(true)
-        }}>
-          覆盖地图
-        </button>
+        <MapOverlayEditor
+          overlay={projected.overlay}
+          onOpen={() => setAddMenuOpen(false)}
+          onApply={image => submit({ type: 'map.overlay.set', image })}
+        />
 
         {/* 新增 Token 选项 */}
         <div className="room-map-add" ref={addMenu} onKeyDown={event => {
@@ -1028,15 +1029,6 @@ export default function MapPanel({
           />
         </div>
       )}
-      {editingOverlay && <MapOverlayEditor
-        overlay={projected.overlay}
-        onClose={() => setEditingOverlay(false)}
-        onApply={image => {
-          if (!submit({ type: 'map.overlay.set', image })) return false
-          setEditingOverlay(false)
-          return true
-        }}
-      />}
     </dialog>
   )
 }
