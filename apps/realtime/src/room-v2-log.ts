@@ -24,6 +24,7 @@ export function roomActionText(command: MutationCommand, event: RoomEvent, delet
     case 'clock.deleted': return `已删除倒计时【${deletedClockName ?? event.id}】`
     case 'dice.rolled': return `掷骰 ${event.roll.normalized_formula}`
     case 'dice.historyCleared': return '已清空掷骰记录'
+    case 'map.overlay.changed': return event.image ? '应用地图覆盖图' : '移除地图覆盖图'
     case 'map.token.changed': return `${command.type === 'map.token.create' ? '新增' : '更新'} Token【${event.token.name}】`
     case 'map.token.deleted': return '已删除 Token'
     case 'map.stroke.added': return '添加地图笔迹'

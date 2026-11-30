@@ -2,8 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEv
 import { MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
-import { clamp, mapPoint, simplifyStroke, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell } from './map-geometry'
+import { clamp, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
 import AvatarUpload from './AvatarUpload'
+import MapOverlayEditor from './MapOverlayEditor'
 import TokenIcon from './token-icons'
 import RangeControl from './RangeControl'
 import './map.css'
@@ -41,11 +42,12 @@ const TOOLS = [
 ] as const
 
 type View = typeof DEFAULT_VIEW
-type Tool = typeof TOOLS[number][0] | 'place'
+type Tool = typeof TOOLS[number][0] | 'place' | 'shape'
 type StrokeStatus = 'drawing' | 'confirmed' | 'pending' | 'failed' | 'erasing'
 type Gesture =
   | { type: 'pan'; pointer: number; from: MapPoint; view: View }
   | { type: 'pen'; pointer: number; stroke: MapStroke }
+  | { type: 'shape'; pointer: number; stroke: MapStroke; from: MapPoint; shape: MapShape }
   | { type: 'token'; pointer: number; from: MapPoint; offset: MapPoint; id: string; origin: MapPoint }
 
 function moveView(view: View): View {
@@ -65,8 +67,12 @@ function projectMap(map: RoomMap, pending: PendingOperation[]) {
   const strokes = new Map(map.strokes.map(item => [item.id, { stroke: item, status: 'confirmed' as StrokeStatus }]))
   const pendingTokens = new Set<string>()
   const erased = new Set<string>()
+  let overlay = map.overlay
   for (const { command } of pending) {
     switch (command.type) {
+      case 'map.overlay.set':
+        overlay = command.image
+        break
       case 'map.token.create':
         tokens.set(command.token.id, command.token)
         pendingTokens.add(command.token.id)
@@ -93,7 +99,7 @@ function projectMap(map: RoomMap, pending: PendingOperation[]) {
       }
     }
   }
-  return { tokens, strokes, pendingTokens, erased }
+  return { tokens, strokes, pendingTokens, erased, overlay }
 }
 
 const Stroke = memo(function Stroke({
@@ -347,6 +353,8 @@ export default function MapPanel({
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [addMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
+  const [shape, setShape] = useState<MapShape>('rectangle')
+  const [editingOverlay, setEditingOverlay] = useState(false)
   const [image, setImage] = useState<typeof MAP_IMAGES[number]>('bard')
   const [color, setColor] = useState('#111111')
   const [width, setWidth] = useState(WIDTHS[1])
@@ -496,6 +504,11 @@ export default function MapPanel({
       const stroke = { id: crypto.randomUUID(), color, width, points: [mapPoint(point)] }
       gesture.current = { type: 'pen', pointer: event.pointerId, stroke }
       setDraft(stroke)
+    } else if (tool === 'shape') {
+      gesture.current = {
+        type: 'shape', pointer: event.pointerId, shape, from: mapPoint(point),
+        stroke: { id: crypto.randomUUID(), color, width, points: [] },
+      }
     } else {
       const node = target.closest('[data-token-id]')
       const id = node?.getAttribute('data-token-id') ?? ''
@@ -563,6 +576,9 @@ export default function MapPanel({
     } else if (active.type === 'pen') {
       appendPoints(active, event)
       setDraft({ ...active.stroke, points: [...active.stroke.points] })
+    } else if (active.type === 'shape') {
+      const points = shapePoints(active.shape, active.from, mapPoint(point))
+      setDraft(points.length ? { ...active.stroke, points } : null)
     } else {
       const [x, y] = dragPosition(active, point)
       setDragged({ id: active.id, position: [x + active.offset[0], y + active.offset[1]], anchor: [x, y] })
@@ -581,6 +597,9 @@ export default function MapPanel({
         type: 'map.stroke.add',
         stroke: { ...active.stroke, points: simplifyStroke(active.stroke.points, active.stroke.width) },
       })
+    } else if (!cancelled && active.type === 'shape') {
+      const points = shapePoints(active.shape, active.from, mapPoint(pointAt(event)))
+      if (points.length) submit({ type: 'map.stroke.add', stroke: { ...active.stroke, points } })
     } else if (!cancelled && active.type === 'token') {
       const [x, y] = dragPosition(active, pointAt(event)).map(Math.round)
       if (x !== active.origin[0] || y !== active.origin[1]) {
@@ -612,7 +631,7 @@ export default function MapPanel({
       <header className="room-map-header">
         <div className="room-map-header-left">
           <h2 id="room-map-heading">房间地图</h2>
-          <p className="room-map-header-hint">右键移动 左键选中 滚轮缩放</p>
+          <p className="room-map-header-hint">{tool === 'shape' ? '按住左键拖动绘制图形' : '右键移动 左键选中 滚轮缩放'}</p>
         </div>
         <div className="room-map-status-bar">
           <p className="room-map-status" role="status">
@@ -679,7 +698,7 @@ export default function MapPanel({
                   aria-label={`选择颜色 ${c}`}
                   onClick={() => {
                     setColor(c)
-                    setTool('pen')
+                    setTool(current => current === 'shape' ? current : 'pen')
                   }}
                 />
               ))}
@@ -690,7 +709,7 @@ export default function MapPanel({
                   value={color}
                   onChange={event => {
                     setColor(event.target.value)
-                    setTool('pen')
+                    setTool(current => current === 'shape' ? current : 'pen')
                   }}
                 />
               </label>
@@ -708,7 +727,7 @@ export default function MapPanel({
                   aria-pressed={width === val}
                   onClick={() => {
                     setWidth(val)
-                    setTool('pen')
+                    setTool(current => current === 'shape' ? current : 'pen')
                   }}
                   title={['细 (0.08)', '中 (0.16)', '粗 (0.32)'][idx]}
                 >
@@ -717,8 +736,28 @@ export default function MapPanel({
                 </button>
               ))}
             </div>
+            <select
+              aria-label="绘制图形"
+              className={`room-map-btn ${tool === 'shape' ? 'is-active' : ''}`}
+              value={tool === 'shape' ? shape : ''}
+              onChange={event => {
+                const value = event.target.value
+                if (value) setShape(value as MapShape)
+                setTool(value ? 'shape' : 'pen')
+              }}
+            >
+              <option value="">图形</option>
+              {Object.entries(MAP_SHAPES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
           </div>
         </div>
+
+        <button type="button" className="room-map-btn" aria-haspopup="dialog" onClick={() => {
+          setAddMenuOpen(false)
+          setEditingOverlay(true)
+        }}>
+          覆盖地图
+        </button>
 
         {/* 新增 Token 选项 */}
         <div className="room-map-add" ref={addMenu} onKeyDown={event => {
@@ -806,6 +845,9 @@ export default function MapPanel({
 
           {/* 地图背景与多级网格 */}
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="#F9F9F6" />
+          {projected.overlay && (
+            <image className="room-map-overlay-image" href={projected.overlay} width={MAP_SIZE} height={MAP_SIZE} pointerEvents="none" />
+          )}
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="#111111" strokeWidth=".1" />
@@ -986,6 +1028,15 @@ export default function MapPanel({
           />
         </div>
       )}
+      {editingOverlay && <MapOverlayEditor
+        overlay={projected.overlay}
+        onClose={() => setEditingOverlay(false)}
+        onApply={image => {
+          if (!submit({ type: 'map.overlay.set', image })) return false
+          setEditingOverlay(false)
+          return true
+        }}
+      />}
     </dialog>
   )
 }

@@ -20,6 +20,53 @@ export function mapPoint([x, y]: MapPoint): MapPoint {
   return [x, y].map(value => Math.round(clamp(value, 0, MAP_SIZE) * 100) / 100) as MapPoint
 }
 
+export const MAP_SHAPES = {
+  triangle: '三角形', circle: '圆形', rectangle: '矩形', square: '正方形', sector: '扇形',
+} as const
+export type MapShape = keyof typeof MAP_SHAPES
+
+export function shapePoints(shape: MapShape, start: MapPoint, end: MapPoint): MapPoint[] {
+  const [x, y] = start
+  const [endX, endY] = end
+  const dx = endX - x
+  const dy = endY - y
+  const minSize = 0.05
+  const arc = (angle: number, sweep: number, segments: number): MapPoint[] =>
+    Array.from({ length: segments + 1 }, (_, index) => {
+      const step = angle + sweep * index / segments
+      return [Math.cos(step), Math.sin(step)]
+    })
+
+  if (shape === 'sector') {
+    const angle = Math.atan2(dy, dx)
+    const directions = arc(angle - Math.PI / 4, Math.PI / 2, 24)
+    // Shorten the entire fan at the map edge so its arc stays circular.
+    const radius = directions.reduce((limit, [u, v]) => Math.min(limit,
+      u > 0 ? (MAP_SIZE - x) / u : u < 0 ? -x / u : Infinity,
+      v > 0 ? (MAP_SIZE - y) / v : v < 0 ? -y / v : Infinity,
+    ), Math.hypot(dx, dy))
+    return radius < minSize ? [] : [start, ...directions.map(([u, v]) => mapPoint([x + radius * u, y + radius * v])), start]
+  }
+
+  let right = endX
+  let bottom = endY
+  if (shape === 'square' || shape === 'circle') {
+    const side = Math.min(Math.max(Math.abs(dx), Math.abs(dy)), dx < 0 ? x : MAP_SIZE - x, dy < 0 ? y : MAP_SIZE - y)
+    if (side < minSize) return []
+    right = x + (dx < 0 ? -side : side)
+    bottom = y + (dy < 0 ? -side : side)
+    if (shape === 'circle') {
+      return arc(0, 2 * Math.PI, 64).map(([u, v]) => mapPoint([(x + right + u * side) / 2, (y + bottom + v * side) / 2]))
+    }
+  }
+
+  if (Math.abs(right - x) < minSize || Math.abs(bottom - y) < minSize) return []
+  const points: MapPoint[] = shape === 'triangle'
+    ? [[(x + right) / 2, y], [right, bottom], [x, bottom], [(x + right) / 2, y]]
+    : [start, [right, y], [right, bottom], [x, bottom], start]
+  return points.map(mapPoint)
+}
+
 function segmentDistanceSquared(point: MapPoint, start: MapPoint, end: MapPoint): number {
   const dx = end[0] - start[0]
   const dy = end[1] - start[1]

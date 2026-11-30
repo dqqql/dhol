@@ -169,6 +169,41 @@
   cursor: not-allowed;
 }
 
+.room-map-tools > .room-map-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.room-map-overlay-editor {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 16px;
+  border: 2px solid var(--border, #111);
+  background: var(--surface, #fff);
+  color: var(--ink, #111);
+}
+
+.room-map-overlay-editor::backdrop { background: rgb(0 0 0 / 55%); }
+.room-map-overlay-editor h3 { margin: 0 0 12px; }
+.room-map-overlay-editor p { margin: 8px 0; font-size: 13px; }
+.room-map-overlay-file { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.room-map-overlay-file input { min-width: 0; }
+.room-map-overlay-preview {
+  display: block;
+  width: min(100%, 47dvh);
+  margin: 0 auto;
+  border: 1px solid var(--border, #111);
+  background: #f9f9f6;
+  overflow: hidden;
+}
+.room-map-overlay-preview.is-editable { cursor: grab; touch-action: none; }
+.room-map-overlay-preview.is-editable:active { cursor: grabbing; }
+.room-map-overlay-zoom { display: grid; grid-template-columns: auto minmax(0, 1fr) 5ch; align-items: center; gap: 8px; margin: 8px 0; }
+.room-map-overlay-zoom output { text-align: right; }
+.room-map-overlay-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 12px; }
+
 .room-map-tool-icon {
   font-size: 14px;
 }
@@ -261,7 +296,6 @@
 /* 新增 Token 二级菜单 */
 .room-map-add {
   position: relative;
-  margin-left: auto;
 }
 
 .room-map-add-menu {
@@ -315,7 +349,7 @@
 .room-map-board[data-tool="select"] { cursor: default; }
 .room-map-board.is-space-held { cursor: grab; }
 .room-map-board.is-panning { cursor: grabbing !important; }
-.room-map-board[data-tool="pen"] { cursor: crosshair; }
+.room-map-board:is([data-tool="pen"], [data-tool="shape"]) { cursor: crosshair; }
 .room-map-board[data-tool="place"] { cursor: cell; }
 .room-map-board[data-tool="eraser"] { cursor: pointer; }
 
@@ -496,7 +530,7 @@
   font-weight: 800;
 }
 
-/* 窄屏仍保留一行工具栏，菜单在工具栏下方展开。 */
+/* 较窄的桌面窗口使用紧凑工具栏。 */
 @media (max-width: 1100px) {
   .room-map-tools { gap: 4px; padding-inline: 6px; }
   .room-map-tools-left, .room-map-tool-group, .room-map-brush { gap: 4px; }
@@ -689,7 +723,9 @@
   .room-map-header, .room-map-tools, .room-map-footer { padding-inline: 10px; }
   .room-map-header { gap: 8px; }
   .room-map-header-hint { font-size: 12px; }
-  .room-map-tools { overflow-x: auto; }
+  .room-map-tools, .room-map-tools-left, .room-map-brush { flex-wrap: wrap; }
+  .room-map-tools-left { width: 100%; }
+  .room-map-brush { min-width: 0; flex-shrink: 1; }
   .room-map-add-menu { position: fixed; top: auto; right: 16px; }
   .room-map-header { grid-template-columns: minmax(0, 1fr) auto; }
   .room-map-header > .room-map-status-bar { grid-column: 1 / -1; grid-row: 2; }

@@ -24,6 +24,7 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'xcard.changed': return { ...base, xCard: event.xCard }
     case 'clock.changed': return { ...base, clocks: room.clocks.some(clock => clock.id === event.clock.id) ? room.clocks.map(clock => clock.id === event.clock.id ? event.clock : clock) : [...room.clocks, event.clock] }
     case 'clock.deleted': return { ...base, clocks: room.clocks.filter(clock => clock.id !== event.id) }
+    case 'map.overlay.changed': return { ...base, map: { ...map, overlay: event.image } }
     case 'map.token.changed': return { ...base, map: { ...map, tokens: map.tokens.some(item => item.id === event.token.id) ? map.tokens.map(item => item.id === event.token.id ? event.token : item) : [...map.tokens, event.token] } }
     case 'map.token.deleted': return { ...base, map: { ...map, tokens: map.tokens.filter(item => item.id !== event.id) } }
     case 'map.stroke.added': return { ...base, map: { ...map, strokes: [...map.strokes, event.stroke] } }

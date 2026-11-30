@@ -39,6 +39,7 @@ export class RoomV2Storage {
       CREATE TABLE IF NOT EXISTS panel_v2_room_log (seq INTEGER PRIMARY KEY, entry_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_clocks (id TEXT PRIMARY KEY, position INTEGER NOT NULL, clock_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_map (kind TEXT NOT NULL, id TEXT NOT NULL, item_json TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (kind, id));
+      CREATE TABLE IF NOT EXISTS panel_v2_map_overlay (id INTEGER PRIMARY KEY CHECK (id = 1), image TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_receipts (actor TEXT NOT NULL, request_id TEXT NOT NULL, payload_hash TEXT NOT NULL, seq INTEGER NOT NULL, result_json TEXT NOT NULL, created_at_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (actor, request_id));
       CREATE TABLE IF NOT EXISTS panel_v2_receipt_gc (id INTEGER PRIMARY KEY CHECK (id = 1), legacy_epoch_ms INTEGER NOT NULL, last_pruned_at_ms INTEGER NOT NULL DEFAULT 0);
     `)
@@ -94,6 +95,7 @@ export class RoomV2Storage {
       state.clocks?.forEach((clock, index) => this.saveClock(clock, index))
       state.map?.tokens.forEach(item => this.writeMapItem('token', item))
       state.map?.strokes.forEach(item => this.writeMapItem('stroke', item))
+      if (state.map?.overlay) this.setMapOverlay(state.map.overlay)
       const seq = Math.max(1, state.characters.length, state.dice.length)
       this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, fear = ?, xcard_json = ? WHERE id = 1', seq, state.fear, JSON.stringify(state.xCard))
       return true
@@ -249,8 +251,15 @@ export class RoomV2Storage {
     this.storage.sql.exec('DELETE FROM panel_v2_map WHERE kind = ? AND id = ?', kind, id)
   }
 
+  setMapOverlay(image: string | null): void {
+    if (image === null) this.storage.sql.exec('DELETE FROM panel_v2_map_overlay WHERE id = 1')
+    else this.storage.sql.exec(`INSERT INTO panel_v2_map_overlay (id, image) VALUES (1, ?)
+      ON CONFLICT (id) DO UPDATE SET image = excluded.image`, image)
+  }
+
   private roomMap(): RoomMap {
-    const map: RoomMap = { tokens: [], strokes: [] }
+    const overlay = this.storage.sql.exec<{ image: string }>('SELECT image FROM panel_v2_map_overlay WHERE id = 1').toArray()[0]?.image
+    const map: RoomMap = { tokens: [], strokes: [], ...(overlay ? { overlay } : {}) }
     for (const row of this.storage.sql.exec<{ kind: string; item_json: string }>('SELECT kind, item_json FROM panel_v2_map ORDER BY rowid')) {
       if (row.kind === 'token') map.tokens.push(JSON.parse(row.item_json) as MapToken)
       else map.strokes.push(JSON.parse(row.item_json) as MapStroke)

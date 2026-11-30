@@ -12,7 +12,7 @@ export class CommandFailure extends Error {
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
 export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'>
-type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem'>
+type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') }
 
@@ -158,6 +158,8 @@ export class RoomV2Commands {
       if (!map.saveMapItem(kind, item)) throw new CommandFailure('INVALID_COMMAND', '地图已达容量上限，请先擦除笔迹或删除 Token')
     }
     switch (command.type) {
+      case 'map.overlay.set':
+        return change({ type: 'map.overlay.changed', image: command.image }, () => map.setMapOverlay(command.image))
       case 'map.token.create':
         if (map.mapToken(command.token.id)) throw new CommandFailure('INVALID_COMMAND', 'Token ID 已存在')
         return change({ type: 'map.token.changed', token: command.token }, () => save('token', command.token))

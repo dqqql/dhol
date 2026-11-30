@@ -1,5 +1,7 @@
 export const MAP_SIZE = 40
 export const MAP_MESSAGE_BYTES = 16 * 1024
+export const MAP_OVERLAY_MESSAGE_BYTES = 256 * 1024
+export const MAP_OVERLAY_MAX_LENGTH = MAP_OVERLAY_MESSAGE_BYTES - 512
 export const MAP_DATA_BYTES = 512 * 1024
 export const MAP_STROKE_POINTS = 512
 export const MAP_TOKEN_LIMIT = 128
@@ -16,10 +18,11 @@ export type MapTokenSize = 1 | 2 | 3
 export type MapPoint = [number, number]
 export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
-export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[] }
+export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; overlay?: string | null }
 export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [] }
 
 export type MapOperation =
+  | { type: 'map.overlay.set'; image: string | null }
   | { type: 'map.token.create'; token: MapToken }
   | { type: 'map.token.update'; id: string; patch: Partial<Omit<MapToken, 'id'>> }
   | { type: 'map.token.delete'; id: string }
@@ -27,6 +30,7 @@ export type MapOperation =
   | { type: 'map.stroke.delete'; id: string }
 
 export type MapChange =
+  | { type: 'map.overlay.changed'; image: string | null }
   | { type: 'map.token.changed'; token: MapToken }
   | { type: 'map.token.deleted'; id: string }
   | { type: 'map.stroke.added'; stroke: MapStroke }
@@ -65,6 +69,13 @@ function image(value: unknown): string {
   if (typeof value !== 'string' || (!/^[\w-]{1,32}$/.test(value) && !isMapAvatar(value))) invalid()
   return value
 }
+
+function overlayImage(value: unknown): string | null {
+  if (value === null) return null
+  if (typeof value !== 'string' || value.length > MAP_OVERLAY_MAX_LENGTH ||
+    !/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) invalid()
+  return value
+}
 export function mapTokenSize(token: Pick<MapToken, 'size'>): MapTokenSize { return token.size ?? 1 }
 
 export function fitMapToken(token: MapToken): MapToken {
@@ -94,6 +105,7 @@ function stroke(value: unknown): MapStroke {
 
 export function parseMapOperation(input: Record<string, unknown>): MapOperation {
   switch (input.type) {
+    case 'map.overlay.set': return { type: input.type, image: overlayImage(input.image) }
     case 'map.token.create': return { type: input.type, token: token(input.token) }
     case 'map.token.update': {
       const inputPatch = record(input.patch)
@@ -123,5 +135,5 @@ export function parseRoomMap(value: unknown): RoomMap {
   if (new Set(tokens.map(item => item.id)).size !== tokens.length || new Set(strokes.map(item => item.id)).size !== strokes.length) invalid()
   const bytes = [...tokens, ...strokes].reduce((total, item) => total + utf8Bytes(JSON.stringify(item)), 0)
   if (bytes > MAP_DATA_BYTES) invalid()
-  return { tokens, strokes }
+  return { tokens, strokes, ...(data.overlay === undefined ? {} : { overlay: overlayImage(data.overlay) }) }
 }
