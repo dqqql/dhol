@@ -1,3 +1,4 @@
+import LandingAnnouncements from './LandingAnnouncements'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { apiBase, type DesktopSession } from './desktop-api'
 import { getSavedNickname, saveSavedNickname, getRoomHistory, removeRoomHistoryItem, saveRoomHistoryItem, saveRoomOwnerKey, type HistoryRoomItem } from './room-history'
@@ -202,13 +203,12 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
   return (
     <main className="desktop-landing">
       <div className="landing-container">
+        <div className="landing-primary">
         <div className="landing-window">
           {/* 顶部标题栏 */}
           <header className="landing-window__head">
             <h1>匕首港</h1>
-            <p className="landing-window__notice">
-              玩家请从SRD车卡器<a href="https://dhsheet.top" target="_blank" rel="noreferrer">dhsheet.top</a>或者pbdh车卡器<a href="https://daggerheart.cn/pbdh" target="_blank" rel="noreferrer">daggerheart.cn/pbdh</a>直接发送角色卡至房间，无需文件导入
-            </p>
+
           </header>
 
           <div className="landing-window__body">
@@ -316,6 +316,10 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
               </section>
             </div>
           </div>
+        </div>
+        <aside className="landing-announcements-slot" aria-label="港口公告">
+          <LandingAnnouncements />
+        </aside>
         </div>
 
         {/* 历史房间区域（红框对应位置） */}

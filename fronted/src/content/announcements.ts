@@ -1,0 +1,231 @@
+// 公告编辑区：共 100 个位置，按发布顺序从上往下填写。
+// 每次只需填 version 和 content；两项都填写后才会显示，最后一条自动置顶并标记「最新」。
+// content 第一行是标题，空行分段；可用 - 开头写列表、**文字** 加粗、[名称](https://网址) 添加链接。
+// 内容中的反引号 ` 和 ${ 需要加反斜杠转义。版本号可自由修改，不参与排序。
+export const announcements = [
+  // 01
+  {
+    version: 'v1.0.0',
+    content: `欢迎来到匕首港
+
+
+- **进入房间：**填写「你的称呼」后创建房间，或输入同伴提供的六位邀请码加入。进入后可点击「分享链接」，邀请其他玩家。
+- **发送角色卡：**在 [SRD 车卡器](https://dhsheet.top) 或 [pbdh 车卡器](https://daggerheart.cn/pbdh)中，将角色卡直接发送到房间，无需导入角色卡文件。点击角色的「完整信息」可查看卡面。
+- **房间内操作：**可以掷骰、查看记录、管理角色资源，并使用恐惧点、倒计时等跑团工具。
+- **保存与恢复：**通过房间顶部的「导出」保存备份；需要恢复时，在主页选择备份文件并点击「恢复房间」。同一称呼下的历史房间也可从主页快速进入。`,
+  },
+  // 02
+  {
+    version: 'v1.1.0',
+    content: `战斗与地图功能上线
+
+
+- **战斗：**从「战斗」打开敌人库，创建敌人并加入底部手牌，记录生命与压力；选择敌人和目标角色后，可以进行攻击掷骰。
+- **地图：**在共享方格地图上放置职业或怪物 token，调整名称、体型与位置，也可以上传自选头像。
+- **标记与距离：**使用画笔和橡皮擦标注战场，选中 token 后可查看距离范围。token 与笔迹会同步给房间内的其他玩家。`,
+  },
+  // 03
+  {
+    version: 'v1.1.1',
+    content: `地图浮窗、常用图形与自定义地图
+
+
+- **地图浮窗：**点击地图右上角的「最小化」，即可一边看地图，一边掷骰或查看角色卡。浮窗会自动容纳所有 token，支持拖动位置和调整大小，token 与笔迹实时同步；需要操作地图时，点击「展开」。
+- **常用图形：**画笔旁新增三角形、圆形、矩形、正方形和扇形，选择后按住左键拖动即可绘制。
+- **自定义地图：**点击「覆盖地图」，上传或拖入地图图片，调整位置与缩放后应用，作为房间地图底图。`,
+  },
+  // 04
+  { version: '', content: `` },
+  // 05
+  { version: '', content: `` },
+  // 06
+  { version: '', content: `` },
+  // 07
+  { version: '', content: `` },
+  // 08
+  { version: '', content: `` },
+  // 09
+  { version: '', content: `` },
+  // 10
+  { version: '', content: `` },
+  // 11
+  { version: '', content: `` },
+  // 12
+  { version: '', content: `` },
+  // 13
+  { version: '', content: `` },
+  // 14
+  { version: '', content: `` },
+  // 15
+  { version: '', content: `` },
+  // 16
+  { version: '', content: `` },
+  // 17
+  { version: '', content: `` },
+  // 18
+  { version: '', content: `` },
+  // 19
+  { version: '', content: `` },
+  // 20
+  { version: '', content: `` },
+  // 21
+  { version: '', content: `` },
+  // 22
+  { version: '', content: `` },
+  // 23
+  { version: '', content: `` },
+  // 24
+  { version: '', content: `` },
+  // 25
+  { version: '', content: `` },
+  // 26
+  { version: '', content: `` },
+  // 27
+  { version: '', content: `` },
+  // 28
+  { version: '', content: `` },
+  // 29
+  { version: '', content: `` },
+  // 30
+  { version: '', content: `` },
+  // 31
+  { version: '', content: `` },
+  // 32
+  { version: '', content: `` },
+  // 33
+  { version: '', content: `` },
+  // 34
+  { version: '', content: `` },
+  // 35
+  { version: '', content: `` },
+  // 36
+  { version: '', content: `` },
+  // 37
+  { version: '', content: `` },
+  // 38
+  { version: '', content: `` },
+  // 39
+  { version: '', content: `` },
+  // 40
+  { version: '', content: `` },
+  // 41
+  { version: '', content: `` },
+  // 42
+  { version: '', content: `` },
+  // 43
+  { version: '', content: `` },
+  // 44
+  { version: '', content: `` },
+  // 45
+  { version: '', content: `` },
+  // 46
+  { version: '', content: `` },
+  // 47
+  { version: '', content: `` },
+  // 48
+  { version: '', content: `` },
+  // 49
+  { version: '', content: `` },
+  // 50
+  { version: '', content: `` },
+  // 51
+  { version: '', content: `` },
+  // 52
+  { version: '', content: `` },
+  // 53
+  { version: '', content: `` },
+  // 54
+  { version: '', content: `` },
+  // 55
+  { version: '', content: `` },
+  // 56
+  { version: '', content: `` },
+  // 57
+  { version: '', content: `` },
+  // 58
+  { version: '', content: `` },
+  // 59
+  { version: '', content: `` },
+  // 60
+  { version: '', content: `` },
+  // 61
+  { version: '', content: `` },
+  // 62
+  { version: '', content: `` },
+  // 63
+  { version: '', content: `` },
+  // 64
+  { version: '', content: `` },
+  // 65
+  { version: '', content: `` },
+  // 66
+  { version: '', content: `` },
+  // 67
+  { version: '', content: `` },
+  // 68
+  { version: '', content: `` },
+  // 69
+  { version: '', content: `` },
+  // 70
+  { version: '', content: `` },
+  // 71
+  { version: '', content: `` },
+  // 72
+  { version: '', content: `` },
+  // 73
+  { version: '', content: `` },
+  // 74
+  { version: '', content: `` },
+  // 75
+  { version: '', content: `` },
+  // 76
+  { version: '', content: `` },
+  // 77
+  { version: '', content: `` },
+  // 78
+  { version: '', content: `` },
+  // 79
+  { version: '', content: `` },
+  // 80
+  { version: '', content: `` },
+  // 81
+  { version: '', content: `` },
+  // 82
+  { version: '', content: `` },
+  // 83
+  { version: '', content: `` },
+  // 84
+  { version: '', content: `` },
+  // 85
+  { version: '', content: `` },
+  // 86
+  { version: '', content: `` },
+  // 87
+  { version: '', content: `` },
+  // 88
+  { version: '', content: `` },
+  // 89
+  { version: '', content: `` },
+  // 90
+  { version: '', content: `` },
+  // 91
+  { version: '', content: `` },
+  // 92
+  { version: '', content: `` },
+  // 93
+  { version: '', content: `` },
+  // 94
+  { version: '', content: `` },
+  // 95
+  { version: '', content: `` },
+  // 96
+  { version: '', content: `` },
+  // 97
+  { version: '', content: `` },
+  // 98
+  { version: '', content: `` },
+  // 99
+  { version: '', content: `` },
+  // 100
+  { version: '', content: `` },
+] satisfies { version: string; content: string }[]
