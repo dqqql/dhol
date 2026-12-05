@@ -1,12 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
-import { clamp, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
+import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
 import AvatarUpload from './AvatarUpload'
 import MapOverlayEditor from './MapOverlayEditor'
 import TokenIcon from './token-icons'
 import RangeControl from './RangeControl'
+import MiniMap from './MiniMap'
+import { animateMapWindow } from './map-window-animation'
 import './map.css'
 
 const DEFAULT_VIEW = { x: 5, y: 10, zoom: 1 }
@@ -324,6 +326,9 @@ export default function MapPanel({
   onClose(): void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [minimized, setMinimized] = useState(false)
+  const [transitionFrom, setTransitionFrom] = useState<DOMRect | undefined>(undefined)
+  const closing = useRef(false)
   const board = useRef<SVGSVGElement>(null)
   const gesture = useRef<Gesture | null>(null)
   const viewKey = `dhol-map-view-${sync.options.roomId}`
@@ -368,6 +373,7 @@ export default function MapPanel({
   const [hoverStrokeId, setHoverStrokeId] = useState<string | null>(null)
 
   const projected = useMemo(() => projectMap(map, pending), [map, pending])
+  const miniBounds = miniMapBounds(projected.tokens.values())
   const failures = [...sync.mapFailures().values()].filter(item => !projected.erased.has(item.stroke.id))
   const pendingCount = pending.filter(item => item.command.type.startsWith('map.')).length
   const selected = projected.tokens.get(selectedId)
@@ -383,13 +389,36 @@ export default function MapPanel({
   ] : null
   const syncFailure = sync.getState().save === 'failed' ? sync.getState().reason : null
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (minimized) return
     const element = dialog.current
     element?.showModal()
+    if (element && transitionFrom) animateMapWindow(element, transitionFrom)
     return () => {
       element?.close()
     }
-  }, [])
+  }, [minimized, transitionFrom])
+
+  async function closeMap() {
+    if (closing.current) return
+    closing.current = true
+    if (dialog.current) await animateMapWindow(dialog.current)?.finished.catch(() => {})
+    onClose()
+  }
+
+  function minimizeMap() {
+    if (closing.current) return
+    setTransitionFrom(dialog.current?.getBoundingClientRect())
+    gesture.current = null
+    setDraft(null)
+    setDragged(null)
+    setIsPanning(false)
+    setIsSpaceHeld(false)
+    setHoverCell(null)
+    setHoverStrokeId(null)
+    setAddMenuOpen(false)
+    setMinimized(true)
+  }
 
   const submit = useCallback((command: Parameters<RoomSync['submit']>[0]): boolean => {
     try {
@@ -403,6 +432,7 @@ export default function MapPanel({
   }, [sync])
 
   useEffect(() => {
+    if (minimized) return
     const isInput = (el: EventTarget | null) =>
       el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement
 
@@ -430,9 +460,10 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [])
+  }, [minimized])
 
   useEffect(() => {
+    if (minimized) return
     const element = board.current
     if (!element) return
     const zoom = (event: WheelEvent) => {
@@ -451,7 +482,7 @@ export default function MapPanel({
     }
     element.addEventListener('wheel', zoom, { passive: false })
     return () => element.removeEventListener('wheel', zoom)
-  }, [])
+  }, [minimized])
 
   function pointAt(event: Pick<PointerEvent, 'clientX' | 'clientY'>, frame = view): MapPoint {
     const bounds = board.current!.getBoundingClientRect()
@@ -620,6 +651,210 @@ export default function MapPanel({
     else groups.set(key, [token])
   }
 
+  const mapBoard = (
+        <svg
+          ref={board}
+          className={`room-map-board ${isPanning ? 'is-panning' : ''} ${isSpaceHeld ? 'is-space-held' : ''}`}
+          data-tool={minimized ? 'readonly' : tool}
+          aria-label="40 × 40 格房间地图"
+          data-map-pending={pendingCount}
+          viewBox={minimized ? `${miniBounds.x} ${miniBounds.y} ${miniBounds.width} ${miniBounds.height}` : `${view.x} ${view.y} ${VIEW_WIDTH / view.zoom} ${VIEW_HEIGHT / view.zoom}`}
+          onContextMenu={event => event.preventDefault()}
+          onPointerDown={minimized ? undefined : pointerDown}
+          onPointerMove={minimized ? undefined : pointerMove}
+          onPointerUp={minimized ? undefined : event => pointerEnd(event)}
+          onPointerCancel={minimized ? undefined : event => pointerEnd(event, true)}
+          onLostPointerCapture={minimized ? undefined : event => pointerEnd(event, true)}
+          onPointerLeave={() => {
+            setHoverCell(null)
+            setHoverStrokeId(null)
+          }}
+        >
+          <defs>
+            <pattern id="room-map-grid-minor" width="1" height="1" patternUnits="userSpaceOnUse">
+              <path d="M 1 0 H 0 V 1" fill="none" stroke="#DCDCD4" strokeWidth=".04" />
+            </pattern>
+            <pattern id="room-map-grid-major" width="5" height="5" patternUnits="userSpaceOnUse">
+              <path d="M 5 0 H 0 V 5" fill="none" stroke="#B8B8AE" strokeWidth=".08" />
+            </pattern>
+          </defs>
+
+          {/* 地图背景与多级网格 */}
+          <rect width={MAP_SIZE} height={MAP_SIZE} fill="#F9F9F6" />
+          {!minimized && projected.overlay && (
+            <image className="room-map-overlay-image" href={projected.overlay} width={MAP_SIZE} height={MAP_SIZE} pointerEvents="none" />
+          )}
+          <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
+          <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
+          <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="#111111" strokeWidth=".1" />
+
+          {/* 地图中心十字标记 (20, 20) */}
+          <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
+          <line x1="20" y1="19.4" x2="20" y2="20.6" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
+
+          {!minimized && rangeCenter && selected && activeRange && (
+            <RangeRings key={selected.id} center={rangeCenter} footprint={mapTokenSize(selected)} activeRange={activeRange} />
+          )}
+
+          {/* 笔迹层 */}
+          {[...projected.strokes.values()].map(item => (
+            <Stroke
+              key={item.stroke.id}
+              {...item}
+              isHovered={tool === 'eraser' && hoverStrokeId === item.stroke.id}
+            />
+          ))}
+          {failures.map(item => (
+            <Stroke
+              key={`failed-${item.stroke.id}`}
+              {...item}
+              status="failed"
+              isHovered={tool === 'eraser' && hoverStrokeId === item.stroke.id}
+            />
+          ))}
+          {draft && <Stroke stroke={draft} status="drawing" />}
+
+          {/* 拖动 Token 时的目标格子吸附高亮框 */}
+          {dragged && (
+            <g className="room-map-drag-indicator" pointerEvents="none">
+              <rect
+                x={clamp(Math.round(dragged.position[0]), 0, MAP_SIZE - mapTokenSize(projected.tokens.get(dragged.id) ?? {}))}
+                y={clamp(Math.round(dragged.position[1]), 0, MAP_SIZE - mapTokenSize(projected.tokens.get(dragged.id) ?? {}))}
+                width={mapTokenSize(projected.tokens.get(dragged.id) ?? {})}
+                height={mapTokenSize(projected.tokens.get(dragged.id) ?? {})}
+                fill="rgba(0, 75, 214, 0.12)"
+                stroke="#004BD6"
+                strokeWidth="0.06"
+                strokeDasharray="0.16 0.1"
+                rx="0.05"
+              />
+            </g>
+          )}
+
+          {/* 新增 Token 模式下的实时预览虚影 */}
+          {tool === 'place' && hoverCell && (
+            <g className="room-map-place-ghost" transform={`translate(${hoverCell[0]} ${hoverCell[1]})`} pointerEvents="none">
+              <rect
+                x="0.05"
+                y="0.05"
+                width="0.9"
+                height="0.9"
+                fill="rgba(0, 75, 214, 0.14)"
+                stroke="#004BD6"
+                strokeWidth="0.05"
+                strokeDasharray="0.12 0.08"
+                rx="0.05"
+              />
+              <g opacity="0.8">
+                <TokenIcon image={image} x={0.06} y={0.06} size={0.88} />
+              </g>
+              <rect x="0.18" y="0.77" width="0.64" height="0.22" rx="0.04" fill="#004BD6" />
+              <text x="0.5" y="0.93" fill="#ffffff" textAnchor="middle" fontSize="0.15" fontWeight="800">
+                放置
+              </text>
+            </g>
+          )}
+
+          {/* Token 列表 */}
+          <g className="room-map-tokens">
+            {[...groups.values()].flatMap(group =>
+              group.map((token, index) => {
+                const clustered = group.length > 1
+                const offset: MapPoint = clustered
+                  ? [(index % 2 ? 1 : -1) * 0.19, (index % 4 < 2 ? -1 : 1) * 0.17]
+                  : [0, 0]
+                const [x, y] =
+                  dragged?.id === token.id ? dragged.position : [token.x + offset[0], token.y + offset[1]]
+                const footprint = mapTokenSize(token)
+                const size = clustered ? footprint * 0.65 : footprint - 0.12
+                const centerX = footprint / 2
+                const centerY = footprint / 2
+                const labelY = footprint - 0.24
+                const initials = [...token.name]
+                const label = initials.length > 7 ? `${initials.slice(0, 6).join('')}…` : token.name
+                const labelLength = Math.min(
+                  1.95,
+                  Math.max(
+                    0.42,
+                    [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 0.26 : 0.15), 0) + 0.17
+                  )
+                )
+                const isSelected = !minimized && selectedId === token.id
+                const inRange = !minimized && !isSelected && rangeSource !== null && activeRange !== null && tokenTouchesRange(rangeSource, activeRange.radius, token)
+
+                return (
+                  <g
+                    key={token.id}
+                    className={`room-map-token ${isSelected ? 'is-selected' : ''}`}
+                    data-token-id={token.id}
+                    data-cell={`${token.x},${token.y}`}
+                    data-token-size={footprint}
+                    data-in-range={inRange || undefined}
+                    data-token-status={projected.pendingTokens.has(token.id) ? 'pending' : 'confirmed'}
+                    data-offset-x={offset[0]}
+                    data-offset-y={offset[1]}
+                    transform={`translate(${x} ${y})`}
+                  >
+                    <title>
+                      {token.name}
+                    </title>
+
+                    {/* 选中高亮光环 */}
+                    {isSelected && (
+                      <g className="room-map-selection-halo">
+                        <circle
+                          cx={centerX}
+                          cy={centerY}
+                          r={size / 2 + 0.08}
+                          fill="rgba(0, 75, 214, 0.18)"
+                          stroke="#004BD6"
+                          strokeWidth="0.06"
+                        />
+                      </g>
+                    )}
+
+                    <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
+                    {inRange && activeRange && (
+                      <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}
+                        fill="none" stroke={activeRange.color} strokeWidth="0.065" pointerEvents="none" />
+                    )}
+
+                    {(!clustered || isSelected || index === group.length - 1) && (
+                      <g className="room-map-token-label-group">
+                        <rect
+                          x={centerX - labelLength / 2}
+                          y={labelY}
+                          width={labelLength}
+                          height=".31"
+                          rx=".04"
+                          fill={token.labelColor}
+                          stroke="#111111"
+                          strokeWidth="0.02"
+                        />
+                        <text
+                          x={centerX}
+                          y={labelY + 0.22}
+                          fill={labelInk(token.labelColor)}
+                          textAnchor="middle"
+                          fontSize=".23"
+                          fontWeight="800"
+                        >
+                          {label}
+                        </text>
+                      </g>
+                    )}
+                    <circle cx={centerX} cy={centerY} r={size / 2} fill="transparent" />
+                  </g>
+                )
+              })
+            )}
+          </g>
+        </svg>
+  )
+
+  if (minimized) return <MiniMap mapWidth={miniBounds.width} mapHeight={miniBounds.height} from={transitionFrom}
+    onExpand={rect => { setTransitionFrom(rect); setMinimized(false) }} onClose={onClose}>{mapBoard}</MiniMap>
+
   return (
     <dialog
       ref={dialog}
@@ -627,7 +862,7 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
-        onClose()
+        void closeMap()
       }}
     >
       <header className="room-map-header">
@@ -659,9 +894,10 @@ export default function MapPanel({
             {(notice || syncFailure) && <strong className="room-map-notice-text"> {notice || syncFailure}</strong>}
           </p>
         </div>
-        <button type="button" className="room-map-close" onClick={onClose}>
-          关闭
-        </button>
+        <div className="room-map-window-actions">
+          <button type="button" className="room-map-close" onClick={minimizeMap}>最小化</button>
+          <button type="button" className="room-map-close" onClick={closeMap}>关闭</button>
+        </div>
       </header>
 
       <div className="room-map-tools" role="group" aria-label="地图工具">
@@ -817,204 +1053,7 @@ export default function MapPanel({
       </div>
 
       <div className="room-map-board-container">
-        <svg
-          ref={board}
-          className={`room-map-board ${isPanning ? 'is-panning' : ''} ${isSpaceHeld ? 'is-space-held' : ''}`}
-          data-tool={tool}
-          aria-label="40 × 40 格房间地图"
-          data-map-pending={pendingCount}
-          viewBox={`${view.x} ${view.y} ${VIEW_WIDTH / view.zoom} ${VIEW_HEIGHT / view.zoom}`}
-          onContextMenu={event => event.preventDefault()}
-          onPointerDown={pointerDown}
-          onPointerMove={pointerMove}
-          onPointerUp={event => pointerEnd(event)}
-          onPointerCancel={event => pointerEnd(event, true)}
-          onLostPointerCapture={event => pointerEnd(event, true)}
-          onPointerLeave={() => {
-            setHoverCell(null)
-            setHoverStrokeId(null)
-          }}
-        >
-          <defs>
-            <pattern id="room-map-grid-minor" width="1" height="1" patternUnits="userSpaceOnUse">
-              <path d="M 1 0 H 0 V 1" fill="none" stroke="#DCDCD4" strokeWidth=".04" />
-            </pattern>
-            <pattern id="room-map-grid-major" width="5" height="5" patternUnits="userSpaceOnUse">
-              <path d="M 5 0 H 0 V 5" fill="none" stroke="#B8B8AE" strokeWidth=".08" />
-            </pattern>
-          </defs>
-
-          {/* 地图背景与多级网格 */}
-          <rect width={MAP_SIZE} height={MAP_SIZE} fill="#F9F9F6" />
-          {projected.overlay && (
-            <image className="room-map-overlay-image" href={projected.overlay} width={MAP_SIZE} height={MAP_SIZE} pointerEvents="none" />
-          )}
-          <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
-          <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
-          <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="#111111" strokeWidth=".1" />
-
-          {/* 地图中心十字标记 (20, 20) */}
-          <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
-          <line x1="20" y1="19.4" x2="20" y2="20.6" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
-
-          {rangeCenter && selected && activeRange && (
-            <RangeRings key={selected.id} center={rangeCenter} footprint={mapTokenSize(selected)} activeRange={activeRange} />
-          )}
-
-          {/* 笔迹层 */}
-          {[...projected.strokes.values()].map(item => (
-            <Stroke
-              key={item.stroke.id}
-              {...item}
-              isHovered={tool === 'eraser' && hoverStrokeId === item.stroke.id}
-            />
-          ))}
-          {failures.map(item => (
-            <Stroke
-              key={`failed-${item.stroke.id}`}
-              {...item}
-              status="failed"
-              isHovered={tool === 'eraser' && hoverStrokeId === item.stroke.id}
-            />
-          ))}
-          {draft && <Stroke stroke={draft} status="drawing" />}
-
-          {/* 拖动 Token 时的目标格子吸附高亮框 */}
-          {dragged && (
-            <g className="room-map-drag-indicator" pointerEvents="none">
-              <rect
-                x={clamp(Math.round(dragged.position[0]), 0, MAP_SIZE - mapTokenSize(projected.tokens.get(dragged.id) ?? {}))}
-                y={clamp(Math.round(dragged.position[1]), 0, MAP_SIZE - mapTokenSize(projected.tokens.get(dragged.id) ?? {}))}
-                width={mapTokenSize(projected.tokens.get(dragged.id) ?? {})}
-                height={mapTokenSize(projected.tokens.get(dragged.id) ?? {})}
-                fill="rgba(0, 75, 214, 0.12)"
-                stroke="#004BD6"
-                strokeWidth="0.06"
-                strokeDasharray="0.16 0.1"
-                rx="0.05"
-              />
-            </g>
-          )}
-
-          {/* 新增 Token 模式下的实时预览虚影 */}
-          {tool === 'place' && hoverCell && (
-            <g className="room-map-place-ghost" transform={`translate(${hoverCell[0]} ${hoverCell[1]})`} pointerEvents="none">
-              <rect
-                x="0.05"
-                y="0.05"
-                width="0.9"
-                height="0.9"
-                fill="rgba(0, 75, 214, 0.14)"
-                stroke="#004BD6"
-                strokeWidth="0.05"
-                strokeDasharray="0.12 0.08"
-                rx="0.05"
-              />
-              <g opacity="0.8">
-                <TokenIcon image={image} x={0.06} y={0.06} size={0.88} />
-              </g>
-              <rect x="0.18" y="0.77" width="0.64" height="0.22" rx="0.04" fill="#004BD6" />
-              <text x="0.5" y="0.93" fill="#ffffff" textAnchor="middle" fontSize="0.15" fontWeight="800">
-                放置
-              </text>
-            </g>
-          )}
-
-          {/* Token 列表 */}
-          <g className="room-map-tokens">
-            {[...groups.values()].flatMap(group =>
-              group.map((token, index) => {
-                const clustered = group.length > 1
-                const offset: MapPoint = clustered
-                  ? [(index % 2 ? 1 : -1) * 0.19, (index % 4 < 2 ? -1 : 1) * 0.17]
-                  : [0, 0]
-                const [x, y] =
-                  dragged?.id === token.id ? dragged.position : [token.x + offset[0], token.y + offset[1]]
-                const footprint = mapTokenSize(token)
-                const size = clustered ? footprint * 0.65 : footprint - 0.12
-                const centerX = footprint / 2
-                const centerY = footprint / 2
-                const labelY = footprint - 0.24
-                const initials = [...token.name]
-                const label = initials.length > 7 ? `${initials.slice(0, 6).join('')}…` : token.name
-                const labelLength = Math.min(
-                  1.95,
-                  Math.max(
-                    0.42,
-                    [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 0.26 : 0.15), 0) + 0.17
-                  )
-                )
-                const isSelected = selectedId === token.id
-                const inRange = !isSelected && rangeSource !== null && activeRange !== null && tokenTouchesRange(rangeSource, activeRange.radius, token)
-
-                return (
-                  <g
-                    key={token.id}
-                    className={`room-map-token ${isSelected ? 'is-selected' : ''}`}
-                    data-token-id={token.id}
-                    data-cell={`${token.x},${token.y}`}
-                    data-token-size={footprint}
-                    data-in-range={inRange || undefined}
-                    data-token-status={projected.pendingTokens.has(token.id) ? 'pending' : 'confirmed'}
-                    data-offset-x={offset[0]}
-                    data-offset-y={offset[1]}
-                    transform={`translate(${x} ${y})`}
-                  >
-                    <title>
-                      {token.name}
-                    </title>
-
-                    {/* 选中高亮光环 */}
-                    {isSelected && (
-                      <g className="room-map-selection-halo">
-                        <circle
-                          cx={centerX}
-                          cy={centerY}
-                          r={size / 2 + 0.08}
-                          fill="rgba(0, 75, 214, 0.18)"
-                          stroke="#004BD6"
-                          strokeWidth="0.06"
-                        />
-                      </g>
-                    )}
-
-                    <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
-                    {inRange && activeRange && (
-                      <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}
-                        fill="none" stroke={activeRange.color} strokeWidth="0.065" pointerEvents="none" />
-                    )}
-
-                    {(!clustered || isSelected || index === group.length - 1) && (
-                      <g className="room-map-token-label-group">
-                        <rect
-                          x={centerX - labelLength / 2}
-                          y={labelY}
-                          width={labelLength}
-                          height=".31"
-                          rx=".04"
-                          fill={token.labelColor}
-                          stroke="#111111"
-                          strokeWidth="0.02"
-                        />
-                        <text
-                          x={centerX}
-                          y={labelY + 0.22}
-                          fill={labelInk(token.labelColor)}
-                          textAnchor="middle"
-                          fontSize=".23"
-                          fontWeight="800"
-                        >
-                          {label}
-                        </text>
-                      </g>
-                    )}
-                    <circle cx={centerX} cy={centerY} r={size / 2} fill="transparent" />
-                  </g>
-                )
-              })
-            )}
-          </g>
-        </svg>
+        {mapBoard}
       </div>
 
       {selected && (

@@ -4,6 +4,17 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
+export function miniMapBounds(tokens: Iterable<MapToken>) {
+  const items = [...tokens]
+  if (!items.length) return { x: 0, y: 0, width: MAP_SIZE, height: MAP_SIZE }
+  // Include clustered offsets, nameplates and large token footprints.
+  const left = Math.min(...items.map(token => token.x)) - 0.75
+  const top = Math.min(...items.map(token => token.y)) - 0.75
+  const right = Math.max(...items.map(token => token.x + mapTokenSize(token))) + 0.75
+  const bottom = Math.max(...items.map(token => token.y + mapTokenSize(token))) + 0.75
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
 export function nearestFreeTokenCell(center: MapPoint, tokens: Iterable<MapToken>): MapPoint | null {
   const occupied = [...tokens]
   let nearest: MapPoint | null = null

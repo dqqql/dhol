@@ -35,6 +35,68 @@
   background: rgba(10, 10, 10, 0.75);
 }
 
+.room-map-dialog:not([open]) { display: none; }
+.room-map-window-actions { display: flex; gap: 8px; justify-self: end; }
+.room-map-mini {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  max-width: none;
+  max-height: none;
+  border: 2px solid var(--border, #111);
+  background: var(--surface, #fff);
+  color: var(--ink, #111);
+  box-shadow: 0 10px 36px rgb(0 0 0 / 28%);
+  overflow: hidden;
+  font-family: var(--font);
+}
+.room-map-mini:popover-open { display: flex; flex-direction: column; }
+.room-map-mini::backdrop { background: transparent; pointer-events: none; }
+.room-map-mini-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border, #111);
+  background: var(--surface-subtle, #ecece7);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.room-map-mini-header:active { cursor: grabbing; }
+.room-map-mini-header strong { flex: 1; font-size: 13px; white-space: nowrap; }
+.room-map-mini-header button { padding-inline: 8px; flex-shrink: 0; }
+.room-map-mini-content { flex: 1; min-height: 0; padding: 6px 6px 16px; background: #eaeae4; }
+.room-map-mini .room-map-board {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  box-sizing: border-box;
+  box-shadow: none;
+  pointer-events: none;
+}
+.room-map-mini-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: var(--surface, #fff);
+  color: var(--ink, #111);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.room-map-mini button:focus-visible, .room-map-window-actions button:focus-visible {
+  outline: 2px solid #004bd6;
+  outline-offset: -3px;
+}
+
 /* 顶部栏 */
 .room-map-header {
   display: grid;
@@ -770,4 +832,5 @@
   .room-map-header { grid-template-columns: minmax(0, 1fr) auto; }
   .room-map-header > .room-map-status-bar { grid-column: 1 / -1; grid-row: 2; }
   .room-map-close { grid-column: 2; grid-row: 1; }
+  .room-map-window-actions { grid-column: 2; grid-row: 1; }
 }
