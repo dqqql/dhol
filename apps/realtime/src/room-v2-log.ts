@@ -5,6 +5,8 @@ import type { MutationCommand, RoomEvent } from '@dhgc/shared/desktop'
 export function roomActionText(command: MutationCommand, event: RoomEvent, deletedClockName?: string): string | null {
   switch (event.type) {
     case 'character.deleted': return `已移除角色【${event.name}】`
+    case 'character.ownerChanged': return `${event.playerId ? '绑定' : '解绑'}角色【${event.name}】`
+    case 'combat.damageResolved': return event.action === 'ignore' ? `【${event.characterName}】忽略本次伤害提醒` : event.armorMarked ? `【${event.characterName}】消耗 ${event.armorMarked} 护甲并标记 ${event.hpMarked} 点生命` : `【${event.characterName}】承受伤害：标记 ${event.hpMarked} 点生命`
     case 'character.resourcesChanged': {
       if (command.type === 'character.adjustHope') return `${event.name} 希望点 → ${event.resources.hope}`
       if (command.type === 'character.setMark') {

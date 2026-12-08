@@ -11,7 +11,7 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterBindings' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') }
@@ -221,6 +221,54 @@ export class RoomV2Commands {
         return { event: { type: 'character.resourcesChanged', requestId, seq, name: command.name, generation: command.generation, resources }, write: () => this.db.saveResources(command.name, resources) }
       }
       const meta = this.db.metaRow()!
+      if (command.type === 'character.bindOwner') {
+        const header = this.db.characterHeader(command.name)
+        if (!header || header.generation !== command.generation) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，旧修改未应用')
+        const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
+        const currentOwner = bindings[header.name]
+        if (command.playerId !== null) {
+          if (command.playerId !== actor || currentOwner && currentOwner !== actor || Object.entries(bindings).some(([name, playerId]) => name !== header.name && playerId === actor)) throw new CommandFailure('INVALID_COMMAND', '角色已被绑定或账号已有角色')
+          if (currentOwner === actor) return { event: null, write: () => undefined }
+        } else {
+          const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
+          if (!currentOwner || currentOwner !== actor && creator !== actor) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
+        }
+        const next = { ...bindings }
+        if (command.playerId === null) delete next[header.name]
+        else next[header.name] = actor
+        return { event: { type: 'character.ownerChanged', requestId, seq, name: header.name, playerId: command.playerId, bindings: next }, write: () => this.db.saveCharacterBindings?.(next) }
+      }
+      if (command.type === 'combat.sendDamagePrompt') {
+        const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
+        const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
+        const header = this.db.characterHeader(command.prompt.targetCharacterName)
+        const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
+        if (actor !== creator || !automation.enabled || !automation.damagePromptOnHit || !header || header.generation !== command.prompt.targetCharacterGeneration || bindings[header.name] !== command.prompt.targetPlayerId || this.db.damagePrompt?.(command.prompt.id)) throw new CommandFailure('INVALID_COMMAND', '伤害提醒不可发送')
+        const prompt = { ...command.prompt, createdAt: new Date().toISOString() }
+        return { event: { type: 'combat.damagePrompted', requestId, seq, prompt }, write: () => this.db.saveDamagePrompt?.(prompt) }
+      }
+      if (command.type === 'combat.resolveDamagePrompt') {
+        const stored = this.db.damagePrompt?.(command.promptId)
+        if (!stored || stored.resolved || stored.prompt.targetPlayerId !== actor || stored.prompt.targetCharacterName !== command.characterName || stored.prompt.targetCharacterGeneration !== command.generation) throw new CommandFailure('INVALID_COMMAND', '伤害提醒已失效')
+        if (command.action === 'ignore') {
+          return { event: { type: 'combat.damageResolved', requestId, seq, promptId: command.promptId, characterName: command.characterName, generation: command.generation, action: command.action, hpMarked: 0, armorMarked: 0 }, write: () => this.db.resolveDamagePrompt?.(command.promptId) }
+        }
+        const header = this.db.characterHeader(command.characterName)
+        const previous = this.db.resources(command.characterName)
+        if (!header || header.generation !== command.generation || !previous) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，伤害未应用')
+        if (command.action === 'mark_hp' && command.armorMarks !== 0 || command.action === 'armor_and_hp' && command.armorMarks !== 1) throw new CommandFailure('INVALID_COMMAND', '伤害标记无效')
+        const mark = (track: boolean[], count: number) => {
+          const next = [...track]
+          let marked = 0
+          for (let index = 0; index < next.length && marked < count; index++) if (!next[index]) { next[index] = true; marked++ }
+          return { next, marked }
+        }
+        const armor = mark(previous.armor, command.armorMarks)
+        if (armor.marked !== command.armorMarks) throw new CommandFailure('INVALID_COMMAND', '护甲已空')
+        const hp = mark(previous.hp, command.hpMarks)
+        const resources = { ...previous, hp: hp.next, armor: armor.next }
+        return { event: { type: 'combat.damageResolved', requestId, seq, promptId: command.promptId, characterName: header.name, generation: header.generation, action: command.action, hpMarked: hp.marked, armorMarked: armor.marked, resources }, write: () => { this.db.saveResources(header.name, resources); this.db.resolveDamagePrompt?.(command.promptId) } }
+      }
       if (command.type === 'room.updateAutomation') {
         const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
         const automation = { ...previous, ...command.patch }

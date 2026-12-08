@@ -7,6 +7,7 @@ import { applyRoomEvent } from '../desktop/state/room-store'
 import DicePanel from '../desktop/components/DicePanel'
 import AutomationDialog from '../desktop/components/AutomationDialog'
 import RoomToolbar from '../desktop/components/RoomToolbar'
+import { damageSeverity } from '../desktop/combat/damage-severity'
 
 describe('room automation event projection', () => {
   it('shows reaction controls without automated effect pills', () => {
@@ -34,9 +35,16 @@ describe('room automation event projection', () => {
     expect(manual).toContain('aria-checked="false" aria-label="启用主界面与二元骰全部选项"')
     const partial = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true }))
     expect(partial).toContain('aria-label="自动化预设" aria-valuetext="半自动"')
-    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true }))
+    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true }))
     expect(full).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
     expect(full).toContain('aria-checked="true" aria-label="启用主界面与二元骰全部选项"')
+    expect(full).toContain('aria-checked="true" aria-label="启用地图与战斗联动全部选项"')
+  })
+  it('uses major and severe sheet thresholds for damage suggestions', () => {
+    expect(damageSeverity(4, '5', '10')).toEqual({ severity: 'minor', suggestedHp: 1 })
+    expect(damageSeverity(5, '5', '10')).toEqual({ severity: 'major', suggestedHp: 2 })
+    expect(damageSeverity(10, '5', '10')).toEqual({ severity: 'severe', suggestedHp: 3 })
+    expect(damageSeverity(8, null, null)).toEqual({ severity: 'minor', suggestedHp: 1 })
   })
   it('applies settings and atomic dice side effects together', () => {
     const initial = createRoomV2Fixture()
@@ -50,5 +58,16 @@ describe('room automation event projection', () => {
     expect(next.dice).toEqual([roll])
     expect(next.fear.value).toBe(2)
     expect(next.characters[0].resources.hope).toBe(resources.hope)
+  })
+  it('updates bindings and resolved character resources from events', () => {
+    const initial = createRoomV2Fixture()
+    const character = initial.characters[0]
+    const bound = applyRoomEvent(initial, { type: 'character.ownerChanged', requestId: 'bind', seq: 1, name: character.name, playerId: 'player-a', bindings: { [character.name]: 'player-a' } })
+    expect(bound.characterBindings?.[character.name]).toBe('player-a')
+    const resources = { ...character.resources, hp: character.resources.hp.map((mark, index) => index === 0 || mark) }
+    const resolved = applyRoomEvent(bound, { type: 'combat.damageResolved', requestId: 'resolve', seq: 2, promptId: 'prompt', characterName: character.name, generation: character.generation, action: 'mark_hp', hpMarked: 1, armorMarked: 0, resources })
+    expect(resolved.characters[0].resources.hp[0]).toBe(true)
+    const deleted = applyRoomEvent(resolved, { type: 'character.deleted', requestId: 'delete', seq: 3, name: character.name, generation: character.generation })
+    expect(deleted.characterBindings).toEqual({})
   })
 })

@@ -8,6 +8,22 @@ export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
 export interface MutationEnvelope { requestId: string; protocolVersion: 2 }
 export interface CharacterIdentity { name: string; generation: number }
+export interface CombatDamagePrompt {
+  id: string
+  targetCharacterName: string
+  targetCharacterGeneration: number
+  targetPlayerId: string
+  attackerName: string
+  hitTotal: number
+  evasion: number | null
+  critical: boolean
+  damageTotal: number
+  damageDetail: string
+  severity: 'minor' | 'major' | 'severe'
+  suggestedHp: 1 | 2 | 3
+  createdAt: string
+}
+export type DamagePromptAction = 'mark_hp' | 'armor_and_hp' | 'ignore'
 export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
   | { type: 'character.adjustHope'; delta: 1 | -1 }
   | { type: 'character.setMark'; resource: TrackResource; index: number; marked: boolean }
@@ -17,6 +33,9 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
 export type RoomCommand = MutationEnvelope & (
   | { type: 'room.adjustFear'; delta: 1 | -1 }
   | { type: 'room.updateAutomation'; patch: Partial<RoomAutomationSettings> }
+  | { type: 'character.bindOwner'; name: string; generation: number; playerId: string | null }
+  | { type: 'combat.sendDamagePrompt'; prompt: Omit<CombatDamagePrompt, 'createdAt'> }
+  | { type: 'combat.resolveDamagePrompt'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarks: number; armorMarks: number }
   | { type: 'dice.roll'; payload: DiceRollRequest }
   | { type: 'dice.clearHistory' }
   | { type: 'room.appendLog'; text: string; tag?: string }
@@ -41,6 +60,9 @@ export type RoomEvent = EventBase & (
   | { type: 'character.replaced'; name: string; generation: number; summary: CharacterSummary }
   | { type: 'character.resourcesChanged'; name: string; generation: number; resources: CharacterResources }
   | { type: 'character.deleted'; name: string; generation: number }
+  | { type: 'character.ownerChanged'; name: string; playerId: string | null; bindings: Record<string, string> }
+  | { type: 'combat.damagePrompted'; prompt: CombatDamagePrompt }
+  | { type: 'combat.damageResolved'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarked: number; armorMarked: number; resources?: CharacterResources }
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
   | { type: 'dice.rolled'; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources } }
@@ -86,7 +108,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       return { type: command.type, protocolVersion: 2, requestId: command.requestId }
     case 'room.updateAutomation': {
       const patch = command.patch
-      const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll']
+      const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll', 'mapCombatBinding', 'damagePromptOnHit']
       if (patch && typeof patch === 'object' && !Array.isArray(patch) && (Object.getPrototypeOf(patch) === Object.prototype || Object.getPrototypeOf(patch) === null)) {
         const entries = Object.entries(patch)
         if (entries.length > 0 && entries.every(([key, item]) => keys.includes(key) && typeof item === 'boolean')) {
@@ -127,6 +149,37 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'character.delete':
     case 'dice.clearHistory':
       return command as unknown as MutationCommand
+    case 'character.bindOwner':
+      if (typeof command.name === 'string' && Number.isSafeInteger(command.generation) && (command.generation as number) > 0 &&
+        (command.playerId === null || (typeof command.playerId === 'string' && /^[\w-]{1,128}$/.test(command.playerId)))) {
+        try { return { ...command, name: characterNameKey(command.name) } as MutationCommand } catch { break }
+      }
+      break
+    case 'combat.sendDamagePrompt': {
+      if (!command.prompt || typeof command.prompt !== 'object' || Array.isArray(command.prompt)) break
+      const prompt = command.prompt as Record<string, unknown>
+      if (typeof prompt.id !== 'string' || !/^[\w-]{1,128}$/.test(prompt.id) ||
+        typeof prompt.targetCharacterName !== 'string' || !prompt.targetCharacterName.trim() || prompt.targetCharacterName.trim().length > 80 ||
+        !Number.isSafeInteger(prompt.targetCharacterGeneration) || (prompt.targetCharacterGeneration as number) < 1 ||
+        typeof prompt.targetPlayerId !== 'string' || !/^[\w-]{1,128}$/.test(prompt.targetPlayerId) ||
+        typeof prompt.attackerName !== 'string' || !prompt.attackerName.trim() || prompt.attackerName.trim().length > 80 ||
+        typeof prompt.hitTotal !== 'number' || !Number.isFinite(prompt.hitTotal) ||
+        (prompt.evasion !== null && (typeof prompt.evasion !== 'number' || !Number.isFinite(prompt.evasion))) ||
+        typeof prompt.critical !== 'boolean' || typeof prompt.damageTotal !== 'number' || !Number.isFinite(prompt.damageTotal) || prompt.damageTotal <= 0 ||
+        typeof prompt.damageDetail !== 'string' || !prompt.damageDetail.trim() || prompt.damageDetail.trim().length > 256 ||
+        !['minor', 'major', 'severe'].includes(String(prompt.severity)) || (prompt.suggestedHp !== 1 && prompt.suggestedHp !== 2 && prompt.suggestedHp !== 3) ||
+        prompt.createdAt !== undefined) break
+      return { ...command, prompt: { ...prompt, targetCharacterName: prompt.targetCharacterName.trim(), attackerName: prompt.attackerName.trim(), damageDetail: prompt.damageDetail.trim() } } as MutationCommand
+    }
+    case 'combat.resolveDamagePrompt':
+      if (typeof command.promptId === 'string' && /^[\w-]{1,128}$/.test(command.promptId) &&
+        typeof command.characterName === 'string' && Number.isSafeInteger(command.generation) && (command.generation as number) > 0 &&
+        ['mark_hp', 'armor_and_hp', 'ignore'].includes(String(command.action)) &&
+        Number.isSafeInteger(command.hpMarks) && (command.hpMarks as number) >= 0 && (command.hpMarks as number) <= 3 &&
+        Number.isSafeInteger(command.armorMarks) && (command.armorMarks as number) >= 0 && (command.armorMarks as number) <= 3) {
+        try { return { ...command, characterName: characterNameKey(command.characterName) } as MutationCommand } catch { break }
+      }
+      break
     case 'xcard.set':
       if (typeof command.active === 'boolean') return command as unknown as MutationCommand
       break

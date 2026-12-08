@@ -1,15 +1,19 @@
 import { useEffect, useRef } from 'react'
 import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings } from '@dhgc/shared/desktop'
 
-const OPTIONS: Array<{ key: keyof Omit<RoomAutomationSettings, 'enabled'>; title: string; description: string }> = [
+const OPTIONS: Array<{ key: 'reactionRollToggle' | 'autoFearOnFearRoll' | 'autoHopeOnHopeRoll'; title: string; description: string }> = [
   { key: 'reactionRollToggle', title: '开启反应掷骰按钮', description: '在二元骰面板显示「反应掷骰」可选开关；反应掷骰不产生希望/恐惧点，也不会触发自动结算。' },
   { key: 'autoFearOnFearRoll', title: '恐惧结果自动增加恐惧点', description: '常规二元骰掷出恐惧结果时，房间恐惧点自动 +1（上限 12，反应掷骰不触发）。' },
   { key: 'autoHopeOnHopeRoll', title: '希望结果自动增加希望点', description: '从角色卡快捷掷出的常规二元骰出现希望结果或关键成功时，对应角色希望点自动 +1（上限为希望槽最大值，反应掷骰不触发）。' },
 ]
+const MAP_OPTIONS: Array<{ key: 'mapCombatBinding' | 'damagePromptOnHit'; title: string; description: string }> = [
+  { key: 'mapCombatBinding', title: '地图 Token 绑定与攻击', description: '主持人可将地图 Token 绑定至怪物手牌并右键发起攻击；玩家可在角色卡点绑定，放置 Token 时自动关联角色卡。' },
+  { key: 'damagePromptOnHit', title: '命中受伤弹窗提醒', description: '主持人攻击命中并结算伤害后，自动向对应角色卡的绑定玩家弹出扣血/扣甲确认窗（20 秒未操作自动忽略）。' },
+]
 const PRESETS: Array<{ label: string; color: string; settings: RoomAutomationSettings }> = [
   { label: '完全手动', color: '#64748B', settings: DEFAULT_ROOM_AUTOMATION },
-  { label: '半自动', color: '#004BD6', settings: { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false } },
-  { label: '全自动', color: '#0A0A0A', settings: { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true } },
+  { label: '半自动', color: '#004BD6', settings: { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: false } },
+  { label: '全自动', color: '#0A0A0A', settings: { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true } },
 ]
 
 export default function AutomationDialog({ automation, ready, onChange, onClose }: {
@@ -22,8 +26,9 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   useEffect(() => { const node = dialog.current; node?.showModal(); return () => node?.close() }, [])
   const toggle = (checked: boolean, onClick: () => void, label: string) => <button type="button" className={`automation-switch ${checked ? 'is-on' : ''}`} role="switch" aria-checked={checked} aria-label={label} disabled={!ready} onClick={onClick}><span /></button>
   const allSectionOptions = automation.enabled && OPTIONS.every(option => automation[option.key])
-  const noSectionOptions = OPTIONS.every(option => !automation[option.key])
-  const presetIndex = !automation.enabled || noSectionOptions ? 0 : allSectionOptions ? 2 : 1
+  const allMapOptions = automation.enabled && MAP_OPTIONS.every(option => automation[option.key])
+  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key])
+  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
 
   return <dialog ref={dialog} className="automation-dialog" onCancel={onClose} aria-labelledby="automation-title">
@@ -57,9 +62,18 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <button type="button" className={`automation-switch ${automation[option.key] ? 'is-on' : ''}`} role="switch" aria-checked={automation[option.key]} aria-label={option.title} disabled={!ready || !automation.enabled} onClick={() => onChange({ [option.key]: !automation[option.key] })}><span /></button>
         </div>)}
       </section>
-      <section className="automation-section automation-roadmap" aria-labelledby="automation-roadmap-title">
-        <h3 id="automation-roadmap-title">02 / 地图与战斗联动 <small>即将推出</small></h3>
-        <ul><li>Token 绑定角色卡 / 怪物手牌</li><li>地图内调用怪物攻击与射程提示</li><li>伤害阈值与护甲减伤建议</li></ul>
+      <section className="automation-section" aria-labelledby="automation-map-title">
+        <div className="automation-section__head">
+          <h3 id="automation-map-title">02 / 地图与战斗联动</h3>
+          {toggle(allMapOptions, () => onChange(allMapOptions
+            ? { mapCombatBinding: false, damagePromptOnHit: false }
+            : { enabled: true, mapCombatBinding: true, damagePromptOnHit: true }), '启用地图与战斗联动全部选项')}
+        </div>
+        {!automation.enabled && <p className="automation-hint">需先开启总开关</p>}
+        {MAP_OPTIONS.map(option => <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`} key={option.key}>
+          <div><strong>{option.title}</strong><p>{option.description}</p></div>
+          <button type="button" className={`automation-switch ${automation[option.key] ? 'is-on' : ''}`} role="switch" aria-checked={automation[option.key]} aria-label={option.title} disabled={!ready || !automation.enabled} onClick={() => onChange({ [option.key]: !automation[option.key] })}><span /></button>
+        </div>)}
       </section>
     </div>
   </dialog>

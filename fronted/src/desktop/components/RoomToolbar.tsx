@@ -28,7 +28,7 @@ export default function RoomToolbar({
   const copy = () => void navigator.clipboard?.writeText(inviteCode)
   const [shareLink, setShareLink] = useState('')
   const [shareStatus, setShareStatus] = useState('')
-  const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll)
+  const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll) + Number(automation.mapCombatBinding) + Number(automation.damagePromptOnHit)
   async function share() {
     const link = buildRoomLink(window.location.href, inviteCode)
     setShareLink(link)

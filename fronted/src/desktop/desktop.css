@@ -843,10 +843,6 @@ input, select, textarea {
 .automation-row.is-disabled { opacity: .55; }
 .automation-row strong { font-size: 14px; }
 .automation-row p { margin-top: 5px; color: var(--ink-secondary); font-size: 12px; line-height: 1.6; }
-.automation-roadmap h3 small { margin-left: 10px; color: var(--ink-muted); font-size: 11px; font-weight: 500; }
-.automation-roadmap ul { margin-top: 14px; padding: 12px 18px; list-style: none; border: 1px dashed var(--border-subtle); color: var(--ink-muted); font-size: 12px; }
-.automation-roadmap li { padding: 7px 0; }
-.automation-roadmap li::before { content: '— '; }
 .reaction-toggle { width: 100%; border: 1px solid var(--blue); color: var(--blue); background: var(--surface); }
 .reaction-toggle.is-on, .reaction-toggle.is-on:hover { background: var(--blue); color: #fff; }
 .reaction-tag { display: inline-block; color: #15803D; font-size: 11px; font-weight: 800; }

@@ -14,9 +14,12 @@ export function isMapAvatar(value: string): boolean {
   return value.length <= MAP_AVATAR_MAX_LENGTH && /^avatar-(square|circle):data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
 }
 export type MapTokenSize = 1 | 2 | 3
+export type MapTokenBinding =
+  | { kind: 'enemy'; enemyId: string; enemyName: string }
+  | { kind: 'character'; characterName: string }
 
 export type MapPoint = [number, number]
-export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize }
+export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
 export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; overlay?: string | null }
 export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [] }
@@ -80,7 +83,22 @@ export function mapTokenSize(token: Pick<MapToken, 'size'>): MapTokenSize { retu
 
 export function fitMapToken(token: MapToken): MapToken {
   const max = MAP_SIZE - mapTokenSize(token)
-  return { ...token, x: Math.min(token.x, max), y: Math.min(token.y, max) }
+  const { binding, ...rest } = token
+  return { ...rest, ...(binding ? { binding } : {}), x: Math.min(token.x, max), y: Math.min(token.y, max) }
+}
+
+function binding(value: unknown): MapTokenBinding | null {
+  if (value === null) return null
+  const item = record(value)
+  if (item.kind === 'enemy') {
+    if (typeof item.enemyName !== 'string' || !item.enemyName.trim() || item.enemyName.trim().length > 64) invalid()
+    return { kind: 'enemy', enemyId: identifier(item.enemyId), enemyName: item.enemyName.trim() }
+  }
+  if (item.kind === 'character') {
+    if (typeof item.characterName !== 'string' || !item.characterName.trim() || item.characterName.trim().length > 80) invalid()
+    return { kind: 'character', characterName: item.characterName.trim() }
+  }
+  return invalid()
 }
 
 function tokenSize(value: unknown): MapTokenSize {
@@ -89,7 +107,7 @@ function tokenSize(value: unknown): MapTokenSize {
 }
 function token(value: unknown): MapToken {
   const item = record(value)
-  return fitMapToken({ id: identifier(item.id), image: image(item.image), name: name(item.name), labelColor: color(item.labelColor), x: cell(item.x), y: cell(item.y), ...(item.size !== undefined ? { size: tokenSize(item.size) } : {}) })
+  return fitMapToken({ id: identifier(item.id), image: image(item.image), name: name(item.name), labelColor: color(item.labelColor), x: cell(item.x), y: cell(item.y), ...(item.size !== undefined ? { size: tokenSize(item.size) } : {}), ...(item.binding !== undefined ? { binding: binding(item.binding) } : {}) })
 }
 function stroke(value: unknown): MapStroke {
   const item = record(value)
@@ -116,6 +134,7 @@ export function parseMapOperation(input: Record<string, unknown>): MapOperation 
       if (inputPatch.name !== undefined) patch.name = name(inputPatch.name)
       if (inputPatch.labelColor !== undefined) patch.labelColor = color(inputPatch.labelColor)
       if (inputPatch.image !== undefined) patch.image = image(inputPatch.image)
+      if (inputPatch.binding !== undefined) patch.binding = binding(inputPatch.binding)
       if (!Object.keys(patch).length) invalid()
       return { type: input.type, id: identifier(input.id), patch }
     }

@@ -94,12 +94,40 @@ describe('Room V2 workerd integration', () => {
       sql.exec('INSERT INTO panel_v2_meta (id, room_json, seq, fear, xcard_json) VALUES (1, ?, ?, ?, ?)', previous.room_json, previous.seq, previous.fear, previous.xcard_json)
       const db = new RoomV2Storage(state.storage)
       db.initialize()
-      expect(db.snapshot('player-a', [])?.room.automation).toEqual({ enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false })
+      expect(db.snapshot('player-a', [])?.room.automation).toEqual({ enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false, mapCombatBinding: false, damagePromptOnHit: false })
+      expect(db.snapshot('player-a', [])?.room.characterBindings).toEqual({})
       const commands = new RoomV2Commands(db, () => undefined)
       const result = await commands.mutate('player-a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true } })
       expect(result.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, autoFearOnFearRoll: true } })
       expect(db.snapshot('player-a', [])?.room.automation).toMatchObject({ enabled: true, autoFearOnFearRoll: true })
       expect(db.receipt('player-a', 'settings')).not.toBeNull()
+    })
+  })
+  it('persists owner bindings and rolls back damage marks with an uncommitted receipt', async () => {
+    const { stub } = await createRoom('WRKPH2')
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const sheet = { ruleSetId: 'daggerheart' as const, name: '阿岚', hope: 2, hp: [false, false, false], stress: [false], armorBoxes: [false], cards: [] }
+      const resources = { hope: 2, hopeMax: 3, hp: [false, false, false], stress: [false], armor: [false] }
+      db.saveCharacter(sheet.name, 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+      const commands = new RoomV2Commands(db, () => undefined)
+      await commands.mutate('player-b', '乙', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'claim', name: sheet.name, generation: 1, playerId: 'player-b' })
+      expect(new RoomV2Storage(state.storage).snapshot('player-b', [])?.room.characterBindings).toEqual({ [sheet.name]: 'player-b' })
+      await commands.mutate('player-a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable', patch: { enabled: true, damagePromptOnHit: true } })
+      const prompt = { id: 'prompt-1', targetCharacterName: sheet.name, targetCharacterGeneration: 1, targetPlayerId: 'player-b', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 9, damageDetail: '1d8+1=9', severity: 'major' as const, suggestedHp: 2 as const }
+      await commands.mutate('player-a', '甲', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send', prompt })
+      state.storage.sql.exec("CREATE TRIGGER fail_damage_receipt BEFORE INSERT ON panel_v2_receipts WHEN NEW.request_id = 'resolve-fail' BEGIN SELECT RAISE(ABORT, 'simulated failure'); END")
+      const resolve = (requestId: string) => ({ type: 'combat.resolveDamagePrompt' as const, protocolVersion: 2 as const, requestId, promptId: prompt.id, characterName: sheet.name, generation: 1, action: 'armor_and_hp' as const, hpMarks: 1, armorMarks: 1 })
+      await expect(commands.mutate('player-b', '乙', resolve('resolve-fail'))).rejects.toMatchObject({ code: 'PERSISTENCE_FAILED' })
+      expect(db.snapshot('player-b', [])?.room.characters[0].resources.hp.slice(0, 3)).toEqual([false, false, false])
+      expect(db.snapshot('player-b', [])?.room.characters[0].resources.armor).toEqual([false])
+      expect(db.damagePrompt(prompt.id)?.resolved).toBe(false)
+      await commands.mutate('player-b', '乙', resolve('resolve-ok'))
+      expect(new RoomV2Storage(state.storage).snapshot('player-b', [])?.room.characters[0].resources.hp.slice(0, 3)).toEqual([true, false, false])
+      expect(new RoomV2Storage(state.storage).snapshot('player-b', [])?.room.characters[0].resources.armor).toEqual([true])
+      expect(db.damagePrompt(prompt.id)?.resolved).toBe(true)
+      await commands.mutate('player-a', '甲', { type: 'character.delete', protocolVersion: 2, requestId: 'delete', name: sheet.name, generation: 1 })
+      expect(db.snapshot('player-b', [])?.room.characterBindings).toEqual({})
     })
   })
   it('commits automatic Fear and Hope with rolls in SQLite and skips reaction retries', async () => {
@@ -178,7 +206,7 @@ describe('Room V2 workerd integration', () => {
 
       const authorization = `Bearer ${await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })}`
       const backup = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: authorization } }))).json() as { room: Record<string, unknown>; characters: unknown[] }
-      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characters', 'clocks', 'fear', 'name'])
+      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characterBindings', 'characters', 'clocks', 'fear', 'name'])
       expect(backup.characters).toHaveLength(1)
       const restored = await routeRoomV2(new Request('https://worker.test/api/v2/rooms/restore', { method: 'POST', body: JSON.stringify({ nickname: '恢复', backup }) }), env)
       expect(restored?.status).toBe(200)

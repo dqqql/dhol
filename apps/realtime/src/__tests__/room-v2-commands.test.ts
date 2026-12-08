@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-commands'
-import type { RoomEvent } from '@dhgc/shared/desktop'
+import type { CombatDamagePrompt, RoomEvent } from '@dhgc/shared/desktop'
 
 function fixture(randomInt?: (max: number) => number) {
   let seq = 0
   let fear = 3
   let automation_json: string | null = null
+  let bindings: Record<string, string> = {}
+  const prompts = new Map<string, { prompt: CombatDamagePrompt; resolved: boolean }>()
   let failNext = false
   const receipts = new Map<string, { payload_hash: string; seq: number; result_json: string }>()
   const dice = new Map<string, unknown>()
@@ -13,21 +15,68 @@ function fixture(randomInt?: (max: number) => number) {
   const events: RoomEvent[] = []
   const db: CommandStorage = {
     receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-    metaRow: () => ({ room_json: '{}', seq, fear, xcard_json: null, automation_json }),
+    metaRow: () => ({ room_json: JSON.stringify({ players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }), seq, fear, xcard_json: null, automation_json, character_bindings_json: JSON.stringify(bindings) }),
     characterHeader: () => null, resources: () => null, nextPosition: () => 0,
     transaction: callback => { if (failNext) { failNext = false; throw new Error('disk failed') } return callback() },
     advance: (next, nextFear, _xCard, automation) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation) },
     saveReceipt: (actor, requestId, hash, receiptSeq, result) => { receipts.set(`${actor}:${requestId}`, { payload_hash: hash, seq: receiptSeq, result_json: JSON.stringify(result) }) },
-    saveResources: () => undefined, saveCharacter: () => undefined, deleteCharacter: () => undefined,
+    saveResources: () => undefined, saveCharacter: () => undefined, deleteCharacter: name => { const next = { ...bindings }; delete next[name]; bindings = next },
+    characterBindings: () => bindings,
+    saveCharacterBindings: next => { bindings = next },
+    damagePrompt: id => prompts.get(id) ?? null,
+    saveDamagePrompt: prompt => { prompts.set(prompt.id, { prompt, resolved: false }) },
+    resolveDamagePrompt: id => { const stored = prompts.get(id); if (stored) stored.resolved = true },
     saveDice: (_seq, roll) => { dice.set(roll.id, roll) }, clearDice: () => { dice.clear() },
     saveRoomLog: () => undefined, clearRoomLog: () => undefined,
     clocks: () => [...clocks.values()], clock: id => clocks.get(id) ?? null,
     saveClock: clock => { clocks.set(clock.id, clock) }, deleteClock: id => { clocks.delete(id) },
   }
-  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, automation_json, receipts: receipts.size }) }
+  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, bindings, automation_json, receipts: receipts.size }) }
 }
 
 describe('Room V2 command commits', () => {
+  it('enforces one-to-one character claims and permits owner or GM unbinding', async () => {
+    const room = fixture()
+    room.db.characterHeader = name => ['阿岚', '阿德兰'].includes(name) ? { name, generation: 1, position: 0 } : null
+    const bind = (requestId: string, name: string, playerId: string | null) => ({ type: 'character.bindOwner' as const, protocolVersion: 2 as const, requestId, name, generation: 1, playerId })
+    expect((await room.commands.mutate('player-a', '甲', bind('claim', '阿岚', 'player-a'))).event).toMatchObject({ type: 'character.ownerChanged', bindings: { 阿岚: 'player-a' } })
+    await expect(room.commands.mutate('player-b', '乙', bind('steal', '阿岚', 'player-b'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('player-a', '甲', bind('second', '阿德兰', 'player-a'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('player-b', '乙', bind('forged', '阿德兰', 'player-a'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('player-b', '乙', bind('unauthorized', '阿岚', null))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-a', '甲', bind('release', '阿岚', null))
+    await room.commands.mutate('player-b', '乙', bind('claim-b', '阿德兰', 'player-b'))
+    await room.commands.mutate('gm', '主持人', bind('force', '阿德兰', null))
+    expect(room.state().bindings).toEqual({})
+    await room.commands.mutate('player-a', '甲', bind('reclaim', '阿岚', 'player-a'))
+    await room.commands.mutate('gm', '主持人', { type: 'character.delete', protocolVersion: 2, requestId: 'delete', name: '阿岚', generation: 1 })
+    expect(room.state().bindings).toEqual({})
+  })
+
+  it('resolves damage prompts once with atomic HP and Armor marks or ignore', async () => {
+    const room = fixture()
+    let resources = { hope: 1, hopeMax: 6, hp: [true, false, false, false], stress: [false], armor: [false] }
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    room.db.resources = name => name === '阿岚' ? resources : null
+    room.db.saveResources = (_name, next) => { resources = next }
+    await room.commands.mutate('gm', '主持人', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'claim', name: '阿岚', generation: 1, playerId: 'gm' })
+    await room.commands.mutate('gm', '主持人', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'release', name: '阿岚', generation: 1, playerId: null })
+    await room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'player-claim', name: '阿岚', generation: 1, playerId: 'player-a' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, damagePromptOnHit: true } })
+    const prompt = (id: string) => ({ id, targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major' as const, suggestedHp: 2 as const })
+    await room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-1', prompt: prompt('p1') })
+    const resolve = (requestId: string, promptId: string, action: 'armor_and_hp' | 'mark_hp' | 'ignore', hpMarks: number, armorMarks: number) => ({ type: 'combat.resolveDamagePrompt' as const, protocolVersion: 2 as const, requestId, promptId, characterName: '阿岚', generation: 1, action, hpMarks, armorMarks })
+    await expect(room.commands.mutate('gm', '主持人', resolve('gm-resolve', 'p1', 'mark_hp', 2, 0))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const changed = await room.commands.mutate('player-a', '甲', resolve('resolve-1', 'p1', 'armor_and_hp', 1, 1))
+    expect(changed.event).toMatchObject({ type: 'combat.damageResolved', hpMarked: 1, armorMarked: 1, resources: { hp: [true, true, false, false], armor: [true] } })
+    expect(resources.hp).toEqual([true, true, false, false])
+    await expect(room.commands.mutate('player-a', '甲', resolve('repeat', 'p1', 'mark_hp', 2, 0))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-2', prompt: prompt('p2') })
+    await expect(room.commands.mutate('player-a', '甲', resolve('armor-empty', 'p2', 'armor_and_hp', 1, 1))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const ignored = await room.commands.mutate('player-a', '甲', resolve('ignore', 'p2', 'ignore', 0, 0))
+    expect(ignored.event).toMatchObject({ hpMarked: 0, armorMarked: 0 })
+    expect(resources.hp).toEqual([true, true, false, false])
+  })
   it('persists default-off automation updates and skips unchanged patches', async () => {
     const room = fixture()
     expect(room.state().automation_json).toBeNull()

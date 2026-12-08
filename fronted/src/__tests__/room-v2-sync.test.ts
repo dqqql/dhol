@@ -22,7 +22,7 @@ describe('Room V2 sync', () => {
     const { sync } = harness()
     const requestId = sync.submit({ type: 'room.updateAutomation', patch: { enabled: true, autoFearOnFearRoll: true } })
     expect(sync.getState().room?.automation).toMatchObject({ enabled: true, autoFearOnFearRoll: true })
-    sync.receive({ type: 'room.automationChanged', seq: 1, requestId, automation: { enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false } })
+    sync.receive({ type: 'room.automationChanged', seq: 1, requestId, automation: { enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false, mapCombatBinding: false, damagePromptOnHit: false } })
     sync.receive({ type: 'operation.ack', seq: 1, requestId })
     expect(sync.getConfirmed()?.automation?.autoFearOnFearRoll).toBe(true)
     expect(sync.pending()).toHaveLength(0)

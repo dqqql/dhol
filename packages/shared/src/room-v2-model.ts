@@ -50,9 +50,12 @@ export interface RoomAutomationSettings {
   reactionRollToggle: boolean
   autoFearOnFearRoll: boolean
   autoHopeOnHopeRoll: boolean
+  mapCombatBinding: boolean
+  damagePromptOnHit: boolean
 }
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
   enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
+  mapCombatBinding: false, damagePromptOnHit: false,
 }
 export function normalizeRoomAutomation(value?: Partial<RoomAutomationSettings> | null): RoomAutomationSettings {
   return {
@@ -60,6 +63,8 @@ export function normalizeRoomAutomation(value?: Partial<RoomAutomationSettings> 
     reactionRollToggle: Boolean(value?.reactionRollToggle),
     autoFearOnFearRoll: Boolean(value?.autoFearOnFearRoll),
     autoHopeOnHopeRoll: Boolean(value?.autoHopeOnHopeRoll),
+    mapCombatBinding: Boolean(value?.mapCombatBinding),
+    damagePromptOnHit: Boolean(value?.damagePromptOnHit),
   }
 }
 export interface RoomV2Model {
@@ -73,6 +78,7 @@ export interface RoomV2Model {
   characters: CharacterSummary[]
   fear: { value: number; max: number }
   automation?: RoomAutomationSettings
+  characterBindings?: Record<string, string>
   clocks: CountdownClock[]
   dice: DiceRollRecord[]
   roomLog?: RoomLogEntry[]

@@ -728,6 +728,16 @@
   align-items: flex-start;
   gap: 12px;
 }
+.combat-toast[popover] { inset: 72px auto auto 50%; margin: 0; }
+.combat-toast:not(:popover-open) { display: none; }
+.combat-damage-prompt { position: fixed; inset: auto 24px 24px auto; margin: 0; width: min(430px, calc(100vw - 32px)); padding: 18px; border: 2px solid var(--border); border-radius: 0; background: var(--surface); color: var(--ink); box-shadow: 8px 8px 0 var(--border); font-family: var(--font); }
+.combat-damage-prompt__head { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 9px; border-bottom: 2px solid var(--border); }
+.combat-damage-prompt p { margin-top: 8px; font-size: 13px; }
+.combat-damage-prompt__detail { color: var(--ink-secondary); }
+.combat-damage-prompt__progress { height: 5px; margin: 14px 0; background: var(--surface-subtle); }
+.combat-damage-prompt__progress span { display: block; height: 100%; background: var(--red); transition: width 1s linear; }
+.combat-damage-prompt__actions { display: grid; gap: 7px; }
+.combat-damage-prompt__actions button { text-align: left; }
 
 .combat-toast.is-hit,
 .combat-toast.is-crit {

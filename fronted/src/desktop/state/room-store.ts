@@ -17,7 +17,13 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
       return { ...base, characters: characters.sort((a, b) => a.position - b.position) }
     }
     case 'character.resourcesChanged': return { ...base, characters: room.characters.map(character => character.name === event.name && character.generation === event.generation ? { ...character, resources: event.resources } : character) }
-    case 'character.deleted': return { ...base, characters: room.characters.filter(character => character.name !== event.name) }
+    case 'character.deleted': {
+      const bindings = { ...(room.characterBindings ?? {}) }
+      delete bindings[event.name]
+      return { ...base, characters: room.characters.filter(character => character.name !== event.name), characterBindings: bindings }
+    }
+    case 'character.ownerChanged': return { ...base, characterBindings: event.bindings }
+    case 'combat.damageResolved': return event.resources ? { ...base, characters: room.characters.map(character => character.name === event.characterName && character.generation === event.generation ? { ...character, resources: event.resources! } : character) } : base
     case 'room.fearChanged': return { ...base, fear: event.fear }
     case 'room.automationChanged': return { ...base, automation: event.automation }
     case 'dice.rolled': return { ...base, dice: [...room.dice, event.roll].slice(-50),

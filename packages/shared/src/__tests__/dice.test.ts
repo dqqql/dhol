@@ -7,6 +7,7 @@ describe('room automation defaults', () => {
     expect(normalizeRoomAutomation()).toEqual(DEFAULT_ROOM_AUTOMATION)
     expect(normalizeRoomAutomation(null)).toEqual(DEFAULT_ROOM_AUTOMATION)
     expect(normalizeRoomAutomation({ enabled: true, autoHopeOnHopeRoll: true })).toEqual({ ...DEFAULT_ROOM_AUTOMATION, enabled: true, autoHopeOnHopeRoll: true })
+    expect(DEFAULT_ROOM_AUTOMATION).toMatchObject({ mapCombatBinding: false, damagePromptOnHit: false })
   })
 })
 
