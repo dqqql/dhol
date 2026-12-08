@@ -9,6 +9,7 @@ describe('v2 protocol', () => {
     expect(() => parseMutationCommand({ ...base, type: 'character.bindOwner', name: '阿岚', generation: 0, playerId: 'bad' })).toThrow('INVALID_COMMAND')
     const prompt = { id: 'prompt-1', targetCharacterName: '阿岚', targetCharacterGeneration: 2, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 9, damageDetail: '1d8+1=9', severity: 'major', suggestedHp: 2 }
     expect(parseMutationCommand({ ...base, type: 'combat.sendDamagePrompt', prompt })).toMatchObject({ prompt })
+    expect(parseMutationCommand({ ...base, type: 'combat.sendDamagePrompt', prompt: { ...prompt, targetCharacterName: ' 阿岚 ' } })).toMatchObject({ prompt: { targetCharacterName: '阿岚' } })
     expect(() => parseMutationCommand({ ...base, type: 'combat.sendDamagePrompt', prompt: { ...prompt, suggestedHp: '2' } })).toThrow('INVALID_COMMAND')
     expect(parseMutationCommand({ ...base, type: 'combat.resolveDamagePrompt', promptId: 'prompt-1', characterName: '阿岚', generation: 2, action: 'armor_and_hp', hpMarks: 1, armorMarks: 1 })).toMatchObject({ action: 'armor_and_hp', hpMarks: 1 })
     expect(() => parseMutationCommand({ ...base, type: 'combat.resolveDamagePrompt', promptId: 'prompt-1', characterName: '阿岚', generation: 2, action: 'mark_hp', hpMarks: 4, armorMarks: 0 })).toThrow('INVALID_COMMAND')

@@ -90,8 +90,6 @@ function restoreState(value: unknown): { name: string; fear: number; automation:
   const room = backup.room as Partial<RoomV2Model>
   if (!Array.isArray(room.characters) || !room.fear || !Number.isFinite(room.fear.value) || (room.dice !== undefined && !Array.isArray(room.dice)) || (room.xCard !== undefined && (!room.xCard || typeof room.xCard.active !== 'boolean')) || backup.characters.length > 100) throw new Error('INVALID_BACKUP')
   const summaries = new Map(room.characters.map(summary => [summary.name, summary]))
-  const bindingsInput = room.characterBindings ?? {}
-  if (!bindingsInput || typeof bindingsInput !== 'object' || Array.isArray(bindingsInput) || Object.entries(bindingsInput).some(([name, playerId]) => !summaries.has(name) || typeof playerId !== 'string' || !/^[\w-]{1,128}$/.test(playerId))) throw new Error('INVALID_BACKUP')
   const characters = backup.characters.map((entry, index) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('INVALID_BACKUP')
     const item = entry as { name?: unknown; sheet?: unknown }
@@ -112,7 +110,7 @@ function restoreState(value: unknown): { name: string; fear: number; automation:
   if (dice.some(roll => !roll || typeof roll !== 'object' || typeof roll.id !== 'string' || typeof roll.actor_name !== 'string' || typeof roll.normalized_formula !== 'string' || !Array.isArray(roll.results))) throw new Error('INVALID_BACKUP')
   const clocks = room.clocks ?? []
   if (!Array.isArray(clocks) || clocks.length > 20 || new Set(clocks.map(clock => clock?.id)).size !== clocks.length || clocks.some(clock => !clock || typeof clock.id !== 'string' || !/^[\w-]{1,128}$/.test(clock.id) || typeof clock.name !== 'string' || !clock.name.trim() || clock.name.length > 60 || !Number.isSafeInteger(clock.max) || clock.max < 2 || clock.max > 12 || !Number.isSafeInteger(clock.value) || clock.value < 0 || clock.value > clock.max)) throw new Error('INVALID_BACKUP')
-  return { name: text(room.name, 60) || 'Restored Room', fear: Math.max(0, Math.min(12, Math.floor(room.fear.value))), automation: normalizeRoomAutomation(room.automation), characterBindings: bindingsInput, xCard: { active: room.xCard?.active ?? false, updatedAt: typeof room.xCard?.updatedAt === 'string' ? room.xCard.updatedAt : null }, dice: dice.slice(-50), clocks, map: parseRoomMap(room.map), characters }
+  return { name: text(room.name, 60) || 'Restored Room', fear: Math.max(0, Math.min(12, Math.floor(room.fear.value))), automation: normalizeRoomAutomation(room.automation), characterBindings: {}, xCard: { active: room.xCard?.active ?? false, updatedAt: typeof room.xCard?.updatedAt === 'string' ? room.xCard.updatedAt : null }, dice: dice.slice(-50), clocks, map: parseRoomMap(room.map), characters }
 }
 
 async function restore(request: Request, env: RoomV2Env): Promise<Response> {

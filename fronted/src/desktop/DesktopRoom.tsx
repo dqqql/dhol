@@ -86,7 +86,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
 
   useEffect(() => {
     const node = toastRef.current
-    if (!node) return
+    if (!node || typeof node.showPopover !== 'function') return
     if (node.matches(':popover-open')) node.hidePopover()
     if (combatToast) node.showPopover()
   }, [combatToast, mapOpen])
@@ -133,12 +133,18 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const ui = useSyncExternalStore(sync.ui.subscribe, sync.ui.getState)
   const room = state.room
   const ready = state.connection === 'ready'
-  const automation = normalizeRoomAutomation(room?.automation)
-  const isGm = Boolean(room && (room.members[0]?.id === session.playerId || ownerKey))
+  const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
+  const isGm = Boolean(room && room.members[0]?.id === session.playerId)
   const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
+  const memberNames = useMemo(() => Object.fromEntries((room?.members ?? []).map(member => [member.id, member.nickname])), [room?.members])
   useEffect(() => {
     if (!automation.enabled || !automation.reactionRollToggle) setReactionMode(false)
   }, [automation.enabled, automation.reactionRollToggle])
+  useEffect(() => {
+    if (!damagePrompt) return
+    const exists = room?.characters.some(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)
+    if (!exists) setDamagePrompt(null)
+  }, [damagePrompt, room?.characters])
   const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
   // The Pages frontend can deploy before the realtime Worker. Older snapshots
@@ -775,7 +781,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
             bindings={room.characterBindings}
             playerId={session.playerId}
             isGm={isGm}
-            memberNames={Object.fromEntries(room.members.map(member => [member.id, member.nickname]))}
+            memberNames={memberNames}
             onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
           />
 

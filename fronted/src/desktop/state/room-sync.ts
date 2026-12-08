@@ -21,8 +21,14 @@ function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
     const command = entry.command
     if (command.type === 'character.bindOwner') {
       const bindings = { ...(view.characterBindings ?? {}) }
-      if (command.playerId === null) delete bindings[command.name]
-      else bindings[command.name] = command.playerId
+      if (command.playerId === null) {
+        delete bindings[command.name]
+      } else {
+        for (const [name, playerId] of Object.entries(bindings)) {
+          if (name !== command.name && playerId === command.playerId) delete bindings[name]
+        }
+        bindings[command.name] = command.playerId
+      }
       view = { ...view, characterBindings: bindings }
     } else if ('name' in command && 'generation' in command) {
       if (command.type === 'character.delete') continue

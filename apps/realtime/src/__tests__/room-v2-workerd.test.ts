@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest'
-import { MAP_DATA_BYTES, MAP_STROKE_POINTS, summaryFromSheet, utf8Bytes, type CharacterSheetJson, type MapStroke, type RoomEvent, type RoomServerMessage, type RoomSnapshot } from '@dhgc/shared/desktop'
+import { MAP_DATA_BYTES, MAP_STROKE_POINTS, summaryFromSheet, utf8Bytes, type CharacterSheetJson, type CombatDamagePrompt, type MapStroke, type RoomEvent, type RoomServerMessage, type RoomSnapshot } from '@dhgc/shared/desktop'
 import daggerheart from '../../../../packages/shared/src/__tests__/fixtures/daggerheart-sheet.json'
 import { signRoomV2Session } from '../room-v2-session'
 import { roomOwnerKeyHash } from '../room-owner-key'
@@ -125,9 +125,41 @@ describe('Room V2 workerd integration', () => {
       await commands.mutate('player-b', '乙', resolve('resolve-ok'))
       expect(new RoomV2Storage(state.storage).snapshot('player-b', [])?.room.characters[0].resources.hp.slice(0, 3)).toEqual([true, false, false])
       expect(new RoomV2Storage(state.storage).snapshot('player-b', [])?.room.characters[0].resources.armor).toEqual([true])
-      expect(db.damagePrompt(prompt.id)?.resolved).toBe(true)
+      expect(db.damagePrompt(prompt.id)).toBeNull()
       await commands.mutate('player-a', '甲', { type: 'character.delete', protocolVersion: 2, requestId: 'delete', name: sheet.name, generation: 1 })
       expect(db.snapshot('player-b', [])?.room.characterBindings).toEqual({})
+    })
+  })
+  it('prunes resolved and expired damage prompts', async () => {
+    const { stub } = await createRoom('WRKPRUNE')
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const prompt = (id: string): CombatDamagePrompt => ({ id, targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-b', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 9, damageDetail: '9', severity: 'major', suggestedHp: 2, createdAt: new Date().toISOString() })
+      db.saveDamagePrompt(prompt('fresh'))
+      db.saveDamagePrompt(prompt('resolved'))
+      db.resolveDamagePrompt('resolved')
+      expect(db.damagePrompt('fresh')).not.toBeNull()
+      expect(db.damagePrompt('resolved')).toBeNull()
+      state.storage.sql.exec('UPDATE panel_v2_damage_prompts SET created_at_ms = 0 WHERE id = ?', 'fresh')
+      db.saveDamagePrompt(prompt('trigger'))
+      expect(db.damagePrompt('fresh')).toBeNull()
+      expect(db.damagePrompt('trigger')).not.toBeNull()
+    })
+  })
+  it('clears stale character bindings when restoring a backup', async () => {
+    const { stub } = await createRoom('WRKRSTB')
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const commands = new RoomV2Commands(db, () => undefined)
+      await commands.replace('delivery', 'deliver-restore', daggerheart as CharacterSheetJson)
+      const character = db.snapshot('player-a', [])!.room.characters[0]
+      await commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'claim', name: character.name, generation: character.generation, playerId: 'player-a' })
+      const backup = db.export() as { room: Record<string, unknown>; characters: unknown[] }
+      expect(backup.room.characterBindings).toEqual({ [character.name]: 'player-a' })
+      const restored = await routeRoomV2(new Request('https://worker.test/api/v2/rooms/restore', { method: 'POST', body: JSON.stringify({ nickname: '恢复', backup }) }), env)
+      expect(restored?.status).toBe(200)
+      const payload = await restored?.json() as { room: { characterBindings: Record<string, string> } }
+      expect(payload.room.characterBindings).toEqual({})
     })
   })
   it('commits automatic Fear and Hope with rolls in SQLite and skips reaction retries', async () => {

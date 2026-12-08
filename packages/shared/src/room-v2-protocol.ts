@@ -169,7 +169,9 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         typeof prompt.damageDetail !== 'string' || !prompt.damageDetail.trim() || prompt.damageDetail.trim().length > 256 ||
         !['minor', 'major', 'severe'].includes(String(prompt.severity)) || (prompt.suggestedHp !== 1 && prompt.suggestedHp !== 2 && prompt.suggestedHp !== 3) ||
         prompt.createdAt !== undefined) break
-      return { ...command, prompt: { ...prompt, targetCharacterName: prompt.targetCharacterName.trim(), attackerName: prompt.attackerName.trim(), damageDetail: prompt.damageDetail.trim() } } as MutationCommand
+      try {
+        return { ...command, prompt: { ...prompt, targetCharacterName: characterNameKey(prompt.targetCharacterName as string), attackerName: prompt.attackerName.trim(), damageDetail: prompt.damageDetail.trim() } } as MutationCommand
+      } catch { break }
     }
     case 'combat.resolveDamagePrompt':
       if (typeof command.promptId === 'string' && /^[\w-]{1,128}$/.test(command.promptId) &&

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { normalizeRoomAutomation, type DiceRollRecord } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type CharacterResources, type CombatDamagePrompt, type DiceRollRecord } from '@dhgc/shared/desktop'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import { applyRoomEvent } from '../desktop/state/room-store'
 import DicePanel from '../desktop/components/DicePanel'
 import AutomationDialog from '../desktop/components/AutomationDialog'
 import RoomToolbar from '../desktop/components/RoomToolbar'
+import CombatDamageModal from '../desktop/combat/CombatDamageModal'
 import { damageSeverity } from '../desktop/combat/damage-severity'
 
 describe('room automation event projection', () => {
@@ -45,6 +46,18 @@ describe('room automation event projection', () => {
     expect(damageSeverity(5, '5', '10')).toEqual({ severity: 'major', suggestedHp: 2 })
     expect(damageSeverity(10, '5', '10')).toEqual({ severity: 'severe', suggestedHp: 3 })
     expect(damageSeverity(8, null, null)).toEqual({ severity: 'minor', suggestedHp: 1 })
+  })
+  it('clamps damage buttons to the remaining HP boxes', () => {
+    const basePrompt: CombatDamagePrompt = { id: 'prompt', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'severe', suggestedHp: 3, createdAt: new Date().toISOString() }
+    const resources: CharacterResources = { hope: 1, hopeMax: 6, hp: [false, true, true, true], stress: [false], armor: [false] }
+    const render = (prompt: CombatDamagePrompt, res: CharacterResources) => renderToStaticMarkup(createElement(CombatDamageModal, { prompt, resources: res, ready: true, mapOpen: false, onResolve: () => undefined }))
+    const clamped = render(basePrompt, resources)
+    expect(clamped).toContain('标 1 点生命（仅剩 1 格）')
+    expect(clamped).toContain('耗 1 护甲 · 标 1 点生命（仅剩 1 格）')
+    const full = render(basePrompt, { ...resources, hp: [true, true, true, true] })
+    expect(full).toContain('生命已满')
+    const minor = render({ ...basePrompt, suggestedHp: 1 }, resources)
+    expect(minor).toContain('耗 1 护甲 · 标 0 点生命')
   })
   it('applies settings and atomic dice side effects together', () => {
     const initial = createRoomV2Fixture()

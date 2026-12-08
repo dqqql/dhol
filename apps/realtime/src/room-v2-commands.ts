@@ -230,8 +230,9 @@ export class RoomV2Commands {
           if (command.playerId !== actor || currentOwner && currentOwner !== actor || Object.entries(bindings).some(([name, playerId]) => name !== header.name && playerId === actor)) throw new CommandFailure('INVALID_COMMAND', '角色已被绑定或账号已有角色')
           if (currentOwner === actor) return { event: null, write: () => undefined }
         } else {
+          if (!currentOwner) return { event: null, write: () => undefined }
           const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
-          if (!currentOwner || currentOwner !== actor && creator !== actor) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
+          if (currentOwner !== actor && creator !== actor) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
         }
         const next = { ...bindings }
         if (command.playerId === null) delete next[header.name]

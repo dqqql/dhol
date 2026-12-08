@@ -33,7 +33,7 @@ export class RoomV2Storage {
     this.deleted = false
     this.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS panel_v2_meta (id INTEGER PRIMARY KEY CHECK (id = 1), room_json TEXT NOT NULL, seq INTEGER NOT NULL, fear INTEGER NOT NULL, xcard_json TEXT, automation_json TEXT, character_bindings_json TEXT);
-      CREATE TABLE IF NOT EXISTS panel_v2_damage_prompts (id TEXT PRIMARY KEY, prompt_json TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS panel_v2_damage_prompts (id TEXT PRIMARY KEY, prompt_json TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, created_at_ms INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS panel_v2_characters (name TEXT PRIMARY KEY, generation INTEGER NOT NULL, position INTEGER NOT NULL, source_json TEXT NOT NULL, summary_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_resources (name TEXT PRIMARY KEY, resources_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_dice (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, record_json TEXT NOT NULL);
@@ -49,6 +49,8 @@ export class RoomV2Storage {
     const metaColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_meta)').toArray()
     if (!metaColumns.some(column => column.name === 'automation_json')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN automation_json TEXT')
     if (!metaColumns.some(column => column.name === 'character_bindings_json')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN character_bindings_json TEXT')
+    const promptColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_damage_prompts)').toArray()
+    if (!promptColumns.some(column => column.name === 'created_at_ms')) this.storage.sql.exec('ALTER TABLE panel_v2_damage_prompts ADD COLUMN created_at_ms INTEGER NOT NULL DEFAULT 0')
     this.storage.sql.exec('INSERT OR IGNORE INTO panel_v2_receipt_gc (id, legacy_epoch_ms) VALUES (1, ?)', Date.now())
   }
 
@@ -174,11 +176,17 @@ export class RoomV2Storage {
   }
 
   saveDamagePrompt(prompt: CombatDamagePrompt): void {
-    this.storage.sql.exec('INSERT INTO panel_v2_damage_prompts (id, prompt_json) VALUES (?, ?)', prompt.id, JSON.stringify(prompt))
+    this.storage.sql.exec('INSERT INTO panel_v2_damage_prompts (id, prompt_json, created_at_ms) VALUES (?, ?, ?)', prompt.id, JSON.stringify(prompt), Date.now())
+    this.pruneDamagePrompts()
   }
 
   resolveDamagePrompt(id: string): void {
     this.storage.sql.exec('UPDATE panel_v2_damage_prompts SET resolved = 1 WHERE id = ?', id)
+    this.pruneDamagePrompts()
+  }
+
+  private pruneDamagePrompts(): void {
+    this.storage.sql.exec('DELETE FROM panel_v2_damage_prompts WHERE resolved = 1 OR created_at_ms < ?', Date.now() - 5 * 60 * 1000)
   }
 
   saveReceipt(actor: string, requestId: string, hash: string, seq: number, result: unknown): void {

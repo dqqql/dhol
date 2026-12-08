@@ -398,6 +398,16 @@ export default function MapPanel({
   const [aiming, setAiming] = useState<{ sourceId: string; enemyId: string; targetId: string | null; advantage: DiceModifierMode } | null>(null)
   const [aimPoint, setAimPoint] = useState<MapPoint | null>(null)
   const [attackBusy, setAttackBusy] = useState(false)
+  const enemyContextRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!enemyContext) return
+    const closeOutside = (event: PointerEvent) => {
+      if (enemyContextRef.current && !enemyContextRef.current.contains(event.target as Node)) setEnemyContext(null)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [enemyContext])
 
   const projected = useMemo(() => projectMap(map, pending), [map, pending])
   const miniBounds = miniMapBounds(projected.tokens.values())
@@ -451,6 +461,8 @@ export default function MapPanel({
     setHoverCell(null)
     setHoverStrokeId(null)
     setAddMenuOpen(false)
+    setEnemyContext(null)
+    setAiming(null)
     setMinimized(true)
   }
 
@@ -1117,7 +1129,7 @@ export default function MapPanel({
         {mapBoard}
       </div>
 
-      {enemyContext && <div className="room-map-enemy-context" style={{ left: enemyContext.x, top: enemyContext.y }}><button type="button" onClick={() => {
+      {enemyContext && <div ref={enemyContextRef} className="room-map-enemy-context" style={{ left: enemyContext.x, top: enemyContext.y }}><button type="button" onClick={() => {
         const token = projected.tokens.get(enemyContext.tokenId)
         const binding = token?.binding
         if (binding?.kind === 'enemy') setAiming({ sourceId: token!.id, enemyId: binding.enemyId, targetId: null, advantage: 'normal' })

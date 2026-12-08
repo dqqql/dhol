@@ -53,6 +53,16 @@ describe('Room V2 command commits', () => {
     expect(room.state().bindings).toEqual({})
   })
 
+  it('treats unbinding an unclaimed character as a no-op without an event', async () => {
+    const room = fixture()
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    const unbind = (requestId: string) => ({ type: 'character.bindOwner' as const, protocolVersion: 2 as const, requestId, name: '阿岚', generation: 1, playerId: null })
+    const result = await room.commands.mutate('player-a', '甲', unbind('release-unbound'))
+    expect(result.event).toBeNull()
+    expect(room.state().seq).toBe(0)
+    expect(room.state().bindings).toEqual({})
+  })
+
   it('resolves damage prompts once with atomic HP and Armor marks or ignore', async () => {
     const room = fixture()
     let resources = { hope: 1, hopeMax: 6, hp: [true, false, false, false], stress: [false], armor: [false] }

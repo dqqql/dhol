@@ -28,6 +28,14 @@ describe('Room V2 sync', () => {
     expect(sync.pending()).toHaveLength(0)
     sync.destroy()
   })
+  it('projects one-to-one owner binding without transient double-binding', () => {
+    const { sync } = harness()
+    sync.submit({ type: 'character.bindOwner', name: '阿岚', generation: 1, playerId: 'player-a' })
+    expect(sync.getState().room?.characterBindings).toEqual({ 阿岚: 'player-a' })
+    sync.submit({ type: 'character.bindOwner', name: '阿德兰', generation: 1, playerId: 'player-a' })
+    expect(sync.getState().room?.characterBindings).toEqual({ 阿德兰: 'player-a' })
+    sync.destroy()
+  })
   it('shares other members logs without duplicates across events, reconnects and clearing', () => {
     const { sync, room } = harness()
     const entry = { id: 'shared-log', text: '恐惧点 → 1', actorId: 'player-b', actorName: '乙', createdAt: '2026-11-24T02:00:00.000Z' }
