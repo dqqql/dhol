@@ -25,6 +25,7 @@ function CharacterSummaryCard({
   onAddIndicator,
   onAdjustIndicator,
   onQuickRollStat,
+  binding,
 }: {
   character: CharacterSummary
   ready: boolean
@@ -39,6 +40,7 @@ function CharacterSummaryCard({
   onAddIndicator: (name: string, value: number) => void
   onAdjustIndicator: (id: string, delta: 1 | -1) => void
   onQuickRollStat: (character: CharacterSummary, statName: string, statVal: string) => void
+  binding?: { label: string; title: string; disabled: boolean; own: boolean; onClick: () => void }
 }) {
   const [addingIndicator, setAddingIndicator] = useState(false)
   const [indicatorName, setIndicatorName] = useState('')
@@ -86,6 +88,7 @@ function CharacterSummaryCard({
       </div>
       <div className="character-card__actions">
         <button type="button" className="btn-indicator-add" disabled={!ready || indicators.length >= 6} onClick={() => setAddingIndicator(open => !open)}>指示物</button>
+        {binding && <button type="button" className={`btn-character-bind ${binding.own ? 'is-bound' : ''}`} title={binding.title} disabled={!ready || binding.disabled} onClick={binding.onClick}>{binding.label}</button>}
         <button type="button" className="btn-remove-player" disabled={!ready} onClick={onDelete}>移除</button>
       </div>
     </header>

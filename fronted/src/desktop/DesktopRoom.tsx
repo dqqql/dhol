@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import type { CharacterResources, CharacterSheetJson, CharacterSummary, DiceRollRecord, DiceRollRequest, TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -13,10 +13,13 @@ import XCard from './components/XCard'
 import DicePanel, { type DicePanelTab } from './components/DicePanel'
 import RoomToolbar from './components/RoomToolbar'
 import BackupDialog from './components/BackupDialog'
+import AutomationDialog from './components/AutomationDialog'
 import EnemyLibraryDialog from './combat/EnemyLibraryDialog'
 import EnemyHandDock from './combat/EnemyHandDock'
 import AimingArrowOverlay, { type Point2D } from './combat/AimingArrowOverlay'
 import { applyCriticalDamage, formatSignedModifier, parseDamageFormula, parseEvasionValue } from './combat/damage-formula'
+import { damageSeverity } from './combat/damage-severity'
+import CombatDamageModal from './combat/CombatDamageModal'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -45,6 +48,8 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const quickRollSequence = useRef(0)
   const legacyClocksQueued = useRef(false)
   const [diceTab, setDiceTab] = useState<DicePanelTab>('dual')
+  const [reactionMode, setReactionMode] = useState(false)
+  const [automationOpen, setAutomationOpen] = useState(false)
   const [detail, setDetail] = useState<{ character: CharacterSummary; state: DetailState } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -71,6 +76,20 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const [flights, setFlights] = useState<LightAbsorbFlight[]>([])
   const [absorbingPulse, setAbsorbingPulse] = useState(false)
   const [combatToast, setCombatToast] = useState<CombatToastData | null>(null)
+  const toastRef = useRef<HTMLDivElement>(null)
+  const [damagePrompt, setDamagePrompt] = useState<CombatDamagePrompt | null>(null)
+
+  useEffect(() => sync.subscribeEvent(event => {
+    if (event.type === 'combat.damagePrompted' && event.prompt.targetPlayerId === session.playerId) setDamagePrompt(event.prompt)
+    if (event.type === 'combat.damageResolved') setDamagePrompt(current => current?.id === event.promptId ? null : current)
+  }), [sync, session.playerId])
+
+  useEffect(() => {
+    const node = toastRef.current
+    if (!node || typeof node.showPopover !== 'function') return
+    if (node.matches(':popover-open')) node.hidePopover()
+    if (combatToast) node.showPopover()
+  }, [combatToast, mapOpen])
 
   useEffect(() => {
     setEnemyHand(loadEnemyHand(localStorage, session.roomId))
@@ -114,6 +133,18 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const ui = useSyncExternalStore(sync.ui.subscribe, sync.ui.getState)
   const room = state.room
   const ready = state.connection === 'ready'
+  const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
+  const isGm = Boolean(room && room.members[0]?.id === session.playerId)
+  const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
+  const memberNames = useMemo(() => Object.fromEntries((room?.members ?? []).map(member => [member.id, member.nickname])), [room?.members])
+  useEffect(() => {
+    if (!automation.enabled || !automation.reactionRollToggle) setReactionMode(false)
+  }, [automation.enabled, automation.reactionRollToggle])
+  useEffect(() => {
+    if (!damagePrompt) return
+    const exists = room?.characters.some(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)
+    if (!exists) setDamagePrompt(null)
+  }, [damagePrompt, room?.characters])
   const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
   // The Pages frontend can deploy before the realtime Worker. Older snapshots
@@ -211,7 +242,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     await scrollToDicePanel(dicePanelRef.current)
     if (sequence !== quickRollSequence.current || sync.getState().connection !== 'ready') return
 
-    submit({ type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [] } })
+    submit({ type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [], source_character_name: character.name, ...(automation.enabled && automation.reactionRollToggle && reactionMode ? { reaction: true } : {}) } })
     addRoomLog(`${character.name} 掷${statName}（${modifier >= 0 ? '+' : ''}${modifier}）`)
   }
 
@@ -496,12 +527,15 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     }, 4500)
   }
 
-  async function handleConfirmEnemyAttack() {
-    if (!selectedEnemy || !selectedTargetCharacter || !ready || attacking) return
+  async function handleConfirmEnemyAttack(enemyOverride?: EnemyHandCard, targetOverride?: CharacterSummary, advantageOverride?: DiceModifierMode) {
+    const enemy = enemyOverride ?? selectedEnemy
+    const target = targetOverride ?? selectedTargetCharacter
+    const advantage = advantageOverride ?? attackAdvantage
+    if (!enemy || !target || !ready || attacking) return
 
-    const baseDamage = parseDamageFormula(selectedEnemy.damageFormula)
+    const baseDamage = parseDamageFormula(enemy.damageFormula)
     if (baseDamage.kind === 'error') {
-      sync.ui.setNotice(`【${selectedEnemy.name}】伤害公式无效：${baseDamage.message}`)
+      sync.ui.setNotice(`【${enemy.name}】伤害公式无效：${baseDamage.message}`)
       return
     }
 
@@ -514,9 +548,9 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
         type: 'dice.roll',
         payload: {
           mode: 'standard',
-          modifier_mode: attackAdvantage,
+          modifier_mode: advantage,
           repeat: 1,
-          modifier: selectedEnemy.attackModifier,
+          modifier: enemy.attackModifier,
           dice: [{ sides: 20, count: 1 }],
         },
       })
@@ -525,21 +559,21 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
       const hitResult = hitRecord.results[0]
       const hitTotal = hitResult?.total ?? 0
       const naturalD20 = hitResult?.kept_primary ?? hitResult?.primary_rolls[0]
-      const evasion = parseEvasionValue(selectedTargetCharacter.evasion)
+      const evasion = parseEvasionValue(target.evasion)
       const isCrit = naturalD20 === 20
       const parsedDamage = applyCriticalDamage(baseDamage, isCrit)
       if (parsedDamage.kind === 'error') throw new Error(parsedDamage.message)
       const isHit = evasion === null ? true : hitTotal >= evasion
 
-      const advSuffix = attackAdvantage === 'advantage' ? '(优势)' : attackAdvantage === 'disadvantage' ? '(劣势)' : ''
-      const hitFormulaText = `1d20${advSuffix}[${naturalD20 ?? '?'}] ${formatSignedModifier(selectedEnemy.attackModifier)} = ${hitTotal}`
+      const advSuffix = advantage === 'advantage' ? '(优势)' : advantage === 'disadvantage' ? '(劣势)' : ''
+      const hitFormulaText = `1d20${advSuffix}[${naturalD20 ?? '?'}] ${formatSignedModifier(enemy.attackModifier)} = ${hitTotal}`
 
       if (evasion !== null && !isHit) {
-        addRoomLog(`${selectedEnemy.name} 攻击 ${selectedTargetCharacter.name}：${hitFormulaText} < 闪避 ${evasion}（未命中）`, '战斗')
+        addRoomLog(`${enemy.name} 攻击 ${target.name}：${hitFormulaText} < 闪避 ${evasion}（未命中）`, '战斗')
         showToast({
           id: crypto.randomUUID(),
-          enemyName: selectedEnemy.name,
-          targetName: selectedTargetCharacter.name,
+          enemyName: enemy.name,
+          targetName: target.name,
           hitFormula: hitFormulaText,
           hitTotal,
           naturalD20,
@@ -580,14 +614,14 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
       const outcome: CombatToastData['outcome'] = evasion === null ? 'unverified' : isCrit ? 'crit' : 'hit'
       const outcomeLabel = outcome === 'crit' ? '暴击命中' : outcome === 'hit' ? '命中' : '未填闪避·直接掷伤'
       addRoomLog(
-        `${selectedEnemy.name} 攻击 ${selectedTargetCharacter.name}：${hitFormulaText}${evasion !== null ? ` ≥ 闪避 ${evasion}` : ''}（${outcomeLabel}）→ 伤害 ${damageDetail}`,
+        `${enemy.name} 攻击 ${target.name}：${hitFormulaText}${evasion !== null ? ` ≥ 闪避 ${evasion}` : ''}（${outcomeLabel}）→ 伤害 ${damageDetail}`,
         '战斗'
       )
 
       showToast({
         id: crypto.randomUUID(),
-        enemyName: selectedEnemy.name,
-        targetName: selectedTargetCharacter.name,
+        enemyName: enemy.name,
+        targetName: target.name,
         hitFormula: hitFormulaText,
         hitTotal,
         naturalD20,
@@ -597,6 +631,16 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
         damageTotal,
         damageDetail,
       })
+
+      const boundPlayerId = sync.getState().room?.characterBindings?.[target.name]
+      if (isGm && automation.enabled && automation.damagePromptOnHit && damageTotal > 0 && boundPlayerId) {
+        const severity = damageSeverity(damageTotal, target.minorThreshold, target.majorThreshold)
+        sync.submit({ type: 'combat.sendDamagePrompt', prompt: {
+          id: crypto.randomUUID(), targetCharacterName: target.name, targetCharacterGeneration: target.generation,
+          targetPlayerId: boundPlayerId, attackerName: enemy.name, hitTotal, evasion, critical: isCrit,
+          damageTotal, damageDetail, ...severity,
+        } })
+      }
 
       setSelectedEnemyId(null)
       setSelectedTargetKey(null)
@@ -609,8 +653,8 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
 
   return <main className="desktop-app">
     {/* 攻击战报浮层 */}
-    {combatToast && (
-      <div className={`combat-toast is-${combatToast.outcome}`} role="status" aria-live="polite">
+    <div ref={toastRef} popover="manual" className={`combat-toast ${combatToast ? `is-${combatToast.outcome}` : ''}`} role="status" aria-live="polite">
+    {combatToast && <>
         <div className="combat-toast__body">
           <div className="combat-toast__title">
             {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
@@ -630,8 +674,8 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
           )}
         </div>
         <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
-      </div>
-    )}
+      </>}
+    </div>
 
     <div className="room-topbar">
       {/* X卡全局暂停横幅 */}
@@ -646,6 +690,8 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
         status={state.connection}
         activeCount={room?.members.filter(m => m.online).length}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
+        automation={automation}
+        onAutomation={() => setAutomationOpen(true)}
         onExport={() => sync.ui.setDialog('backup')}
         onLeave={onLeave}
         onDelete={room?.members[0]?.nickname === session.nickname && (ownerKey || room.members[0]?.id === session.playerId) ? () => { setDeleteError(''); setDeleteOpen(true) } : undefined}
@@ -731,6 +777,12 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
             onAddIndicator={(character, name, value) => submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id: crypto.randomUUID(), indicatorName: name, value })}
             onAdjustIndicator={(character, id, delta) => submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id, delta })}
             onQuickRollStat={quickRollStat}
+            bindingEnabled={automation.enabled && (automation.mapCombatBinding || automation.damagePromptOnHit)}
+            bindings={room.characterBindings}
+            playerId={session.playerId}
+            isGm={isGm}
+            memberNames={memberNames}
+            onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
           />
 
           {/* 模块三：掷骰 (对称三栏：房间记录 + 掷骰操作 + 掷骰记录) */}
@@ -740,6 +792,9 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
             ready={ready}
             pending={sync.pending().some(entry => entry.command.type === 'dice.roll')}
             activeTab={diceTab}
+            automation={automation}
+            reactionMode={reactionMode}
+            onReactionModeChange={setReactionMode}
             onActiveTabChange={setDiceTab}
             onRoll={(request: DiceRollRequest) => submit({ type: 'dice.roll', payload: request })}
             onClear={() => submit({ type: 'dice.clearHistory' })}
@@ -795,7 +850,13 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
       </>
     )}
 
-    {mapOpen && room?.map && <MapPanel map={room.map} sync={sync} pending={sync.pending()} connected={ready} onClose={() => setMapOpen(false)} />}
+    {mapOpen && room?.map && <MapPanel map={room.map} sync={sync} pending={sync.pending()} connected={ready} onClose={() => setMapOpen(false)} automation={automation} isGm={isGm} myBoundCharacterName={myBoundCharacterName} enemyHand={enemyHand} characters={room.characters} onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)} />}
+    {damagePrompt && room?.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration) && <CombatDamageModal key={damagePrompt.id} prompt={damagePrompt} resources={room.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)!.resources} ready={ready} mapOpen={mapOpen} onResolve={(action, hpMarks, armorMarks) => {
+      try {
+        sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
+        setDamagePrompt(null)
+      } catch (cause) { if (action === 'ignore') setDamagePrompt(null); else sync.ui.setNotice(cause instanceof Error ? cause.message : '伤害确认失败') }
+    }} />}
 
     {combatDialogOpen && (
       <EnemyLibraryDialog
@@ -828,6 +889,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
+    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: Partial<RoomAutomationSettings>) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">

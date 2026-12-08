@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { normalizeRoomAutomation, type CharacterResources, type CombatDamagePrompt, type DiceRollRecord } from '@dhgc/shared/desktop'
+import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
+import { applyRoomEvent } from '../desktop/state/room-store'
+import DicePanel from '../desktop/components/DicePanel'
+import AutomationDialog from '../desktop/components/AutomationDialog'
+import RoomToolbar from '../desktop/components/RoomToolbar'
+import CombatDamageModal from '../desktop/combat/CombatDamageModal'
+import { damageSeverity } from '../desktop/combat/damage-severity'
+
+describe('room automation event projection', () => {
+  it('shows reaction controls without automated effect pills', () => {
+    const automation = normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true })
+    const record: DiceRollRecord = { id: 'reaction', created_at: new Date().toISOString(), actor_player_id: 'a', actor_name: '甲', normalized_formula: '希望 d12 + 恐惧 d12', mode: 'dual', modifier_mode: 'normal', reaction: true, request: { mode: 'dual', reaction: true, modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [] }, results: [{ total: 8, critical: false, outcome: 'fear', hope: 2, fear: 6, primary_rolls: [2, 6], terms: [] }] }
+    const props = { dice: [record], ready: true, pending: false, activeTab: 'dual' as const, onActiveTabChange: () => undefined, onRoll: () => undefined, onClear: () => undefined, automation, reactionMode: true }
+    const html = renderToStaticMarkup(createElement(DicePanel, props))
+    expect(html).toContain('反应掷骰 · 已开启')
+    expect(html).not.toContain('reaction-hint')
+    expect(html).toContain('[反应]')
+    expect(html).not.toContain('恐惧结果')
+    expect(html).not.toContain('希望结果')
+    expect(html).not.toContain('关键成功')
+    const automated: DiceRollRecord = { ...record, id: 'automated', reaction: false, automation_effects: [{ type: 'fear', delta: 1, value: 2 }] }
+    const automatedHtml = renderToStaticMarkup(createElement(DicePanel, { ...props, dice: [automated], reactionMode: false }))
+    expect(automatedHtml).not.toContain('自动 +1 恐惧')
+    expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onExport: () => undefined, onLeave: () => undefined }))).toContain('automation-entry__count">2</span>')
+    expect(renderToStaticMarkup(createElement(DicePanel, { ...props, automation: normalizeRoomAutomation(), reactionMode: false }))).not.toContain('反应掷骰 · 已开启')
+  })
+  it('renders the three preset positions and the section-wide switch', () => {
+    const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
+    const manual = render(normalizeRoomAutomation())
+    expect(manual).toContain('所有规则自动化均默认关闭，可随时单独启停。')
+    expect(manual).toContain('aria-label="自动化预设" aria-valuetext="完全手动"')
+    expect(manual).toContain('aria-checked="false" aria-label="启用主界面与二元骰全部选项"')
+    const partial = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true }))
+    expect(partial).toContain('aria-label="自动化预设" aria-valuetext="半自动"')
+    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true }))
+    expect(full).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
+    expect(full).toContain('aria-checked="true" aria-label="启用主界面与二元骰全部选项"')
+    expect(full).toContain('aria-checked="true" aria-label="启用地图与战斗联动全部选项"')
+  })
+  it('uses major and severe sheet thresholds for damage suggestions', () => {
+    expect(damageSeverity(4, '5', '10')).toEqual({ severity: 'minor', suggestedHp: 1 })
+    expect(damageSeverity(5, '5', '10')).toEqual({ severity: 'major', suggestedHp: 2 })
+    expect(damageSeverity(10, '5', '10')).toEqual({ severity: 'severe', suggestedHp: 3 })
+    expect(damageSeverity(8, null, null)).toEqual({ severity: 'minor', suggestedHp: 1 })
+  })
+  it('clamps damage buttons to the remaining HP boxes', () => {
+    const basePrompt: CombatDamagePrompt = { id: 'prompt', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'severe', suggestedHp: 3, createdAt: new Date().toISOString() }
+    const resources: CharacterResources = { hope: 1, hopeMax: 6, hp: [false, true, true, true], stress: [false], armor: [false] }
+    const render = (prompt: CombatDamagePrompt, res: CharacterResources) => renderToStaticMarkup(createElement(CombatDamageModal, { prompt, resources: res, ready: true, mapOpen: false, onResolve: () => undefined }))
+    const clamped = render(basePrompt, resources)
+    expect(clamped).toContain('标 1 点生命（仅剩 1 格）')
+    expect(clamped).toContain('耗 1 护甲 · 标 1 点生命（仅剩 1 格）')
+    const full = render(basePrompt, { ...resources, hp: [true, true, true, true] })
+    expect(full).toContain('生命已满')
+    const minor = render({ ...basePrompt, suggestedHp: 1 }, resources)
+    expect(minor).toContain('耗 1 护甲 · 标 0 点生命')
+  })
+  it('applies settings and atomic dice side effects together', () => {
+    const initial = createRoomV2Fixture()
+    const automation = normalizeRoomAutomation({ enabled: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true })
+    const configured = applyRoomEvent(initial, { type: 'room.automationChanged', seq: 1, requestId: 'settings', automation })
+    expect(configured.automation).toEqual(automation)
+    const character = configured.characters[0]
+    const resources = { ...character.resources, hope: character.resources.hope + 1 }
+    const roll: DiceRollRecord = { id: 'roll', created_at: new Date().toISOString(), actor_player_id: 'a', actor_name: '甲', normalized_formula: '希望 d12 + 恐惧 d12', mode: 'dual', modifier_mode: 'normal', request: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [] }, results: [] }
+    const next = applyRoomEvent(configured, { type: 'dice.rolled', seq: 2, requestId: 'roll', roll, fear: { value: 2, max: 12 }, characterResources: { name: character.name, generation: character.generation, resources } })
+    expect(next.dice).toEqual([roll])
+    expect(next.fear.value).toBe(2)
+    expect(next.characters[0].resources.hope).toBe(resources.hope)
+  })
+  it('updates bindings and resolved character resources from events', () => {
+    const initial = createRoomV2Fixture()
+    const character = initial.characters[0]
+    const bound = applyRoomEvent(initial, { type: 'character.ownerChanged', requestId: 'bind', seq: 1, name: character.name, playerId: 'player-a', bindings: { [character.name]: 'player-a' } })
+    expect(bound.characterBindings?.[character.name]).toBe('player-a')
+    const resources = { ...character.resources, hp: character.resources.hp.map((mark, index) => index === 0 || mark) }
+    const resolved = applyRoomEvent(bound, { type: 'combat.damageResolved', requestId: 'resolve', seq: 2, promptId: 'prompt', characterName: character.name, generation: character.generation, action: 'mark_hp', hpMarked: 1, armorMarked: 0, resources })
+    expect(resolved.characters[0].resources.hp[0]).toBe(true)
+    const deleted = applyRoomEvent(resolved, { type: 'character.deleted', requestId: 'delete', seq: 3, name: character.name, generation: character.generation })
+    expect(deleted.characterBindings).toEqual({})
+  })
+})

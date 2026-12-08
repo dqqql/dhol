@@ -6,7 +6,7 @@ import { charactersOnPage, pageCount } from './pagination'
 
 const CharacterNotesDialog = lazy(() => import('./CharacterNotesDialog'))
 
-export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat }: {
+export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, memberNames = {}, onBindOwner }: {
   roomId: string
   characters: CharacterSummary[]
   page: number
@@ -22,11 +22,18 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
   onAddIndicator: (character: CharacterSummary, name: string, value: number) => void
   onAdjustIndicator: (character: CharacterSummary, id: string, delta: 1 | -1) => void
   onQuickRollStat: (character: CharacterSummary, statName: string, statVal: string) => void
+  bindingEnabled?: boolean
+  bindings?: Record<string, string>
+  playerId?: string
+  isGm?: boolean
+  memberNames?: Record<string, string>
+  onBindOwner?: (character: CharacterSummary, playerId: string | null) => void
 }) {
   const [deleteTarget, setDeleteTarget] = useState<CharacterSummary | null>(null)
   const [notesTarget, setNotesTarget] = useState<CharacterSummary | null>(null)
   const pages = pageCount(characters.length)
   const safePage = Math.min(page, pages - 1)
+  const myBoundName = Object.entries(bindings).find(([, owner]) => owner === playerId)?.[0]
 
   if (!characters.length) return <section className="empty-state"><h2>暂无角色</h2></section>
 
@@ -37,6 +44,13 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
     <div className="character-grid">
       {charactersOnPage(characters, safePage).map(character => {
         const key = `${character.name}:${character.generation}`
+        const owner = bindings[character.name]
+        const binding = !bindingEnabled || !onBindOwner ? undefined : owner === playerId
+          ? { label: '已绑定', title: '点击解绑', disabled: false, own: true, onClick: () => onBindOwner(character, null) }
+          : owner ? isGm
+            ? { label: `解绑 (${memberNames[owner] ?? '玩家'})`, title: '主持人解绑角色', disabled: false, own: false, onClick: () => onBindOwner(character, null) }
+            : { label: '已被占用', title: '该角色卡已被其他玩家绑定', disabled: true, own: false, onClick: () => undefined }
+          : { label: '绑定', title: myBoundName ? '每个账号仅可绑定一张角色卡' : '绑定此角色卡', disabled: Boolean(myBoundName), own: false, onClick: () => onBindOwner(character, playerId) }
         return (
           <CharacterSummaryCard
             key={key}
@@ -53,6 +67,7 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
             onAddIndicator={(name, value) => onAddIndicator(character, name, value)}
             onAdjustIndicator={(id, delta) => onAdjustIndicator(character, id, delta)}
             onQuickRollStat={onQuickRollStat}
+            binding={binding}
           />
         )
       })}

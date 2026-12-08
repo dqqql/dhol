@@ -1,4 +1,4 @@
-import { fitMapToken, characterNameKey, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { fitMapToken, characterNameKey, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -11,13 +11,14 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterBindings' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') }
 
 export interface RoomV2CommandOptions {
   now?: () => number
+  randomInt?: (max: number) => number
   hash?: (value: unknown) => Promise<string>
   onRollMetric?: (metric: RollCommandMetric) => void
   onMapMetric?: (metric: RollCommandMetric & { operation: MapOperation['type']; requestBytes: number }) => void
@@ -134,7 +135,10 @@ export class RoomV2Commands {
       this.db.transaction(() => {
         change.write()
         if (change.event?.log) this.db.saveRoomLog(seq, change.event.log)
-        if (change.event) this.db.advance(seq, change.event.type === 'room.fearChanged' ? change.event.fear.value : undefined, change.event.type === 'xcard.changed' ? change.event.xCard : undefined)
+        if (change.event) this.db.advance(seq,
+          change.event.type === 'room.fearChanged' || change.event.type === 'dice.rolled' ? change.event.fear?.value : undefined,
+          change.event.type === 'xcard.changed' ? change.event.xCard : undefined,
+          change.event.type === 'room.automationChanged' ? change.event.automation : undefined)
         const receipt = change.event?.type.startsWith('map.') ? { ...result, event: null } : result
         this.db.saveReceipt(actor, requestId, hash, ack.seq, receipt)
       })
@@ -217,6 +221,61 @@ export class RoomV2Commands {
         return { event: { type: 'character.resourcesChanged', requestId, seq, name: command.name, generation: command.generation, resources }, write: () => this.db.saveResources(command.name, resources) }
       }
       const meta = this.db.metaRow()!
+      if (command.type === 'character.bindOwner') {
+        const header = this.db.characterHeader(command.name)
+        if (!header || header.generation !== command.generation) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，旧修改未应用')
+        const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
+        const currentOwner = bindings[header.name]
+        if (command.playerId !== null) {
+          if (command.playerId !== actor || currentOwner && currentOwner !== actor || Object.entries(bindings).some(([name, playerId]) => name !== header.name && playerId === actor)) throw new CommandFailure('INVALID_COMMAND', '角色已被绑定或账号已有角色')
+          if (currentOwner === actor) return { event: null, write: () => undefined }
+        } else {
+          if (!currentOwner) return { event: null, write: () => undefined }
+          const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
+          if (currentOwner !== actor && creator !== actor) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
+        }
+        const next = { ...bindings }
+        if (command.playerId === null) delete next[header.name]
+        else next[header.name] = actor
+        return { event: { type: 'character.ownerChanged', requestId, seq, name: header.name, playerId: command.playerId, bindings: next }, write: () => this.db.saveCharacterBindings?.(next) }
+      }
+      if (command.type === 'combat.sendDamagePrompt') {
+        const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
+        const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
+        const header = this.db.characterHeader(command.prompt.targetCharacterName)
+        const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
+        if (actor !== creator || !automation.enabled || !automation.damagePromptOnHit || !header || header.generation !== command.prompt.targetCharacterGeneration || bindings[header.name] !== command.prompt.targetPlayerId || this.db.damagePrompt?.(command.prompt.id)) throw new CommandFailure('INVALID_COMMAND', '伤害提醒不可发送')
+        const prompt = { ...command.prompt, createdAt: new Date().toISOString() }
+        return { event: { type: 'combat.damagePrompted', requestId, seq, prompt }, write: () => this.db.saveDamagePrompt?.(prompt) }
+      }
+      if (command.type === 'combat.resolveDamagePrompt') {
+        const stored = this.db.damagePrompt?.(command.promptId)
+        if (!stored || stored.resolved || stored.prompt.targetPlayerId !== actor || stored.prompt.targetCharacterName !== command.characterName || stored.prompt.targetCharacterGeneration !== command.generation) throw new CommandFailure('INVALID_COMMAND', '伤害提醒已失效')
+        if (command.action === 'ignore') {
+          return { event: { type: 'combat.damageResolved', requestId, seq, promptId: command.promptId, characterName: command.characterName, generation: command.generation, action: command.action, hpMarked: 0, armorMarked: 0 }, write: () => this.db.resolveDamagePrompt?.(command.promptId) }
+        }
+        const header = this.db.characterHeader(command.characterName)
+        const previous = this.db.resources(command.characterName)
+        if (!header || header.generation !== command.generation || !previous) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，伤害未应用')
+        if (command.action === 'mark_hp' && command.armorMarks !== 0 || command.action === 'armor_and_hp' && command.armorMarks !== 1) throw new CommandFailure('INVALID_COMMAND', '伤害标记无效')
+        const mark = (track: boolean[], count: number) => {
+          const next = [...track]
+          let marked = 0
+          for (let index = 0; index < next.length && marked < count; index++) if (!next[index]) { next[index] = true; marked++ }
+          return { next, marked }
+        }
+        const armor = mark(previous.armor, command.armorMarks)
+        if (armor.marked !== command.armorMarks) throw new CommandFailure('INVALID_COMMAND', '护甲已空')
+        const hp = mark(previous.hp, command.hpMarks)
+        const resources = { ...previous, hp: hp.next, armor: armor.next }
+        return { event: { type: 'combat.damageResolved', requestId, seq, promptId: command.promptId, characterName: header.name, generation: header.generation, action: command.action, hpMarked: hp.marked, armorMarked: armor.marked, resources }, write: () => { this.db.saveResources(header.name, resources); this.db.resolveDamagePrompt?.(command.promptId) } }
+      }
+      if (command.type === 'room.updateAutomation') {
+        const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
+        const automation = { ...previous, ...command.patch }
+        if (Object.keys(previous).every(key => previous[key as keyof typeof previous] === automation[key as keyof typeof automation])) return { event: null, write: () => undefined }
+        return { event: { type: 'room.automationChanged', requestId, seq, automation }, write: () => undefined }
+      }
       if (command.type === 'clock.create') {
         if (this.db.clock(command.id)) throw new CommandFailure('INVALID_COMMAND', '倒计时 ID 已存在')
         if (this.db.clocks().length >= 20) throw new CommandFailure('INVALID_COMMAND', '房间最多 20 个倒计时')
@@ -244,13 +303,41 @@ export class RoomV2Commands {
       if (command.type === 'dice.clearHistory') {
         return { event: { type: 'dice.historyCleared', requestId, seq }, write: () => this.db.clearDice() }
       }
-      const rolled = rollDicePool(command.payload, { nextInt: randomInt })
+      const rolled = rollDicePool(command.payload, { nextInt: this.options.randomInt ?? randomInt })
       const roll: DiceRollRecord = {
         id: crypto.randomUUID(), created_at: new Date().toISOString(), actor_player_id: actor, actor_name: nickname,
         normalized_formula: rolled.normalizedFormula, request: rolled.request, mode: rolled.request.mode,
         modifier_mode: rolled.request.modifier_mode, results: rolled.results,
+        ...(rolled.request.reaction ? { reaction: true } : {}),
+        ...(rolled.request.source_character_name ? { source_character_name: rolled.request.source_character_name } : {}),
       }
-      return { event: { type: 'dice.rolled', requestId, seq, roll }, write: () => this.db.saveDice(seq, roll) }
+      const event: Extract<RoomEvent, { type: 'dice.rolled' }> = { type: 'dice.rolled', requestId, seq, roll }
+      const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
+      let saveHope: (() => void) | undefined
+      if (automation.enabled && roll.mode === 'dual' && !roll.reaction) {
+        const outcome = roll.results[0]?.outcome
+        const effects: DiceAutomationEffect[] = []
+        if (automation.autoFearOnFearRoll && outcome === 'fear' && meta.fear < 12) {
+          const value = Math.min(12, meta.fear + 1)
+          event.fear = { value, max: 12 }
+          effects.push({ type: 'fear', delta: 1, value })
+        }
+        if (automation.autoHopeOnHopeRoll && (outcome === 'hope' || outcome === 'critical') && roll.source_character_name) {
+          let key: string | null = null
+          try { key = characterNameKey(roll.source_character_name) } catch { /* stale source name */ }
+          const header = key ? this.db.characterHeader(key) : null
+          const resources = header ? this.db.resources(header.name) : null
+          if (header && resources && resources.hope < resources.hopeMax) {
+            const value = Math.min(resources.hopeMax, resources.hope + 1)
+            const nextResources = { ...resources, hope: value }
+            event.characterResources = { name: header.name, generation: header.generation, resources: nextResources }
+            effects.push({ type: 'hope', characterName: header.name, delta: 1, value })
+            saveHope = () => this.db.saveResources(header.name, nextResources)
+          }
+        }
+        if (effects.length) roll.automation_effects = effects
+      }
+      return { event, write: () => { this.db.saveDice(seq, roll); saveHope?.() } }
     }
   }
 }

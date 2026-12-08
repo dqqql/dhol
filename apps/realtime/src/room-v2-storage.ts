@@ -1,4 +1,4 @@
-import { displayedResourceMax, summaryFromSheet, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomLogEntry, type RoomV2Model } from '@dhgc/shared/desktop'
+import { displayedResourceMax, normalizeRoomAutomation, summaryFromSheet, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomAutomationSettings, type RoomLogEntry, type RoomV2Model } from '@dhgc/shared/desktop'
 import { MAP_DATA_BYTES, MAP_STROKE_LIMIT, MAP_TOKEN_LIMIT, utf8Bytes, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
 
 export interface StoredMeta {
@@ -12,7 +12,7 @@ export interface StoredMeta {
   ownerKeyHash?: string
 }
 
-type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null }
+type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null; automation_json?: string | null; character_bindings_json?: string | null }
 type CharacterRow = { name: string; generation: number; position: number; source_json: string; summary_json: string }
 type CharacterHeader = Pick<CharacterRow, 'name' | 'generation' | 'position'>
 type ResourceRow = { resources_json: string }
@@ -32,7 +32,8 @@ export class RoomV2Storage {
   initialize(): void {
     this.deleted = false
     this.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS panel_v2_meta (id INTEGER PRIMARY KEY CHECK (id = 1), room_json TEXT NOT NULL, seq INTEGER NOT NULL, fear INTEGER NOT NULL, xcard_json TEXT);
+      CREATE TABLE IF NOT EXISTS panel_v2_meta (id INTEGER PRIMARY KEY CHECK (id = 1), room_json TEXT NOT NULL, seq INTEGER NOT NULL, fear INTEGER NOT NULL, xcard_json TEXT, automation_json TEXT, character_bindings_json TEXT);
+      CREATE TABLE IF NOT EXISTS panel_v2_damage_prompts (id TEXT PRIMARY KEY, prompt_json TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, created_at_ms INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS panel_v2_characters (name TEXT PRIMARY KEY, generation INTEGER NOT NULL, position INTEGER NOT NULL, source_json TEXT NOT NULL, summary_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_resources (name TEXT PRIMARY KEY, resources_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_dice (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, record_json TEXT NOT NULL);
@@ -45,12 +46,17 @@ export class RoomV2Storage {
     `)
     const columns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_receipts)').toArray()
     if (!columns.some(column => column.name === 'created_at_ms')) this.storage.sql.exec('ALTER TABLE panel_v2_receipts ADD COLUMN created_at_ms INTEGER NOT NULL DEFAULT 0')
+    const metaColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_meta)').toArray()
+    if (!metaColumns.some(column => column.name === 'automation_json')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN automation_json TEXT')
+    if (!metaColumns.some(column => column.name === 'character_bindings_json')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN character_bindings_json TEXT')
+    const promptColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_damage_prompts)').toArray()
+    if (!promptColumns.some(column => column.name === 'created_at_ms')) this.storage.sql.exec('ALTER TABLE panel_v2_damage_prompts ADD COLUMN created_at_ms INTEGER NOT NULL DEFAULT 0')
     this.storage.sql.exec('INSERT OR IGNORE INTO panel_v2_receipt_gc (id, legacy_epoch_ms) VALUES (1, ?)', Date.now())
   }
 
   metaRow(): MetaRow | null {
     if (this.deleted) return null
-    return this.storage.sql.exec<MetaRow>('SELECT room_json, seq, fear, xcard_json FROM panel_v2_meta WHERE id = 1').toArray()[0] ?? null
+    return this.storage.sql.exec<MetaRow>('SELECT room_json, seq, fear, xcard_json, automation_json, character_bindings_json FROM panel_v2_meta WHERE id = 1').toArray()[0] ?? null
   }
 
   resetAfterDelete(): void { this.deleted = true }
@@ -82,7 +88,7 @@ export class RoomV2Storage {
     return true
   }
 
-  restore(meta: StoredMeta, state: { fear: number; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks?: CountdownClock[]; map?: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }> }): boolean {
+  restore(meta: StoredMeta, state: { fear: number; automation?: RoomAutomationSettings; characterBindings?: Record<string, string>; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks?: CountdownClock[]; map?: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }> }): boolean {
     if (this.deleted) this.initialize()
     return this.transaction(() => {
       if (!this.create(meta)) return false
@@ -97,7 +103,7 @@ export class RoomV2Storage {
       state.map?.strokes.forEach(item => this.writeMapItem('stroke', item))
       if (state.map?.overlay) this.setMapOverlay(state.map.overlay)
       const seq = Math.max(1, state.characters.length, state.dice.length)
-      this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, fear = ?, xcard_json = ? WHERE id = 1', seq, state.fear, JSON.stringify(state.xCard))
+      this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, fear = ?, xcard_json = ?, automation_json = ?, character_bindings_json = ? WHERE id = 1', seq, state.fear, JSON.stringify(state.xCard), JSON.stringify(normalizeRoomAutomation(state.automation)), JSON.stringify(state.characterBindings ?? {}))
       return true
     })
   }
@@ -148,10 +154,39 @@ export class RoomV2Storage {
     return this.storage.transactionSync(callback)
   }
 
-  advance(seq: number, fear?: number, xCard?: RoomV2Model['xCard']): void {
+  advance(seq: number, fear?: number, xCard?: RoomV2Model['xCard'], automation?: RoomAutomationSettings): void {
     if (fear !== undefined) this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, fear = ? WHERE id = 1', seq, fear)
     else if (xCard !== undefined) this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, xcard_json = ? WHERE id = 1', seq, JSON.stringify(xCard))
+    else if (automation !== undefined) this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, automation_json = ? WHERE id = 1', seq, JSON.stringify(automation))
     else this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ? WHERE id = 1', seq)
+  }
+
+  characterBindings(): Record<string, string> {
+    const json = this.metaRow()?.character_bindings_json
+    return json ? JSON.parse(json) as Record<string, string> : {}
+  }
+
+  saveCharacterBindings(bindings: Record<string, string>): void {
+    this.storage.sql.exec('UPDATE panel_v2_meta SET character_bindings_json = ? WHERE id = 1', JSON.stringify(bindings))
+  }
+
+  damagePrompt(id: string): { prompt: CombatDamagePrompt; resolved: boolean } | null {
+    const row = this.storage.sql.exec<{ prompt_json: string; resolved: number }>('SELECT prompt_json, resolved FROM panel_v2_damage_prompts WHERE id = ?', id).toArray()[0]
+    return row ? { prompt: JSON.parse(row.prompt_json) as CombatDamagePrompt, resolved: row.resolved !== 0 } : null
+  }
+
+  saveDamagePrompt(prompt: CombatDamagePrompt): void {
+    this.storage.sql.exec('INSERT INTO panel_v2_damage_prompts (id, prompt_json, created_at_ms) VALUES (?, ?, ?)', prompt.id, JSON.stringify(prompt), Date.now())
+    this.pruneDamagePrompts()
+  }
+
+  resolveDamagePrompt(id: string): void {
+    this.storage.sql.exec('UPDATE panel_v2_damage_prompts SET resolved = 1 WHERE id = ?', id)
+    this.pruneDamagePrompts()
+  }
+
+  private pruneDamagePrompts(): void {
+    this.storage.sql.exec('DELETE FROM panel_v2_damage_prompts WHERE resolved = 1 OR created_at_ms < ?', Date.now() - 5 * 60 * 1000)
   }
 
   saveReceipt(actor: string, requestId: string, hash: string, seq: number, result: unknown): void {
@@ -180,6 +215,11 @@ export class RoomV2Storage {
   }
 
   deleteCharacter(name: string): void {
+    const bindings = this.characterBindings()
+    if (name in bindings) {
+      delete bindings[name]
+      this.saveCharacterBindings(bindings)
+    }
     this.storage.sql.exec('DELETE FROM panel_v2_resources WHERE name = ?', name)
     this.storage.sql.exec('DELETE FROM panel_v2_characters WHERE name = ?', name)
   }
@@ -277,12 +317,14 @@ export class RoomV2Storage {
         return summaryFromSheet(JSON.parse(item.source_json) as CharacterSheetJson, resources, item.generation, item.position)
       })
       const dice = this.storage.sql.exec<DiceRow>('SELECT record_json FROM panel_v2_dice ORDER BY seq DESC LIMIT 50').toArray().reverse().map(item => JSON.parse(item.record_json) as DiceRollRecord)
+      const persistedBindings = row.character_bindings_json ? JSON.parse(row.character_bindings_json) as Record<string, string> : {}
+      const characterBindings = Object.fromEntries(Object.entries(persistedBindings).filter(([name]) => characters.some(character => character.name === name)))
       return {
         room: {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
           expiresAt: meta.expiresAt, seq: row.seq,
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
-          characters, fear: { value: row.fear, max: 12 }, clocks: this.clocks(), dice, roomLog: this.roomLog(),
+          characters, characterBindings, fear: { value: row.fear, max: 12 }, automation: normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) as RoomAutomationSettings : null), clocks: this.clocks(), dice, roomLog: this.roomLog(),
           ...(includeMap ? { map: this.roomMap() } : {}),
           xCard: row.xcard_json ? JSON.parse(row.xcard_json) as RoomV2Model['xCard'] : { active: false, updatedAt: null },
         },
@@ -302,7 +344,7 @@ export class RoomV2Storage {
   export(): unknown {
     const snapshot = this.snapshot('', [])
     if (!snapshot) return null
-    const { name, characters, fear, clocks } = snapshot.room
-    return { schemaVersion: 2, room: { name, characters, fear, clocks }, characters: characters.map(summary => ({ name: summary.name, sheet: this.sheet(summary.name)?.sheet })) }
+    const { name, characters, characterBindings, fear, automation, clocks } = snapshot.room
+    return { schemaVersion: 2, room: { name, characters, characterBindings, fear, automation, clocks }, characters: characters.map(summary => ({ name: summary.name, sheet: this.sheet(summary.name)?.sheet })) }
   }
 }

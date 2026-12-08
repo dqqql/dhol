@@ -3,6 +3,21 @@ import { fitMapToken, mapTokenSize, parseMapOperation, parseRoomMap, MAP_AVATAR_
 
 const token: MapToken = { id: 'token-1', image: 'dragon', name: '巨龙', labelColor: '#263950', x: 39, y: 39 }
 
+describe('map token binding', () => {
+  it('validates and retains enemy and character bindings, and clears them with null', () => {
+    const enemy = { kind: 'enemy' as const, enemyId: 'enemy-1', enemyName: ' 哥布林 ' }
+    expect(parseMapOperation({ type: 'map.token.create', token: { ...token, binding: enemy } })).toMatchObject({ token: { binding: { ...enemy, enemyName: '哥布林' } } })
+    expect(parseMapOperation({ type: 'map.token.update', id: token.id, patch: { binding: { kind: 'character', characterName: ' 阿岚 ' } } })).toMatchObject({ patch: { binding: { kind: 'character', characterName: '阿岚' } } })
+    expect(parseMapOperation({ type: 'map.token.update', id: token.id, patch: { binding: null } })).toMatchObject({ patch: { binding: null } })
+    expect(fitMapToken({ ...token, binding: null }).binding).toBeUndefined()
+  })
+  it('rejects malformed bindings', () => {
+    for (const binding of [{ kind: 'enemy', enemyId: '../bad', enemyName: 'X' }, { kind: 'enemy', enemyId: 'ok', enemyName: ' ' }, { kind: 'character', characterName: ' ' }, { kind: 'character', characterName: 'a'.repeat(81) }]) {
+      expect(() => parseMapOperation({ type: 'map.token.create', token: { ...token, binding } })).toThrow()
+    }
+  })
+})
+
 describe('custom map avatars', () => {
   it.each(['square', 'circle'])('preserves a %s avatar in commands and backups', shape => {
     const image = `avatar-${shape}:data:image/webp;base64,UklGRg==`

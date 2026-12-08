@@ -1,4 +1,4 @@
-import type { CharacterSummary, MapStroke, MutationCommand, RoomEvent, RoomServerMessage, RoomSnapshot, RoomV2Model } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomV2Model } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -19,7 +19,18 @@ function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
   let view = room
   for (const entry of pending) {
     const command = entry.command
-    if ('generation' in command) {
+    if (command.type === 'character.bindOwner') {
+      const bindings = { ...(view.characterBindings ?? {}) }
+      if (command.playerId === null) {
+        delete bindings[command.name]
+      } else {
+        for (const [name, playerId] of Object.entries(bindings)) {
+          if (name !== command.name && playerId === command.playerId) delete bindings[name]
+        }
+        bindings[command.name] = command.playerId
+      }
+      view = { ...view, characterBindings: bindings }
+    } else if ('name' in command && 'generation' in command) {
       if (command.type === 'character.delete') continue
       const character = view.characters.find(item => item.name === command.name && item.generation === command.generation)
       if (!character) continue
@@ -30,13 +41,14 @@ function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
         resources.indicators = [...(resources.indicators ?? []), { id: command.id, name: command.indicatorName, value: command.value }]
       } else if (command.type === 'character.adjustIndicator') {
         resources.indicators = (resources.indicators ?? []).flatMap(item => item.id !== command.id ? [item] : item.value === 1 && command.delta === -1 ? [] : [{ ...item, value: Math.min(999, item.value + command.delta) }])
-      } else {
+      } else if (command.type === 'character.setMark') {
         const track = command.resource === 'gold' ? resources.gold ?? Array(21).fill(false) as boolean[] : resources[command.resource]
         if (command.index >= track.length) continue
         resources[command.resource] = track.map((mark, index) => index === command.index ? command.marked : mark)
       }
       view = { ...view, characters: view.characters.map(item => item === character ? { ...character, resources } : item) }
     } else if (command.type === 'room.adjustFear') view = { ...view, fear: { ...view.fear, value: Math.max(0, Math.min(view.fear.max, view.fear.value + command.delta)) } }
+    else if (command.type === 'room.updateAutomation') view = { ...view, automation: { ...normalizeRoomAutomation(view.automation), ...command.patch } }
     else if (command.type === 'clock.create') view = { ...view, clocks: [...view.clocks, { id: command.id, name: command.name, value: command.value ?? 0, max: command.max }] }
     else if (command.type === 'clock.delete') view = { ...view, clocks: view.clocks.filter(clock => clock.id !== command.id) }
     else if (command.type === 'clock.adjust' || command.type === 'clock.reset') view = { ...view, clocks: view.clocks.map(clock => clock.id === command.id ? { ...clock, value: command.type === 'clock.reset' ? 0 : Math.max(0, Math.min(clock.max, clock.value + command.delta)) } : clock) }
@@ -61,6 +73,7 @@ export class RoomSync {
   readonly outbox: RoomOutbox
   readonly client: RoomClient
   private subscribers = new Set<() => void>()
+  private eventSubscribers = new Set<(event: RoomEvent) => void>()
   private connection: ConnectionStatus = 'disconnected'
   private reason: string | null = null
   private save: SaveStatus = 'saved'
@@ -94,6 +107,7 @@ export class RoomSync {
 
   start(): void { this.client.connect() }
   subscribe(listener: () => void): () => void { this.subscribers.add(listener); return () => { this.subscribers.delete(listener) } }
+  subscribeEvent(listener: (event: RoomEvent) => void): () => void { this.eventSubscribers.add(listener); return () => { this.eventSubscribers.delete(listener) } }
   subscribeSelector<T>(selector: (state: RoomSyncState) => T, listener: () => void, equal: (left: T, right: T) => boolean = Object.is): () => void {
     let previous = selector(this.viewState)
     return this.subscribe(() => {
@@ -190,7 +204,7 @@ export class RoomSync {
     }
     for (const entry of this.outbox.list()) {
       const command = entry.command
-      if ('generation' in command) {
+      if ('name' in command && 'generation' in command) {
         const character = this.confirmed.getState().room?.characters.find(item => item.name === command.name)
         if (!character || character.generation !== command.generation) {
           this.finish(entry.command.requestId)
@@ -267,6 +281,7 @@ export class RoomSync {
       }
     }
     this.confirmed.apply(event)
+    for (const listener of this.eventSubscribers) listener(event)
     if (this.outbox.list().some(entry => entry.command.requestId === event.requestId)) this.finish(event.requestId, false)
     this.emit()
   }
@@ -288,6 +303,7 @@ export class RoomSync {
     this.confirmed.destroy()
     this.ui.destroy()
     this.detailCache.clear()
+    this.eventSubscribers.clear()
     this.subscribers.clear()
   }
 }

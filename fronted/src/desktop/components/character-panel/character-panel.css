@@ -34,6 +34,8 @@
 
 .character-card__actions { display: flex; flex: none; gap: 5px; }
 .btn-indicator-add { font-size: 12px; padding: 4px 7px; }
+.btn-character-bind { font-size: 12px; padding: 4px 7px; border: 1px solid var(--border); }
+.btn-character-bind.is-bound { background: var(--blue); border-color: var(--blue); color: #fff; }
 .character-card:hover, .character-card:focus-within { z-index: 3; }
 .character-indicators { position: absolute; z-index: 2; top: -19px; left: 12px; display: flex; gap: 5px; }
 .character-indicator-anchor { position: relative; display: inline-flex; }

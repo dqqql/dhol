@@ -5,12 +5,17 @@ export type DiceRollOutcome = 'hope' | 'fear' | 'critical'
 export interface DicePoolEntry { sides: number; count: number }
 export interface DiceRollRequest {
   mode: DiceRollMode
+  reaction?: boolean
+  source_character_name?: string
   modifier_mode: DiceModifierMode
   advantage_count?: number
   repeat: number
   modifier: number
   dice: DicePoolEntry[]
 }
+export type DiceAutomationEffect =
+  | { type: 'fear'; delta: number; value: number }
+  | { type: 'hope'; characterName: string; delta: number; value: number }
 export interface DiceTermRoll {
   notation: string
   sides: number
@@ -40,4 +45,7 @@ export interface DiceRollRecord {
   mode: DiceRollMode
   modifier_mode: DiceModifierMode
   results: DiceRollResult[]
+  reaction?: boolean
+  source_character_name?: string
+  automation_effects?: DiceAutomationEffect[]
 }

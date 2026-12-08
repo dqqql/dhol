@@ -2,6 +2,30 @@ import { describe, expect, it } from 'vitest'
 import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
 
 describe('v2 protocol', () => {
+  it('validates owner binding and damage prompt commands', () => {
+    const base = { protocolVersion: 2, requestId: 'phase-2' }
+    expect(parseMutationCommand({ ...base, type: 'room.updateAutomation', patch: { mapCombatBinding: true, damagePromptOnHit: true } })).toMatchObject({ patch: { mapCombatBinding: true, damagePromptOnHit: true } })
+    expect(parseMutationCommand({ ...base, type: 'character.bindOwner', name: ' 阿岚 ', generation: 2, playerId: 'player-a' })).toMatchObject({ name: '阿岚', playerId: 'player-a' })
+    expect(() => parseMutationCommand({ ...base, type: 'character.bindOwner', name: '阿岚', generation: 0, playerId: 'bad' })).toThrow('INVALID_COMMAND')
+    const prompt = { id: 'prompt-1', targetCharacterName: '阿岚', targetCharacterGeneration: 2, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 9, damageDetail: '1d8+1=9', severity: 'major', suggestedHp: 2 }
+    expect(parseMutationCommand({ ...base, type: 'combat.sendDamagePrompt', prompt })).toMatchObject({ prompt })
+    expect(parseMutationCommand({ ...base, type: 'combat.sendDamagePrompt', prompt: { ...prompt, targetCharacterName: ' 阿岚 ' } })).toMatchObject({ prompt: { targetCharacterName: '阿岚' } })
+    expect(() => parseMutationCommand({ ...base, type: 'combat.sendDamagePrompt', prompt: { ...prompt, suggestedHp: '2' } })).toThrow('INVALID_COMMAND')
+    expect(parseMutationCommand({ ...base, type: 'combat.resolveDamagePrompt', promptId: 'prompt-1', characterName: '阿岚', generation: 2, action: 'armor_and_hp', hpMarks: 1, armorMarks: 1 })).toMatchObject({ action: 'armor_and_hp', hpMarks: 1 })
+    expect(() => parseMutationCommand({ ...base, type: 'combat.resolveDamagePrompt', promptId: 'prompt-1', characterName: '阿岚', generation: 2, action: 'mark_hp', hpMarks: 4, armorMarks: 0 })).toThrow('INVALID_COMMAND')
+  })
+  it('validates exact automation patches and dice metadata', () => {
+    const base = { protocolVersion: 2, requestId: 'automation' }
+    expect(parseMutationCommand({ ...base, type: 'room.updateAutomation', patch: { enabled: true, autoFearOnFearRoll: true } })).toMatchObject({ patch: { enabled: true, autoFearOnFearRoll: true } })
+    for (const patch of [{}, { enabled: 1 }, { unknown: true }, { enabled: true, unknown: false }, null, []]) {
+      expect(() => parseMutationCommand({ ...base, type: 'room.updateAutomation', patch })).toThrow('INVALID_COMMAND')
+    }
+    const roll = { ...base, type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [], reaction: true, source_character_name: ' 阿岚 ' } }
+    expect(parseMutationCommand(roll)).toMatchObject({ payload: { reaction: true, source_character_name: '阿岚' } })
+    for (const payload of [{ ...roll.payload, reaction: 'true' }, { ...roll.payload, source_character_name: 'a'.repeat(65) }]) {
+      expect(() => parseMutationCommand({ ...roll, payload })).toThrow('INVALID_COMMAND')
+    }
+  })
   it('bounds shared log messages and discards client-supplied actor identity', () => {
     const base = { type: 'room.appendLog', protocolVersion: 2, requestId: 'log' }
     expect(parseMutationCommand({ ...base, text: ' 攻击未命中 ', actorName: '假冒主持人' })).toEqual({ ...base, text: '攻击未命中' })

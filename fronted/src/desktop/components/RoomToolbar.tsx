@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { buildRoomLink } from '../room-links'
+import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings } from '@dhgc/shared/desktop'
 
 export default function RoomToolbar({
   roomName,
@@ -7,6 +8,8 @@ export default function RoomToolbar({
   status,
   activeCount,
   xCardNode,
+  automation = DEFAULT_ROOM_AUTOMATION,
+  onAutomation = () => undefined,
   onExport,
   onLeave,
   onDelete,
@@ -16,6 +19,8 @@ export default function RoomToolbar({
   status: string
   activeCount?: number
   xCardNode?: ReactNode
+  automation?: RoomAutomationSettings
+  onAutomation?: () => void
   onExport: () => void
   onLeave: () => void
   onDelete?: () => void
@@ -23,6 +28,7 @@ export default function RoomToolbar({
   const copy = () => void navigator.clipboard?.writeText(inviteCode)
   const [shareLink, setShareLink] = useState('')
   const [shareStatus, setShareStatus] = useState('')
+  const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll) + Number(automation.mapCombatBinding) + Number(automation.damagePromptOnHit)
   async function share() {
     const link = buildRoomLink(window.location.href, inviteCode)
     setShareLink(link)
@@ -55,6 +61,7 @@ export default function RoomToolbar({
     </div>
     <div className="room-toolbar__actions">
       {xCardNode}
+      <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>
       <div className="room-share">
         <button type="button" className="button button--ghost" aria-expanded={Boolean(shareLink)} onClick={() => void share()}>分享链接</button>
         {shareLink && <div className="room-share__popover" role="group" aria-label="房间分享链接">

@@ -18,6 +18,24 @@ function harness(roomId = 'room-fixture') {
 }
 
 describe('Room V2 sync', () => {
+  it('projects automation changes immediately and accepts the confirmed event', () => {
+    const { sync } = harness()
+    const requestId = sync.submit({ type: 'room.updateAutomation', patch: { enabled: true, autoFearOnFearRoll: true } })
+    expect(sync.getState().room?.automation).toMatchObject({ enabled: true, autoFearOnFearRoll: true })
+    sync.receive({ type: 'room.automationChanged', seq: 1, requestId, automation: { enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false, mapCombatBinding: false, damagePromptOnHit: false } })
+    sync.receive({ type: 'operation.ack', seq: 1, requestId })
+    expect(sync.getConfirmed()?.automation?.autoFearOnFearRoll).toBe(true)
+    expect(sync.pending()).toHaveLength(0)
+    sync.destroy()
+  })
+  it('projects one-to-one owner binding without transient double-binding', () => {
+    const { sync } = harness()
+    sync.submit({ type: 'character.bindOwner', name: '阿岚', generation: 1, playerId: 'player-a' })
+    expect(sync.getState().room?.characterBindings).toEqual({ 阿岚: 'player-a' })
+    sync.submit({ type: 'character.bindOwner', name: '阿德兰', generation: 1, playerId: 'player-a' })
+    expect(sync.getState().room?.characterBindings).toEqual({ 阿德兰: 'player-a' })
+    sync.destroy()
+  })
   it('shares other members logs without duplicates across events, reconnects and clearing', () => {
     const { sync, room } = harness()
     const entry = { id: 'shared-log', text: '恐惧点 → 1', actorId: 'player-b', actorName: '乙', createdAt: '2026-11-24T02:00:00.000Z' }

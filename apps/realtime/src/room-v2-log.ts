@@ -5,6 +5,8 @@ import type { MutationCommand, RoomEvent } from '@dhgc/shared/desktop'
 export function roomActionText(command: MutationCommand, event: RoomEvent, deletedClockName?: string): string | null {
   switch (event.type) {
     case 'character.deleted': return `已移除角色【${event.name}】`
+    case 'character.ownerChanged': return `${event.playerId ? '绑定' : '解绑'}角色【${event.name}】`
+    case 'combat.damageResolved': return event.action === 'ignore' ? `【${event.characterName}】忽略本次伤害提醒` : event.armorMarked ? `【${event.characterName}】消耗 ${event.armorMarked} 护甲并标记 ${event.hpMarked} 点生命` : `【${event.characterName}】承受伤害：标记 ${event.hpMarked} 点生命`
     case 'character.resourcesChanged': {
       if (command.type === 'character.adjustHope') return `${event.name} 希望点 → ${event.resources.hope}`
       if (command.type === 'character.setMark') {
@@ -19,10 +21,14 @@ export function roomActionText(command: MutationCommand, event: RoomEvent, delet
       return null
     }
     case 'room.fearChanged': return `恐惧点 → ${event.fear.value}`
+    case 'room.automationChanged': return `更新自动化设置${event.automation.enabled ? '（已启用）' : '（已暂停）'}`
     case 'xcard.changed': return event.xCard.active ? 'X卡已激活（战局暂停）' : 'X卡已解除'
     case 'clock.changed': return `${command.type === 'clock.create' ? '新建' : command.type === 'clock.reset' ? '重置' : '调整'}倒计时【${event.clock.name}】${event.clock.value}/${event.clock.max}${event.clock.value === event.clock.max ? '，已满格触发！' : ''}`
     case 'clock.deleted': return `已删除倒计时【${deletedClockName ?? event.id}】`
-    case 'dice.rolled': return `掷骰 ${event.roll.normalized_formula}`
+    case 'dice.rolled': {
+      const effects = event.roll.automation_effects?.map(effect => effect.type === 'fear' ? '恐惧 +1' : `${effect.characterName} 希望 +1`).join('、')
+      return `掷骰 ${event.roll.reaction ? '[反应] ' : ''}${event.roll.normalized_formula}${effects ? `（自动：${effects}）` : ''}`
+    }
     case 'dice.historyCleared': return '已清空掷骰记录'
     case 'map.overlay.changed': return event.image ? '应用地图覆盖图' : '移除地图覆盖图'
     case 'map.token.changed': return `${command.type === 'map.token.create' ? '新增' : '更新'} Token【${event.token.name}】`

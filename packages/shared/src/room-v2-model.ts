@@ -45,6 +45,28 @@ export interface RoomMember {
 }
 export interface CountdownClock { id: string; name: string; value: number; max: number }
 export interface RoomLogEntry { id: string; text: string; createdAt: string; actorId: string; actorName: string; tag?: string }
+export interface RoomAutomationSettings {
+  enabled: boolean
+  reactionRollToggle: boolean
+  autoFearOnFearRoll: boolean
+  autoHopeOnHopeRoll: boolean
+  mapCombatBinding: boolean
+  damagePromptOnHit: boolean
+}
+export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
+  enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
+  mapCombatBinding: false, damagePromptOnHit: false,
+}
+export function normalizeRoomAutomation(value?: Partial<RoomAutomationSettings> | null): RoomAutomationSettings {
+  return {
+    enabled: Boolean(value?.enabled),
+    reactionRollToggle: Boolean(value?.reactionRollToggle),
+    autoFearOnFearRoll: Boolean(value?.autoFearOnFearRoll),
+    autoHopeOnHopeRoll: Boolean(value?.autoHopeOnHopeRoll),
+    mapCombatBinding: Boolean(value?.mapCombatBinding),
+    damagePromptOnHit: Boolean(value?.damagePromptOnHit),
+  }
+}
 export interface RoomV2Model {
   protocolVersion: 2
   roomId: string
@@ -55,6 +77,8 @@ export interface RoomV2Model {
   members: RoomMember[]
   characters: CharacterSummary[]
   fear: { value: number; max: number }
+  automation?: RoomAutomationSettings
+  characterBindings?: Record<string, string>
   clocks: CountdownClock[]
   dice: DiceRollRecord[]
   roomLog?: RoomLogEntry[]

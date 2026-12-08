@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeDiceRollRequest, rollDicePool } from '../dice'
+import { DEFAULT_ROOM_AUTOMATION, normalizeRoomAutomation } from '../room-v2-model'
+
+describe('room automation defaults', () => {
+  it('normalizes absent and partial settings to complete booleans', () => {
+    expect(normalizeRoomAutomation()).toEqual(DEFAULT_ROOM_AUTOMATION)
+    expect(normalizeRoomAutomation(null)).toEqual(DEFAULT_ROOM_AUTOMATION)
+    expect(normalizeRoomAutomation({ enabled: true, autoHopeOnHopeRoll: true })).toEqual({ ...DEFAULT_ROOM_AUTOMATION, enabled: true, autoHopeOnHopeRoll: true })
+    expect(DEFAULT_ROOM_AUTOMATION).toMatchObject({ mapCombatBinding: false, damagePromptOnHit: false })
+  })
+})
 
 function sequence(values: number[]) {
   let index = 0
@@ -7,6 +17,12 @@ function sequence(values: number[]) {
 }
 
 describe('normalizeDiceRollRequest', () => {
+  it('keeps reaction only on dual rolls and trims a bounded source name', () => {
+    const dual = { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 0, dice: [], reaction: true, source_character_name: ' 阿岚 ' }
+    expect(normalizeDiceRollRequest(dual)).toMatchObject({ reaction: true, source_character_name: '阿岚' })
+    expect(normalizeDiceRollRequest({ ...dual, mode: 'standard', dice: [{ sides: 20, count: 1 }] }).reaction).toBeUndefined()
+    expect(normalizeDiceRollRequest({ ...dual, source_character_name: ' ' }).source_character_name).toBeUndefined()
+  })
   it('merges matching dice and sorts the pool', () => {
     const request = normalizeDiceRollRequest({
       mode: 'standard',
