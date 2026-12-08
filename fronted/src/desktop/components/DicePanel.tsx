@@ -230,7 +230,6 @@ const DicePanel = forwardRef<HTMLElement, {
                       {latestDual.critical ? '关键成功' : latestDual.outcome === 'hope' ? '希望结果' : '恐惧结果'}
                     </div>
                     <div className="result-formula">{rolledDiceText(latestDualRecord)}</div>
-                    {latestDualRecord.automation_effects?.length ? <div className="automation-effects">{latestDualRecord.automation_effects.map((effect, index) => <span key={index} className={`automation-effect automation-effect--${effect.type}`}>自动 +{effect.delta} {effect.type === 'fear' ? '恐惧' : `希望 (${effect.characterName})`}</span>)}</div> : null}
                   </div>
                   <div className="result-total">{latestDual.total}</div>
                 </>

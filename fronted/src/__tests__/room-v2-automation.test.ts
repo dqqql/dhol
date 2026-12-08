@@ -9,7 +9,7 @@ import AutomationDialog from '../desktop/components/AutomationDialog'
 import RoomToolbar from '../desktop/components/RoomToolbar'
 
 describe('room automation event projection', () => {
-  it('shows reaction controls and committed effects only when configured', () => {
+  it('shows reaction controls without automated effect pills', () => {
     const automation = normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true })
     const record: DiceRollRecord = { id: 'reaction', created_at: new Date().toISOString(), actor_player_id: 'a', actor_name: '甲', normalized_formula: '希望 d12 + 恐惧 d12', mode: 'dual', modifier_mode: 'normal', reaction: true, request: { mode: 'dual', reaction: true, modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [] }, results: [{ total: 8, critical: false, outcome: 'fear', hope: 2, fear: 6, primary_rolls: [2, 6], terms: [] }] }
     const props = { dice: [record], ready: true, pending: false, activeTab: 'dual' as const, onActiveTabChange: () => undefined, onRoll: () => undefined, onClear: () => undefined, automation, reactionMode: true }
@@ -17,6 +17,9 @@ describe('room automation event projection', () => {
     expect(html).toContain('反应掷骰 · 已开启')
     expect(html).not.toContain('reaction-hint')
     expect(html).toContain('[反应]')
+    const automated: DiceRollRecord = { ...record, id: 'automated', reaction: false, automation_effects: [{ type: 'fear', delta: 1, value: 2 }] }
+    const automatedHtml = renderToStaticMarkup(createElement(DicePanel, { ...props, dice: [automated], reactionMode: false }))
+    expect(automatedHtml).not.toContain('自动 +1 恐惧')
     expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onExport: () => undefined, onLeave: () => undefined }))).toContain('automation-entry__count">2</span>')
     expect(renderToStaticMarkup(createElement(DicePanel, { ...props, automation: normalizeRoomAutomation(), reactionMode: false }))).not.toContain('反应掷骰 · 已开启')
   })

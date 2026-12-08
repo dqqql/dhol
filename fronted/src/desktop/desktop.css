@@ -849,12 +849,8 @@ input, select, textarea {
 .automation-roadmap li::before { content: '— '; }
 .reaction-toggle { width: 100%; border: 1px solid var(--blue); color: var(--blue); background: var(--surface); }
 .reaction-toggle.is-on, .reaction-toggle.is-on:hover { background: var(--blue); color: #fff; }
-.reaction-tag { display: inline-block; color: var(--blue); font-size: 11px; font-weight: 800; }
-.result-verdict.reaction, .hist-tag--reaction { color: var(--blue); }
-.automation-effects { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
-.automation-effect { padding: 3px 6px; border: 1px solid currentColor; font-size: 11px; font-weight: 800; }
-.automation-effect--fear { background: var(--red-subtle); color: var(--red); }
-.automation-effect--hope { background: var(--yellow-subtle); color: var(--yellow-dark); }
+.reaction-tag { display: inline-block; color: #15803D; font-size: 11px; font-weight: 800; }
+.result-verdict.reaction, .hist-tag--reaction { color: #15803D; }
 @media (max-width: 600px) {
   .automation-dialog__header, .automation-dialog__body { padding: 16px; }
   .automation-master__control, .automation-slider { width: 100%; flex-basis: 100%; }
