@@ -226,8 +226,7 @@ const DicePanel = forwardRef<HTMLElement, {
                 <>
                   <div>
                     <div className={`result-verdict ${latestDualRecord.reaction ? 'reaction' : latestDual.critical ? 'crit' : latestDual.outcome === 'hope' ? 'hope' : 'fear'}`}>
-                      {latestDualRecord.reaction && <span className="reaction-tag">[反应] </span>}
-                      {latestDual.critical ? '关键成功' : latestDual.outcome === 'hope' ? '希望结果' : '恐惧结果'}
+                      {latestDualRecord.reaction ? <span className="reaction-tag">[反应]</span> : latestDual.critical ? '关键成功' : latestDual.outcome === 'hope' ? '希望结果' : '恐惧结果'}
                     </div>
                     <div className="result-formula">{rolledDiceText(latestDualRecord)}</div>
                   </div>
@@ -325,7 +324,7 @@ const DicePanel = forwardRef<HTMLElement, {
               const res = item.results[0]
               let tagText = ''
               let tagClass = ''
-              if (res) {
+              if (res && !item.reaction) {
                 if (res.critical) {
                   tagText = '关键成功'
                   tagClass = 'hist-tag--crit'
@@ -337,7 +336,6 @@ const DicePanel = forwardRef<HTMLElement, {
                   tagClass = 'hist-tag--fear'
                 }
               }
-              if (item.reaction) tagClass = 'hist-tag--reaction'
               return (
                 <div key={item.id} className="history-item" data-roll-id={item.id}>
                   <div className="hist-top">

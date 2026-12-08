@@ -17,6 +17,9 @@ describe('room automation event projection', () => {
     expect(html).toContain('反应掷骰 · 已开启')
     expect(html).not.toContain('reaction-hint')
     expect(html).toContain('[反应]')
+    expect(html).not.toContain('恐惧结果')
+    expect(html).not.toContain('希望结果')
+    expect(html).not.toContain('关键成功')
     const automated: DiceRollRecord = { ...record, id: 'automated', reaction: false, automation_effects: [{ type: 'fear', delta: 1, value: 2 }] }
     const automatedHtml = renderToStaticMarkup(createElement(DicePanel, { ...props, dice: [automated], reactionMode: false }))
     expect(automatedHtml).not.toContain('自动 +1 恐惧')
