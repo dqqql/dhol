@@ -5,6 +5,7 @@ import { normalizeRoomAutomation, type DiceRollRecord } from '@dhgc/shared/deskt
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import { applyRoomEvent } from '../desktop/state/room-store'
 import DicePanel from '../desktop/components/DicePanel'
+import AutomationDialog from '../desktop/components/AutomationDialog'
 import RoomToolbar from '../desktop/components/RoomToolbar'
 
 describe('room automation event projection', () => {
@@ -14,10 +15,22 @@ describe('room automation event projection', () => {
     const props = { dice: [record], ready: true, pending: false, activeTab: 'dual' as const, onActiveTabChange: () => undefined, onRoll: () => undefined, onClear: () => undefined, automation, reactionMode: true }
     const html = renderToStaticMarkup(createElement(DicePanel, props))
     expect(html).toContain('反应掷骰 · 已开启')
-    expect(html).toContain('不产生希望/恐惧点')
+    expect(html).not.toContain('reaction-hint')
     expect(html).toContain('[反应]')
     expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onExport: () => undefined, onLeave: () => undefined }))).toContain('automation-entry__count">2</span>')
     expect(renderToStaticMarkup(createElement(DicePanel, { ...props, automation: normalizeRoomAutomation(), reactionMode: false }))).not.toContain('反应掷骰 · 已开启')
+  })
+  it('renders the three preset positions and the section-wide switch', () => {
+    const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
+    const manual = render(normalizeRoomAutomation())
+    expect(manual).toContain('所有规则自动化均默认关闭，可随时单独启停。')
+    expect(manual).toContain('aria-label="自动化预设" aria-valuetext="完全手动"')
+    expect(manual).toContain('aria-checked="false" aria-label="启用主界面与二元骰全部选项"')
+    const partial = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true }))
+    expect(partial).toContain('aria-label="自动化预设" aria-valuetext="半自动"')
+    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true }))
+    expect(full).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
+    expect(full).toContain('aria-checked="true" aria-label="启用主界面与二元骰全部选项"')
   })
   it('applies settings and atomic dice side effects together', () => {
     const initial = createRoomV2Fixture()

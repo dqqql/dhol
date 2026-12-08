@@ -212,7 +212,6 @@ const DicePanel = forwardRef<HTMLElement, {
                 {[2, 3, 5].map(value => <button key={value} type="button" onClick={() => setModifier(current => current + value)}>+{value}</button>)}
               </div>
               {automation.enabled && automation.reactionRollToggle && <button type="button" className={`reaction-toggle ${reactionMode ? 'is-on' : ''}`} aria-pressed={reactionMode} onClick={() => onReactionModeChange(!reactionMode)}>{reactionMode ? '反应掷骰 · 已开启' : '反应掷骰'}</button>}
-              {automation.enabled && automation.reactionRollToggle && reactionMode && <span className="reaction-hint">不产生希望/恐惧点</span>}
               <button
                 type="button"
                 className="btn-roll-main"

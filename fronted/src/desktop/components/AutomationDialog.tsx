@@ -6,6 +6,11 @@ const OPTIONS: Array<{ key: keyof Omit<RoomAutomationSettings, 'enabled'>; title
   { key: 'autoFearOnFearRoll', title: '恐惧结果自动增加恐惧点', description: '常规二元骰掷出恐惧结果时，房间恐惧点自动 +1（上限 12，反应掷骰不触发）。' },
   { key: 'autoHopeOnHopeRoll', title: '希望结果自动增加希望点', description: '从角色卡快捷掷出的常规二元骰出现希望结果或关键成功时，对应角色希望点自动 +1（上限为希望槽最大值，反应掷骰不触发）。' },
 ]
+const PRESETS: Array<{ label: string; color: string; settings: RoomAutomationSettings }> = [
+  { label: '完全手动', color: '#64748B', settings: DEFAULT_ROOM_AUTOMATION },
+  { label: '半自动', color: '#004BD6', settings: { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false } },
+  { label: '全自动', color: '#0A0A0A', settings: { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true } },
+]
 
 export default function AutomationDialog({ automation, ready, onChange, onClose }: {
   automation: RoomAutomationSettings
@@ -16,22 +21,36 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { const node = dialog.current; node?.showModal(); return () => node?.close() }, [])
   const toggle = (checked: boolean, onClick: () => void, label: string) => <button type="button" className={`automation-switch ${checked ? 'is-on' : ''}`} role="switch" aria-checked={checked} aria-label={label} disabled={!ready} onClick={onClick}><span /></button>
+  const allSectionOptions = automation.enabled && OPTIONS.every(option => automation[option.key])
+  const noSectionOptions = OPTIONS.every(option => !automation[option.key])
+  const presetIndex = !automation.enabled || noSectionOptions ? 0 : allSectionOptions ? 2 : 1
+  const selectedPreset = PRESETS[presetIndex]
 
   return <dialog ref={dialog} className="automation-dialog" onCancel={onClose} aria-labelledby="automation-title">
     <header className="automation-dialog__header">
-      <div><h2 id="automation-title">自动化设置</h2><p>所有规则自动化均默认关闭，可随时单独启停或手动覆写，保留桌面即兴空间。</p></div>
+      <div><h2 id="automation-title">自动化设置</h2><p>所有规则自动化均默认关闭，可随时单独启停。</p></div>
       <button type="button" className="automation-dialog__close" aria-label="关闭自动化设置" onClick={onClose}>✕</button>
     </header>
     <div className="automation-dialog__body">
       <div className="automation-master">
         <div className="automation-master__control">{toggle(automation.enabled, () => onChange({ enabled: !automation.enabled }), '启用规则自动化')}<strong>启用规则自动化</strong></div>
-        <div className="automation-presets">
-          <button type="button" disabled={!ready} onClick={() => onChange(DEFAULT_ROOM_AUTOMATION)}>纯手动</button>
-          <button type="button" disabled={!ready} onClick={() => onChange({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true })}>基础辅助</button>
+        <div className="automation-slider">
+          <div className="automation-slider__track" aria-hidden="true">
+            <span className="automation-slider__rail" />
+            <span className="automation-slider__fill" style={{ width: `calc((100% - 16px) * ${presetIndex / 2})`, backgroundColor: selectedPreset.color }} />
+            {PRESETS.map((preset, index) => <span key={preset.label} className={`automation-slider__node ${index === presetIndex ? 'is-active' : ''}`} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, borderColor: preset.color, backgroundColor: index === presetIndex ? preset.color : '#fff' }} />)}
+            <input type="range" min="0" max="2" step="1" value={presetIndex} disabled={!ready} aria-label="自动化预设" aria-valuetext={selectedPreset.label} onChange={event => onChange(PRESETS[Number(event.target.value)].settings)} />
+          </div>
+          <div className="automation-slider__labels" aria-hidden="true">{PRESETS.map((preset, index) => <span key={preset.label} className={index === presetIndex ? 'is-active' : ''} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, color: index === presetIndex ? preset.color : undefined }}>{preset.label}</span>)}</div>
         </div>
       </div>
       <section className="automation-section" aria-labelledby="automation-dice-title">
-        <h3 id="automation-dice-title">01 / 主界面与二元骰</h3>
+        <div className="automation-section__head">
+          <h3 id="automation-dice-title">01 / 主界面与二元骰</h3>
+          {toggle(allSectionOptions, () => onChange(allSectionOptions
+            ? { reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false }
+            : { enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true }), '启用主界面与二元骰全部选项')}
+        </div>
         {!automation.enabled && <p className="automation-hint">需先开启总开关</p>}
         {OPTIONS.map(option => <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`} key={option.key}>
           <div><strong>{option.title}</strong><p>{option.description}</p></div>
