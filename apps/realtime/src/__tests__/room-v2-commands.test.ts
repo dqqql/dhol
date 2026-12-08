@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-commands'
 import type { RoomEvent } from '@dhgc/shared/desktop'
 
-function fixture() {
+function fixture(randomInt?: (max: number) => number) {
   let seq = 0
   let fear = 3
+  let automation_json: string | null = null
   let failNext = false
   const receipts = new Map<string, { payload_hash: string; seq: number; result_json: string }>()
   const dice = new Map<string, unknown>()
@@ -12,10 +13,10 @@ function fixture() {
   const events: RoomEvent[] = []
   const db: CommandStorage = {
     receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-    metaRow: () => ({ room_json: '{}', seq, fear, xcard_json: null }),
+    metaRow: () => ({ room_json: '{}', seq, fear, xcard_json: null, automation_json }),
     characterHeader: () => null, resources: () => null, nextPosition: () => 0,
     transaction: callback => { if (failNext) { failNext = false; throw new Error('disk failed') } return callback() },
-    advance: (next, nextFear) => { seq = next; if (nextFear !== undefined) fear = nextFear },
+    advance: (next, nextFear, _xCard, automation) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation) },
     saveReceipt: (actor, requestId, hash, receiptSeq, result) => { receipts.set(`${actor}:${requestId}`, { payload_hash: hash, seq: receiptSeq, result_json: JSON.stringify(result) }) },
     saveResources: () => undefined, saveCharacter: () => undefined, deleteCharacter: () => undefined,
     saveDice: (_seq, roll) => { dice.set(roll.id, roll) }, clearDice: () => { dice.clear() },
@@ -23,10 +24,64 @@ function fixture() {
     clocks: () => [...clocks.values()], clock: id => clocks.get(id) ?? null,
     saveClock: clock => { clocks.set(clock.id, clock) }, deleteClock: id => { clocks.delete(id) },
   }
-  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event)), fail: () => { failNext = true }, state: () => ({ seq, fear, receipts: receipts.size }) }
+  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, automation_json, receipts: receipts.size }) }
 }
 
 describe('Room V2 command commits', () => {
+  it('persists default-off automation updates and skips unchanged patches', async () => {
+    const room = fixture()
+    expect(room.state().automation_json).toBeNull()
+    const changed = await room.commands.mutate('a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true } })
+    expect(changed.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false } })
+    expect(JSON.parse(room.state().automation_json!)).toMatchObject({ enabled: true, autoFearOnFearRoll: true })
+    const unchanged = await room.commands.mutate('a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'same-settings', patch: { enabled: true } })
+    expect(unchanged.event).toBeNull()
+    expect(room.state().seq).toBe(1)
+  })
+
+  it('automates capped Fear only for enabled ordinary fear rolls and deduplicates requests', async () => {
+    // Hope die 1, Fear die 12.
+    let die = 0
+    const room = fixture(() => die++ % 2 === 0 ? 0 : 11)
+    const roll = (requestId: string, reaction = false) => ({ type: 'dice.roll' as const, protocolVersion: 2 as const, requestId, payload: { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 0, dice: [], ...(reaction ? { reaction: true } : {}) } })
+    await room.commands.mutate('a', '甲', roll('off'))
+    expect(room.state().fear).toBe(3)
+    await room.commands.mutate('a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true } })
+    const first = await room.commands.mutate('a', '甲', roll('fear'))
+    expect(first.event).toMatchObject({ fear: { value: 4, max: 12 }, roll: { automation_effects: [{ type: 'fear', delta: 1, value: 4 }] } })
+    await room.commands.mutate('a', '甲', roll('fear'))
+    expect(room.state().fear).toBe(4)
+    await room.commands.mutate('a', '甲', roll('reaction', true))
+    expect(room.state().fear).toBe(4)
+    room.setFear(12)
+    const capped = await room.commands.mutate('a', '甲', roll('capped'))
+    expect(capped.event?.type === 'dice.rolled' && capped.event.roll.automation_effects).toBeUndefined()
+    expect(room.state().fear).toBe(12)
+  })
+
+  it('automates capped Hope only for a matching character on ordinary Hope and critical rolls', async () => {
+    let die = 0
+    const room = fixture(() => [11, 0, 5, 5][die++ % 4])
+    let resources = { hope: 1, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 2, position: 0 } : null
+    room.db.resources = name => name === '阿岚' ? resources : null
+    room.db.saveResources = (_name, next) => { resources = next }
+    await room.commands.mutate('a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true } })
+    const roll = (requestId: string, reaction = false, name = '阿岚') => ({ type: 'dice.roll' as const, protocolVersion: 2 as const, requestId, payload: { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 0, dice: [], source_character_name: name, ...(reaction ? { reaction: true } : {}) } })
+    const hope = await room.commands.mutate('a', '甲', roll('hope'))
+    expect(hope.event).toMatchObject({ characterResources: { name: '阿岚', generation: 2, resources: { hope: 2 } }, roll: { automation_effects: [{ type: 'hope', characterName: '阿岚', delta: 1, value: 2 }] } })
+    await room.commands.mutate('a', '甲', roll('hope'))
+    expect(resources.hope).toBe(2)
+    await room.commands.mutate('a', '甲', roll('critical', true))
+    expect(resources.hope).toBe(2)
+    await room.commands.mutate('a', '甲', roll('missing', false, '不存在'))
+    expect(resources.hope).toBe(2)
+    const critical = await room.commands.mutate('a', '甲', roll('critical-normal'))
+    expect(critical.event).toMatchObject({ characterResources: { resources: { hope: 3 } } })
+    const capped = await room.commands.mutate('a', '甲', roll('capped'))
+    expect(capped.event?.type === 'dice.rolled' && capped.event.characterResources).toBeUndefined()
+    expect(resources.hope).toBe(3)
+  })
   it('shares clock creation, concurrent adjustments, reset and deletion as sequenced events', async () => {
     const room = fixture()
     const create = { type: 'clock.create' as const, protocolVersion: 2 as const, requestId: 'create', id: 'clock-1', name: '援军抵达', max: 4 }

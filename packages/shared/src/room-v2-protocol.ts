@@ -2,7 +2,7 @@ import type { DiceRollRecord, DiceRollRequest } from './dice-types'
 import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
-import type { CharacterResources, CharacterSummary, CountdownClock, RoomLogEntry, RoomMember, RoomV2Model, TrackResource } from './room-v2-model'
+import type { CharacterResources, CharacterSummary, CountdownClock, RoomAutomationSettings, RoomLogEntry, RoomMember, RoomV2Model, TrackResource } from './room-v2-model'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
@@ -16,6 +16,7 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
 )
 export type RoomCommand = MutationEnvelope & (
   | { type: 'room.adjustFear'; delta: 1 | -1 }
+  | { type: 'room.updateAutomation'; patch: Partial<RoomAutomationSettings> }
   | { type: 'dice.roll'; payload: DiceRollRequest }
   | { type: 'dice.clearHistory' }
   | { type: 'room.appendLog'; text: string; tag?: string }
@@ -41,7 +42,8 @@ export type RoomEvent = EventBase & (
   | { type: 'character.resourcesChanged'; name: string; generation: number; resources: CharacterResources }
   | { type: 'character.deleted'; name: string; generation: number }
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
-  | { type: 'dice.rolled'; roll: DiceRollRecord }
+  | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
+  | { type: 'dice.rolled'; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources } }
   | { type: 'dice.historyCleared' }
   | { type: 'room.logAppended'; entry: RoomLogEntry }
   | { type: 'room.logCleared' }
@@ -82,6 +84,17 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       break
     case 'room.clearLog':
       return { type: command.type, protocolVersion: 2, requestId: command.requestId }
+    case 'room.updateAutomation': {
+      const patch = command.patch
+      const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll']
+      if (patch && typeof patch === 'object' && !Array.isArray(patch) && (Object.getPrototypeOf(patch) === Object.prototype || Object.getPrototypeOf(patch) === null)) {
+        const entries = Object.entries(patch)
+        if (entries.length > 0 && entries.every(([key, item]) => keys.includes(key) && typeof item === 'boolean')) {
+          return { type: command.type, protocolVersion: 2, requestId: command.requestId, patch: patch as Partial<RoomAutomationSettings> }
+        }
+      }
+      break
+    }
     case 'clock.create':
       if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id) && typeof command.name === 'string' && command.name.trim().length > 0 && command.name.trim().length <= 60 && Number.isSafeInteger(command.max) && (command.max as number) >= 2 && (command.max as number) <= 12 && (command.value === undefined || (Number.isSafeInteger(command.value) && (command.value as number) >= 0 && (command.value as number) <= (command.max as number)))) {
         command.name = command.name.trim()
@@ -121,7 +134,9 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       if (command.payload && typeof command.payload === 'object' && !Array.isArray(command.payload)) {
         const payload = command.payload as Record<string, unknown>
         if ((payload.mode !== 'standard' && payload.mode !== 'dual') || !['normal', 'advantage', 'disadvantage'].includes(String(payload.modifier_mode)) ||
-          typeof payload.repeat !== 'number' || !Number.isInteger(payload.repeat) || typeof payload.modifier !== 'number' || !Number.isInteger(payload.modifier) || !Array.isArray(payload.dice)) break
+          typeof payload.repeat !== 'number' || !Number.isInteger(payload.repeat) || typeof payload.modifier !== 'number' || !Number.isInteger(payload.modifier) || !Array.isArray(payload.dice) ||
+          (payload.reaction !== undefined && typeof payload.reaction !== 'boolean') ||
+          (payload.source_character_name !== undefined && (typeof payload.source_character_name !== 'string' || payload.source_character_name.length > 64))) break
         try { return { ...command, payload: normalizeDiceRollRequest(payload as unknown as DiceRollRequest) } as MutationCommand }
         catch { break }
       }

@@ -800,6 +800,47 @@ input, select, textarea {
 .modal-bar h2 { font-size: 20px; font-weight: 900; margin: 0; }
 .modal-content { padding: 24px; overflow-y: auto; }
 
+.automation-entry { display: inline-flex; align-items: center; gap: 7px; }
+.automation-entry__count { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 4px; background: var(--blue); color: #fff; border: 1px solid var(--blue); font: 700 11px var(--font-mono); }
+.automation-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(90vh, 900px); margin: auto; padding: 0; border: 2px solid var(--border); border-radius: 0; background: var(--surface); color: var(--ink); box-shadow: 16px 16px 0 rgba(0, 0, 0, .35); }
+.automation-dialog::backdrop { background: rgba(10, 10, 10, .75); }
+.automation-dialog__header { display: flex; justify-content: space-between; gap: 20px; padding: 24px; border-bottom: 2px solid var(--border); background: var(--surface-subtle); }
+.automation-dialog__header h2 { margin: 0 0 6px; font-size: 24px; font-weight: 900; }
+.automation-dialog__header p { color: var(--ink-secondary); font-size: 13px; line-height: 1.6; }
+.automation-dialog__close { align-self: flex-start; width: 36px; height: 36px; padding: 0; font-size: 18px; }
+.automation-dialog__body { padding: 24px; overflow-y: auto; }
+.automation-master { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 18px; border: 2px solid var(--border); background: var(--blue-subtle); }
+.automation-master__control, .automation-presets { display: flex; align-items: center; gap: 12px; }
+.automation-master__control strong { font-size: 16px; }
+.automation-presets button { font-size: 12px; }
+.automation-presets button:last-child { background: var(--ink); color: #fff; }
+.automation-switch { flex: 0 0 auto; position: relative; width: 46px; height: 26px; padding: 2px; border: 2px solid var(--border); background: var(--surface); }
+.automation-switch span { display: block; width: 18px; height: 18px; background: var(--ink); transition: transform .12s; }
+.automation-switch.is-on { border-color: var(--blue); background: var(--blue); }
+.automation-switch.is-on span { transform: translateX(19px); background: #fff; }
+.automation-switch:hover:not(:disabled) { border-color: var(--blue); background: var(--blue-subtle); }
+.automation-switch.is-on:hover:not(:disabled) { background: var(--blue); }
+.automation-section { margin-top: 28px; }
+.automation-section h3 { padding-bottom: 9px; border-bottom: 2px solid var(--border); font-size: 15px; font-weight: 900; }
+.automation-hint { margin-top: 12px; color: var(--ink-muted); font-size: 12px; }
+.automation-row { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 17px 4px; border-bottom: 1px solid var(--border-subtle); }
+.automation-row.is-disabled { opacity: .55; }
+.automation-row strong { font-size: 14px; }
+.automation-row p { margin-top: 5px; color: var(--ink-secondary); font-size: 12px; line-height: 1.6; }
+.automation-roadmap h3 small { margin-left: 10px; color: var(--ink-muted); font-size: 11px; font-weight: 500; }
+.automation-roadmap ul { margin-top: 14px; padding: 12px 18px; list-style: none; border: 1px dashed var(--border-subtle); color: var(--ink-muted); font-size: 12px; }
+.automation-roadmap li { padding: 7px 0; }
+.automation-roadmap li::before { content: '— '; }
+.reaction-toggle { width: 100%; border: 1px solid var(--blue); color: var(--blue); background: var(--surface); }
+.reaction-toggle.is-on, .reaction-toggle.is-on:hover { background: var(--blue); color: #fff; }
+.reaction-hint { color: var(--blue); font-size: 11px; font-weight: 700; text-align: center; }
+.reaction-tag { display: inline-block; color: var(--blue); font-size: 11px; font-weight: 800; }
+.result-verdict.reaction, .hist-tag--reaction { color: var(--blue); }
+.automation-effects { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.automation-effect { padding: 3px 6px; border: 1px solid currentColor; font-size: 11px; font-weight: 800; }
+.automation-effect--fear { background: var(--red-subtle); color: var(--red); }
+.automation-effect--hope { background: var(--yellow-subtle); color: var(--yellow-dark); }
+
 .btn-alert-confirm {
   background: var(--red) !important;
   color: #fff !important;

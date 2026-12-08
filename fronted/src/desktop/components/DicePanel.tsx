@@ -1,5 +1,5 @@
 import { forwardRef, useState } from 'react'
-import type { DiceModifierMode, DiceRollRecord, DiceRollRequest } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings } from '@dhgc/shared/desktop'
 
 export type DicePanelTab = 'dual' | 'standard'
 
@@ -36,6 +36,9 @@ const DicePanel = forwardRef<HTMLElement, {
   ready: boolean
   pending: boolean
   activeTab: DicePanelTab
+  automation?: RoomAutomationSettings
+  reactionMode?: boolean
+  onReactionModeChange?: (value: boolean) => void
   onActiveTabChange: (tab: DicePanelTab) => void
   onRoll: (request: DiceRollRequest) => void
   onClear: () => void
@@ -46,6 +49,9 @@ const DicePanel = forwardRef<HTMLElement, {
   ready,
   pending,
   activeTab,
+  automation = DEFAULT_ROOM_AUTOMATION,
+  reactionMode = false,
+  onReactionModeChange = () => undefined,
   onActiveTabChange,
   onRoll,
   onClear,
@@ -72,6 +78,7 @@ const DicePanel = forwardRef<HTMLElement, {
   const rollDual = () => {
     onRoll({
       mode: 'dual',
+      ...(automation.enabled && automation.reactionRollToggle && reactionMode ? { reaction: true } : {}),
       modifier_mode: dualAdvantage.mode,
       ...(dualAdvantage.count ? { advantage_count: dualAdvantage.count } : {}),
       repeat: 1,
@@ -204,23 +211,27 @@ const DicePanel = forwardRef<HTMLElement, {
               <div className="dice-modifier-presets">
                 {[2, 3, 5].map(value => <button key={value} type="button" onClick={() => setModifier(current => current + value)}>+{value}</button>)}
               </div>
+              {automation.enabled && automation.reactionRollToggle && <button type="button" className={`reaction-toggle ${reactionMode ? 'is-on' : ''}`} aria-pressed={reactionMode} onClick={() => onReactionModeChange(!reactionMode)}>{reactionMode ? '反应掷骰 · 已开启' : '反应掷骰'}</button>}
+              {automation.enabled && automation.reactionRollToggle && reactionMode && <span className="reaction-hint">不产生希望/恐惧点</span>}
               <button
                 type="button"
                 className="btn-roll-main"
                 disabled={!ready || pending}
                 onClick={rollDual}
               >
-                {pending ? '掷骰中…' : '掷骰'}
+                {pending ? '掷骰中…' : reactionMode && automation.enabled && automation.reactionRollToggle ? '反应掷骰' : '掷骰'}
               </button>
             </div>
             <div className="result-banner">
               {latestDual && latestDualRecord && (
                 <>
                   <div>
-                    <div className={`result-verdict ${latestDual.critical ? 'crit' : latestDual.outcome === 'hope' ? 'hope' : 'fear'}`}>
+                    <div className={`result-verdict ${latestDualRecord.reaction ? 'reaction' : latestDual.critical ? 'crit' : latestDual.outcome === 'hope' ? 'hope' : 'fear'}`}>
+                      {latestDualRecord.reaction && <span className="reaction-tag">[反应] </span>}
                       {latestDual.critical ? '关键成功' : latestDual.outcome === 'hope' ? '希望结果' : '恐惧结果'}
                     </div>
                     <div className="result-formula">{rolledDiceText(latestDualRecord)}</div>
+                    {latestDualRecord.automation_effects?.length ? <div className="automation-effects">{latestDualRecord.automation_effects.map((effect, index) => <span key={index} className={`automation-effect automation-effect--${effect.type}`}>自动 +{effect.delta} {effect.type === 'fear' ? '恐惧' : `希望 (${effect.characterName})`}</span>)}</div> : null}
                   </div>
                   <div className="result-total">{latestDual.total}</div>
                 </>
@@ -328,6 +339,7 @@ const DicePanel = forwardRef<HTMLElement, {
                   tagClass = 'hist-tag--fear'
                 }
               }
+              if (item.reaction) tagClass = 'hist-tag--reaction'
               return (
                 <div key={item.id} className="history-item" data-roll-id={item.id}>
                   <div className="hist-top">
@@ -340,6 +352,7 @@ const DicePanel = forwardRef<HTMLElement, {
                     <span className="hist-formula">{rolledDiceText(item)}</span>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
                       {tagText && <span className={`hist-tag ${tagClass}`}>{tagText}</span>}
+                      {item.reaction && <span className="reaction-tag">[反应]</span>}
                       <span className="hist-val">{item.results.map(r => r.total).join('、')}</span>
                     </div>
                   </div>

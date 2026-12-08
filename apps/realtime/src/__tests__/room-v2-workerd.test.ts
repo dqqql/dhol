@@ -84,6 +84,50 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 }
 
 describe('Room V2 workerd integration', () => {
+  it('migrates legacy metadata and persists default-off automation with atomic settings changes', async () => {
+    const { stub } = await createRoom('WRKAUT')
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql
+      const previous = sql.exec<{ room_json: string; seq: number; fear: number; xcard_json: string | null }>('SELECT room_json, seq, fear, xcard_json FROM panel_v2_meta WHERE id = 1').one()
+      sql.exec('DROP TABLE panel_v2_meta')
+      sql.exec('CREATE TABLE panel_v2_meta (id INTEGER PRIMARY KEY CHECK (id = 1), room_json TEXT NOT NULL, seq INTEGER NOT NULL, fear INTEGER NOT NULL, xcard_json TEXT)')
+      sql.exec('INSERT INTO panel_v2_meta (id, room_json, seq, fear, xcard_json) VALUES (1, ?, ?, ?, ?)', previous.room_json, previous.seq, previous.fear, previous.xcard_json)
+      const db = new RoomV2Storage(state.storage)
+      db.initialize()
+      expect(db.snapshot('player-a', [])?.room.automation).toEqual({ enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false })
+      const commands = new RoomV2Commands(db, () => undefined)
+      const result = await commands.mutate('player-a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true } })
+      expect(result.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, autoFearOnFearRoll: true } })
+      expect(db.snapshot('player-a', [])?.room.automation).toMatchObject({ enabled: true, autoFearOnFearRoll: true })
+      expect(db.receipt('player-a', 'settings')).not.toBeNull()
+    })
+  })
+  it('commits automatic Fear and Hope with rolls in SQLite and skips reaction retries', async () => {
+    const { stub } = await createRoom('WRKAU2')
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const sheet = { ruleSetId: 'daggerheart' as const, name: '阿岚', hope: 2, hp: [false], stress: [false], armorBoxes: [false], cards: [] }
+      const resources = { hope: 2, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
+      db.saveCharacter(sheet.name, 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+      const values = [11, 0, 0, 11, 0, 11]
+      let index = 0
+      const commands = new RoomV2Commands(db, () => undefined, { randomInt: () => values[index++ % values.length] })
+      await commands.mutate('player-a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable', patch: { enabled: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true } })
+      const roll = (requestId: string, reaction = false) => ({ type: 'dice.roll' as const, protocolVersion: 2 as const, requestId, payload: { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 0, dice: [], source_character_name: sheet.name, ...(reaction ? { reaction: true } : {}) } })
+      await commands.mutate('player-a', '甲', roll('hope'))
+      await commands.mutate('player-a', '甲', roll('hope'))
+      await commands.mutate('player-a', '甲', roll('fear'))
+      await commands.mutate('player-a', '甲', roll('reaction', true))
+      const snapshot = new RoomV2Storage(state.storage).snapshot('player-a', [])!.room
+      expect(snapshot.characters[0].resources.hope).toBe(3)
+      expect(snapshot.fear.value).toBe(1)
+      expect(snapshot.dice).toHaveLength(3)
+      expect(snapshot.dice[0].automation_effects).toEqual([{ type: 'hope', characterName: sheet.name, delta: 1, value: 3 }])
+      expect(snapshot.dice[1].automation_effects).toEqual([{ type: 'fear', delta: 1, value: 1 }])
+      expect(snapshot.dice[2].reaction).toBe(true)
+      expect(snapshot.dice[2].automation_effects).toBeUndefined()
+    })
+  })
   it('shares durable action logs between members and restores the focused JSON backup', async () => {
     const { stub, room } = await createRoom('WRKLOG')
     const a = await socketFor(stub, room, room.players[0])
@@ -134,7 +178,7 @@ describe('Room V2 workerd integration', () => {
 
       const authorization = `Bearer ${await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })}`
       const backup = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: authorization } }))).json() as { room: Record<string, unknown>; characters: unknown[] }
-      expect(Object.keys(backup.room).sort()).toEqual(['characters', 'clocks', 'fear', 'name'])
+      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characters', 'clocks', 'fear', 'name'])
       expect(backup.characters).toHaveLength(1)
       const restored = await routeRoomV2(new Request('https://worker.test/api/v2/rooms/restore', { method: 'POST', body: JSON.stringify({ nickname: '恢复', backup }) }), env)
       expect(restored?.status).toBe(200)

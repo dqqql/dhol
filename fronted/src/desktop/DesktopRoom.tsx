@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import type { CharacterResources, CharacterSheetJson, CharacterSummary, DiceRollRecord, DiceRollRequest, TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -13,6 +13,7 @@ import XCard from './components/XCard'
 import DicePanel, { type DicePanelTab } from './components/DicePanel'
 import RoomToolbar from './components/RoomToolbar'
 import BackupDialog from './components/BackupDialog'
+import AutomationDialog from './components/AutomationDialog'
 import EnemyLibraryDialog from './combat/EnemyLibraryDialog'
 import EnemyHandDock from './combat/EnemyHandDock'
 import AimingArrowOverlay, { type Point2D } from './combat/AimingArrowOverlay'
@@ -45,6 +46,8 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const quickRollSequence = useRef(0)
   const legacyClocksQueued = useRef(false)
   const [diceTab, setDiceTab] = useState<DicePanelTab>('dual')
+  const [reactionMode, setReactionMode] = useState(false)
+  const [automationOpen, setAutomationOpen] = useState(false)
   const [detail, setDetail] = useState<{ character: CharacterSummary; state: DetailState } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -114,6 +117,10 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const ui = useSyncExternalStore(sync.ui.subscribe, sync.ui.getState)
   const room = state.room
   const ready = state.connection === 'ready'
+  const automation = normalizeRoomAutomation(room?.automation)
+  useEffect(() => {
+    if (!automation.enabled || !automation.reactionRollToggle) setReactionMode(false)
+  }, [automation.enabled, automation.reactionRollToggle])
   const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
   // The Pages frontend can deploy before the realtime Worker. Older snapshots
@@ -211,7 +218,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     await scrollToDicePanel(dicePanelRef.current)
     if (sequence !== quickRollSequence.current || sync.getState().connection !== 'ready') return
 
-    submit({ type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [] } })
+    submit({ type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [], source_character_name: character.name, ...(automation.enabled && automation.reactionRollToggle && reactionMode ? { reaction: true } : {}) } })
     addRoomLog(`${character.name} 掷${statName}（${modifier >= 0 ? '+' : ''}${modifier}）`)
   }
 
@@ -646,6 +653,8 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
         status={state.connection}
         activeCount={room?.members.filter(m => m.online).length}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
+        automation={automation}
+        onAutomation={() => setAutomationOpen(true)}
         onExport={() => sync.ui.setDialog('backup')}
         onLeave={onLeave}
         onDelete={room?.members[0]?.nickname === session.nickname && (ownerKey || room.members[0]?.id === session.playerId) ? () => { setDeleteError(''); setDeleteOpen(true) } : undefined}
@@ -740,6 +749,9 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
             ready={ready}
             pending={sync.pending().some(entry => entry.command.type === 'dice.roll')}
             activeTab={diceTab}
+            automation={automation}
+            reactionMode={reactionMode}
+            onReactionModeChange={setReactionMode}
             onActiveTabChange={setDiceTab}
             onRoll={(request: DiceRollRequest) => submit({ type: 'dice.roll', payload: request })}
             onClear={() => submit({ type: 'dice.clearHistory' })}
@@ -828,6 +840,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
+    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: Partial<RoomAutomationSettings>) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">
