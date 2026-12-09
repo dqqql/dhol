@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
 import { DEFAULT_ROOM_AUTOMATION, isAutomationEnabledForRoom, normalizeRoomAutomation, type CharacterResources, type CombatDamagePrompt, type DiceRollRecord } from '@dhgc/shared/desktop'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import { applyRoomEvent } from '../desktop/state/room-store'
 import DicePanel from '../desktop/components/DicePanel'
 import AutomationDialog from '../desktop/components/AutomationDialog'
+import { automationPresetPatch } from '../desktop/components/automation-presets'
 import RoomToolbar from '../desktop/components/RoomToolbar'
 import CombatDamageModal from '../desktop/combat/CombatDamageModal'
 import { damageSeverity } from '../desktop/combat/damage-severity'
@@ -64,7 +66,10 @@ describe('room automation event projection', () => {
     const paused = render(normalizeRoomAutomation({ enabled: false, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
     expect(paused).not.toContain('automation-subpanel')
     const partial = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true }))
-    expect(partial).toContain('aria-label="自动化预设" aria-valuetext="半自动"')
+    expect(partial).toContain('aria-label="自动化预设" aria-valuetext="自定义"')
+    expect(partial).toContain('>自定义</span>')
+    expect(partial).toMatch(/<button[^>]+type="button"[^>]*>完全手动<\/button>/)
+    expect(partial).toMatch(/<button[^>]+type="button"[^>]*>全自动<\/button>/)
     const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
     expect(full).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
     expect(full).toContain('aria-checked="true" aria-label="启用主界面与二元骰全部选项"')
@@ -76,6 +81,21 @@ describe('room automation event projection', () => {
     expect(full).toContain('automation-preview-box--enemy')
     expect(full).toContain('fill="#94A3B8"')
     expect(full).toContain('fill="#004BD6"')
+  })
+  it('switches presets while preserving custom choices and enemy visibility', () => {
+    const custom = normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, enemyTokenStatus: { visibleToPlayers: true } })
+    expect(automationPresetPatch(1, custom)).toBeNull()
+    expect(automationPresetPatch(1, normalizeRoomAutomation())).toEqual({ enabled: true })
+    expect(automationPresetPatch(0, custom)).toEqual(DEFAULT_ROOM_AUTOMATION)
+    const full = automationPresetPatch(2, custom)
+    expect(full).toMatchObject({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } })
+    expect(full?.enemyTokenStatus).not.toHaveProperty('visibleToPlayers')
+  })
+  it('keeps the map combat toast visible and above the dialog', () => {
+    const combatCss = readFileSync(new URL('../desktop/combat/combat.css', import.meta.url), 'utf8')
+    const mapCss = readFileSync(new URL('../desktop/map/map.css', import.meta.url), 'utf8')
+    expect(combatCss).toContain('.combat-toast[popover]:not(:popover-open) { display: none; }')
+    expect(mapCss).toMatch(/\.room-map-dialog > \.combat-toast, \.room-map-mini > \.combat-toast\s*\{[^}]*position: fixed;[^}]*top: 20px;[^}]*z-index: 1000;/)
   })
   it('uses major and severe sheet thresholds for damage suggestions', () => {
     expect(damageSeverity(4, '5', '10')).toEqual({ severity: 'minor', suggestedHp: 1 })

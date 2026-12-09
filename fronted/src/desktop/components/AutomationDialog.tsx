@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterSummary, type MapToken, type RoomAutomationPatch, type RoomAutomationSettings, type TokenStatusSide } from '@dhgc/shared/desktop'
+import { TOKEN_STATUS_SIDES, type CharacterSummary, type MapToken, type RoomAutomationPatch, type RoomAutomationSettings, type TokenStatusSide } from '@dhgc/shared/desktop'
 import TokenIcon from '../map/token-icons'
 import TokenStatusBars from '../map/TokenStatusBars'
+import { automationPresetPatch } from './automation-presets'
 
 const previewCharacter = { name: '守护者', resources: { hope: 4, hopeMax: 6, armor: [true, true, false, false, false], stress: [true, true, false, false, false, false], hp: [true, true, false, false, false, false] } } as CharacterSummary
 const playerPreviewToken: MapToken = { id: 'preview-player', image: 'guardian', name: '守护者', labelColor: '#243B53', x: 0, y: 0, binding: { kind: 'character', characterName: '守护者' } }
@@ -31,10 +32,10 @@ const MAP_OPTIONS: Array<{ key: 'mapCombatBinding' | 'damagePromptOnHit'; title:
   { key: 'mapCombatBinding', title: '地图 Token 绑定与攻击', description: '主持人可将地图 Token 绑定至怪物手牌并右键发起攻击；玩家可在角色卡点绑定，放置 Token 时自动关联角色卡。' },
   { key: 'damagePromptOnHit', title: '命中受伤弹窗提醒', description: '主持人攻击命中并结算伤害后，自动向对应角色卡的绑定玩家弹出扣血/扣甲确认窗（20 秒未操作自动忽略）。' },
 ]
-const PRESETS: Array<{ label: string; color: string; settings: RoomAutomationSettings }> = [
-  { label: '完全手动', color: '#64748B', settings: DEFAULT_ROOM_AUTOMATION },
-  { label: '半自动', color: '#004BD6', settings: { ...DEFAULT_ROOM_AUTOMATION, enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, playerTokenStatus: { ...DEFAULT_ROOM_AUTOMATION.playerTokenStatus, enabled: true } } },
-  { label: '全自动', color: '#0A0A0A', settings: { ...DEFAULT_ROOM_AUTOMATION, enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { ...DEFAULT_ROOM_AUTOMATION.playerTokenStatus, enabled: true }, enemyTokenStatus: { ...DEFAULT_ROOM_AUTOMATION.enemyTokenStatus, enabled: true } } },
+const PRESETS: Array<{ label: string; color: string }> = [
+  { label: '完全手动', color: '#64748B' },
+  { label: '自定义', color: '#004BD6' },
+  { label: '全自动', color: '#0A0A0A' },
 ]
 
 export default function AutomationDialog({ automation, ready, onChange, onClose }: {
@@ -51,6 +52,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled
   const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
+  const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation); if (patch) onChange(patch) }
   const sideLabels: Record<TokenStatusSide, string> = { top: '上', bottom: '下', left: '左', right: '右' }
   const resourceRows = (kind: 'playerTokenStatus' | 'enemyTokenStatus') => {
     const keys = kind === 'playerTokenStatus' ? ['hope', 'armor', 'stress', 'hp'] as const : ['hp', 'stress'] as const
@@ -85,9 +87,11 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
             <span className="automation-slider__rail" />
             <span className="automation-slider__fill" style={{ width: `calc((100% - 16px) * ${presetIndex / 2})`, backgroundColor: selectedPreset.color }} />
             {PRESETS.map((preset, index) => <span key={preset.label} className={`automation-slider__node ${index === presetIndex ? 'is-active' : ''}`} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, borderColor: preset.color, backgroundColor: index === presetIndex ? preset.color : '#fff' }} />)}
-            <input type="range" min="0" max="2" step="1" value={presetIndex} disabled={!ready} aria-label="自动化预设" aria-valuetext={selectedPreset.label} onChange={event => onChange(PRESETS[Number(event.target.value)].settings)} />
+            <input type="range" min="0" max="2" step="1" value={presetIndex} disabled={!ready} aria-label="自动化预设" aria-valuetext={selectedPreset.label} onChange={event => selectPreset(Number(event.target.value))} />
           </div>
-          <div className="automation-slider__labels" aria-hidden="true">{PRESETS.map((preset, index) => <span key={preset.label} className={index === presetIndex ? 'is-active' : ''} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, color: index === presetIndex ? preset.color : undefined }}>{preset.label}</span>)}</div>
+          <div className="automation-slider__labels">{PRESETS.map((preset, index) => index === 1
+            ? <span key={preset.label} className={index === presetIndex ? 'is-active' : ''} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, color: index === presetIndex ? preset.color : undefined }}>{preset.label}</span>
+            : <button key={preset.label} type="button" className={index === presetIndex ? 'is-active' : ''} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, color: index === presetIndex ? preset.color : undefined }} disabled={!ready} onClick={() => selectPreset(index)}>{preset.label}</button>)}</div>
         </div>
       </div>
       <section className="automation-section" aria-labelledby="automation-dice-title">

@@ -36,6 +36,13 @@
 }
 
 .room-map-dialog:not([open]) { display: none; }
+.room-map-dialog > .combat-toast, .room-map-mini > .combat-toast {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+}
 .room-map-window-actions { display: flex; gap: 8px; justify-self: end; }
 .room-map-mini {
   position: fixed;
