@@ -45,6 +45,11 @@ export interface RoomMember {
 }
 export interface CountdownClock { id: string; name: string; value: number; max: number }
 export interface RoomLogEntry { id: string; text: string; createdAt: string; actorId: string; actorName: string; tag?: string }
+export type TokenStatusSide = 'top' | 'bottom' | 'left' | 'right'
+export const TOKEN_STATUS_SIDES: readonly TokenStatusSide[] = ['top', 'bottom', 'left', 'right']
+export interface TokenResourceSlotConfig { enabled: boolean; side: TokenStatusSide }
+export interface PlayerTokenStatusConfig { enabled: boolean; hope: TokenResourceSlotConfig; armor: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; hp: TokenResourceSlotConfig }
+export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; visibleToPlayers: boolean }
 export interface RoomAutomationSettings {
   enabled: boolean
   reactionRollToggle: boolean
@@ -52,20 +57,50 @@ export interface RoomAutomationSettings {
   autoHopeOnHopeRoll: boolean
   mapCombatBinding: boolean
   damagePromptOnHit: boolean
+  playerTokenStatus: PlayerTokenStatusConfig
+  enemyTokenStatus: EnemyTokenStatusConfig
 }
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
   enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
   mapCombatBinding: false, damagePromptOnHit: false,
+  playerTokenStatus: { enabled: false, hope: { enabled: true, side: 'top' }, armor: { enabled: true, side: 'left' }, stress: { enabled: true, side: 'right' }, hp: { enabled: true, side: 'bottom' } },
+  enemyTokenStatus: { enabled: false, hp: { enabled: true, side: 'bottom' }, stress: { enabled: true, side: 'top' }, visibleToPlayers: false },
 }
-export function normalizeRoomAutomation(value?: Partial<RoomAutomationSettings> | null): RoomAutomationSettings {
+type AutomationInput = Partial<Omit<RoomAutomationSettings, 'playerTokenStatus' | 'enemyTokenStatus'>> & {
+  playerTokenStatus?: Partial<Omit<PlayerTokenStatusConfig, 'hope' | 'armor' | 'stress' | 'hp'>> & { hope?: Partial<TokenResourceSlotConfig>; armor?: Partial<TokenResourceSlotConfig>; stress?: Partial<TokenResourceSlotConfig>; hp?: Partial<TokenResourceSlotConfig> }
+  enemyTokenStatus?: Partial<Omit<EnemyTokenStatusConfig, 'hp' | 'stress'>> & { hp?: Partial<TokenResourceSlotConfig>; stress?: Partial<TokenResourceSlotConfig> }
+}
+export type RoomAutomationPatch = AutomationInput
+const asRecord = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+const asBoolean = (value: unknown, fallback: boolean): boolean => typeof value === 'boolean' ? value : fallback
+function slot(value: unknown, defaults: TokenResourceSlotConfig): TokenResourceSlotConfig {
+  const input = asRecord(value)
+  return { enabled: asBoolean(input.enabled, defaults.enabled), side: TOKEN_STATUS_SIDES.includes(input.side as TokenStatusSide) ? input.side as TokenStatusSide : defaults.side }
+}
+export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings {
+  const input = asRecord(value)
+  const player = asRecord(input.playerTokenStatus)
+  const enemy = asRecord(input.enemyTokenStatus)
+  const p = DEFAULT_ROOM_AUTOMATION.playerTokenStatus
+  const e = DEFAULT_ROOM_AUTOMATION.enemyTokenStatus
   return {
-    enabled: Boolean(value?.enabled),
-    reactionRollToggle: Boolean(value?.reactionRollToggle),
-    autoFearOnFearRoll: Boolean(value?.autoFearOnFearRoll),
-    autoHopeOnHopeRoll: Boolean(value?.autoHopeOnHopeRoll),
-    mapCombatBinding: Boolean(value?.mapCombatBinding),
-    damagePromptOnHit: Boolean(value?.damagePromptOnHit),
+    enabled: asBoolean(input.enabled, false),
+    reactionRollToggle: asBoolean(input.reactionRollToggle, false),
+    autoFearOnFearRoll: asBoolean(input.autoFearOnFearRoll, false),
+    autoHopeOnHopeRoll: asBoolean(input.autoHopeOnHopeRoll, false),
+    mapCombatBinding: asBoolean(input.mapCombatBinding, false),
+    damagePromptOnHit: asBoolean(input.damagePromptOnHit, false),
+    playerTokenStatus: { enabled: asBoolean(player.enabled, false), hope: slot(player.hope, p.hope), armor: slot(player.armor, p.armor), stress: slot(player.stress, p.stress), hp: slot(player.hp, p.hp) },
+    enemyTokenStatus: { enabled: asBoolean(enemy.enabled, false), hp: slot(enemy.hp, e.hp), stress: slot(enemy.stress, e.stress), visibleToPlayers: asBoolean(enemy.visibleToPlayers, false) },
   }
+}
+export function mergeRoomAutomation(previous: RoomAutomationSettings, patch: RoomAutomationPatch): RoomAutomationSettings {
+  const p = patch.playerTokenStatus
+  const e = patch.enemyTokenStatus
+  return normalizeRoomAutomation({ ...previous, ...patch,
+    playerTokenStatus: { ...previous.playerTokenStatus, ...p, hope: { ...previous.playerTokenStatus.hope, ...p?.hope }, armor: { ...previous.playerTokenStatus.armor, ...p?.armor }, stress: { ...previous.playerTokenStatus.stress, ...p?.stress }, hp: { ...previous.playerTokenStatus.hp, ...p?.hp } },
+    enemyTokenStatus: { ...previous.enemyTokenStatus, ...e, hp: { ...previous.enemyTokenStatus.hp, ...e?.hp }, stress: { ...previous.enemyTokenStatus.stress, ...e?.stress } },
+  })
 }
 export interface RoomV2Model {
   protocolVersion: 2

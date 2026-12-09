@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest'
-import { MAP_DATA_BYTES, MAP_STROKE_POINTS, summaryFromSheet, utf8Bytes, type CharacterSheetJson, type CombatDamagePrompt, type MapStroke, type RoomEvent, type RoomServerMessage, type RoomSnapshot } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, MAP_DATA_BYTES, MAP_STROKE_POINTS, summaryFromSheet, utf8Bytes, type CharacterSheetJson, type CombatDamagePrompt, type MapStroke, type RoomEvent, type RoomServerMessage, type RoomSnapshot } from '@dhgc/shared/desktop'
 import daggerheart from '../../../../packages/shared/src/__tests__/fixtures/daggerheart-sheet.json'
 import { signRoomV2Session } from '../room-v2-session'
 import { roomOwnerKeyHash } from '../room-owner-key'
@@ -94,7 +94,7 @@ describe('Room V2 workerd integration', () => {
       sql.exec('INSERT INTO panel_v2_meta (id, room_json, seq, fear, xcard_json) VALUES (1, ?, ?, ?, ?)', previous.room_json, previous.seq, previous.fear, previous.xcard_json)
       const db = new RoomV2Storage(state.storage)
       db.initialize()
-      expect(db.snapshot('player-a', [])?.room.automation).toEqual({ enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false, mapCombatBinding: false, damagePromptOnHit: false })
+      expect(db.snapshot('player-a', [])?.room.automation).toEqual(DEFAULT_ROOM_AUTOMATION)
       expect(db.snapshot('player-a', [])?.room.characterBindings).toEqual({})
       const commands = new RoomV2Commands(db, () => undefined)
       const result = await commands.mutate('player-a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true } })
@@ -288,6 +288,8 @@ describe('Room V2 workerd integration', () => {
       await send(a, 'token-edge', { type: 'map.token.update', id: token.id, patch: { x: 39, y: 39 } })
       expect(await atEdge).toMatchObject({ token: { size: 3, x: 37, y: 37 } })
       await send(a, 'token-back', { type: 'map.token.update', id: token.id, patch: { x: 12, y: 8 } })
+      const enemyStatus = { hpMarked: 2, hpMax: 5, stressMarked: 1, stressMax: 3 }
+      await send(a, 'token-status', { type: 'map.token.update', id: token.id, patch: { enemyStatus } })
       const stroke: MapStroke = { id: 'first-stroke', color: '#263950', width: 0.16, points: [[2, 3], [4, 5], [2, 7]] }
       const added = nextMessage(b, 'map.stroke.added', 'stroke-add')
       const first = await send(a, 'stroke-add', { type: 'map.stroke.add', stroke })
@@ -295,7 +297,7 @@ describe('Room V2 workerd integration', () => {
       expect(await send(a, 'stroke-add', { type: 'map.stroke.add', stroke })).toEqual(first)
       const recovered = nextMessage(a, 'room.snapshot')
       a.send(JSON.stringify({ ...sync, pendingRequestIds: ['stroke-add'] }))
-      expect(await recovered).toMatchObject({ receipts: [first], room: { map: { tokens: [{ ...token, name: '领队', x: 12, y: 8, labelColor: '#833614', size: 3 }], strokes: [stroke] } } })
+      expect(await recovered).toMatchObject({ receipts: [first], room: { map: { tokens: [{ ...token, name: '领队', x: 12, y: 8, labelColor: '#833614', size: 3, enemyStatus }], strokes: [stroke] } } })
 
       const authorization = `Bearer ${await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: room.players[0].id, nickname: room.players[0].nickname })}`
       const exported = await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: authorization } }))

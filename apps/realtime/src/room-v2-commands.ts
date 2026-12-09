@@ -1,4 +1,4 @@
-import { fitMapToken, characterNameKey, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -272,8 +272,8 @@ export class RoomV2Commands {
       }
       if (command.type === 'room.updateAutomation') {
         const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
-        const automation = { ...previous, ...command.patch }
-        if (Object.keys(previous).every(key => previous[key as keyof typeof previous] === automation[key as keyof typeof automation])) return { event: null, write: () => undefined }
+        const automation = mergeRoomAutomation(previous, command.patch)
+        if (JSON.stringify(previous) === JSON.stringify(automation)) return { event: null, write: () => undefined }
         return { event: { type: 'room.automationChanged', requestId, seq, automation }, write: () => undefined }
       }
       if (command.type === 'clock.create') {

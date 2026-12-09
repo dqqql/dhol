@@ -3,6 +3,7 @@ import type { RoomSocket } from '../desktop/sync/room-client'
 import { RoomSync } from '../desktop/state/room-sync'
 import { OUTBOX_RETRY_WINDOW_MS } from '../desktop/sync/room-outbox'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
+import { normalizeRoomAutomation } from '@dhgc/shared/desktop'
 
 function harness(roomId = 'room-fixture') {
   const data = new Map<string, string>()
@@ -22,10 +23,21 @@ describe('Room V2 sync', () => {
     const { sync } = harness()
     const requestId = sync.submit({ type: 'room.updateAutomation', patch: { enabled: true, autoFearOnFearRoll: true } })
     expect(sync.getState().room?.automation).toMatchObject({ enabled: true, autoFearOnFearRoll: true })
-    sync.receive({ type: 'room.automationChanged', seq: 1, requestId, automation: { enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false, mapCombatBinding: false, damagePromptOnHit: false } })
+    sync.receive({ type: 'room.automationChanged', seq: 1, requestId, automation: normalizeRoomAutomation({ enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false, mapCombatBinding: false, damagePromptOnHit: false }) })
     sync.receive({ type: 'operation.ack', seq: 1, requestId })
     expect(sync.getConfirmed()?.automation?.autoFearOnFearRoll).toBe(true)
     expect(sync.pending()).toHaveLength(0)
+    sync.destroy()
+  })
+  it('projects nested automation and enemy status clearing', () => {
+    const { sync, room } = harness()
+    sync.submit({ type: 'room.updateAutomation', patch: { playerTokenStatus: { hp: { side: 'top' } }, enemyTokenStatus: { visibleToPlayers: true } } })
+    expect(sync.getState().room?.automation?.playerTokenStatus.hp).toEqual({ enabled: true, side: 'top' })
+    expect(sync.getState().room?.automation?.enemyTokenStatus.visibleToPlayers).toBe(true)
+    const token = { id: 'enemy-token', image: 'dragon', name: '敌人', labelColor: '#111111', x: 1, y: 1, enemyStatus: { hpMarked: 1, hpMax: 3, stressMarked: 0, stressMax: 2 } }
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, map: { tokens: [token], strokes: [] } }, receipts: [] })
+    sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: null } })
+    expect(sync.getState().room?.map?.tokens[0].enemyStatus).toBeUndefined()
     sync.destroy()
   })
   it('projects one-to-one owner binding without transient double-binding', () => {

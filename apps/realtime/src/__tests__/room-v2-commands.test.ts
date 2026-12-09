@@ -97,6 +97,15 @@ describe('Room V2 command commits', () => {
     expect(unchanged.event).toBeNull()
     expect(room.state().seq).toBe(1)
   })
+  it('deep merges token status patches and avoids nested no-op events', async () => {
+    const room = fixture()
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'status-on', patch: { playerTokenStatus: { enabled: true, hp: { side: 'top' } }, enemyTokenStatus: { visibleToPlayers: true } } })
+    const changed = await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'status-slot', patch: { playerTokenStatus: { hp: { enabled: false } } } })
+    expect(changed.event).toMatchObject({ type: 'room.automationChanged', automation: { playerTokenStatus: { enabled: true, hp: { enabled: false, side: 'top' }, armor: { enabled: true, side: 'left' } }, enemyTokenStatus: { visibleToPlayers: true } } })
+    expect(JSON.parse(room.state().automation_json!)).toMatchObject({ playerTokenStatus: { hp: { enabled: false, side: 'top' } } })
+    const unchanged = await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'status-noop', patch: { playerTokenStatus: { hp: { enabled: false } } } })
+    expect(unchanged.event).toBeNull()
+  })
 
   it('automates capped Fear only for enabled ordinary fear rolls and deduplicates requests', async () => {
     // Hope die 1, Fear die 12.
