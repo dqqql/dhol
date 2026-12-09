@@ -9,9 +9,14 @@ describe('player action contract', () => {
     const deletion = validateActionScript({ ...base, body: [{ kind: 'adjust_clock', id: 'delete-clock', clockName: '援军', mode: 'delete' }] })
     expect(renderActionSummaryZh(deletion)).toContain('删除倒计时「援军」')
     for (const faction of ['all', 'ally', 'enemy'] as const) {
-      const action = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', cells: 3, range: 'far', faction }] })
-      expect(renderActionSummaryZh(action)[0]).toContain('远距离内')
+      const action = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', range: 'far', faction, collision: 'stop' }] })
+      expect(renderActionSummaryZh(action)[0]).toContain('远距离范围内')
+      expect(renderActionSummaryZh(action)[0]).toContain('碰撞：停止')
     }
+    const selected = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'knockback', cells: 2 }] })
+    expect(renderActionSummaryZh(selected)).toContain('将已选目标击退 2 格')
+    expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'pull' }] })).toThrow()
+    expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', range: 'far', collision: 'unknown' }] })).toThrow()
     expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', cells: 3, range: 'very_far' }] })).toThrow()
   })
   it('validates all presets and renders every step in Chinese without raw identifiers', () => {

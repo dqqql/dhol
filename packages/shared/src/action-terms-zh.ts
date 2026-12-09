@@ -89,6 +89,8 @@ export const ACTION_MODE_ZH = {
   all: '所有',
   ally: '盟友',
   enemy: '敌人',
+  pass_through: '穿过',
+  stop: '停止',
 } as const satisfies Record<string, string>
 
 export const ACTION_BLOCK_ZH = {

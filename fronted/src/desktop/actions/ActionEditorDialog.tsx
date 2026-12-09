@@ -61,11 +61,13 @@ function BlockListEditor({
   blocks,
   depth,
   character,
+  actionRange,
   onChange,
 }: {
   blocks: ActionBlock[]
   depth: number
   character: CharacterSummary
+  actionRange?: ActionRange
   onChange: (next: ActionBlock[]) => void
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null)
@@ -141,7 +143,7 @@ function BlockListEditor({
               </div>
             </div>
             <div className="ae-block__body">
-              <BlockFields block={block} depth={depth} character={character} onChange={updated => updateAt(index, updated)} />
+              <BlockFields block={block} depth={depth} character={character} actionRange={actionRange} onChange={updated => updateAt(index, updated)} />
             </div>
           </div>
         )
@@ -296,11 +298,13 @@ function BlockFields({
   block,
   depth,
   character,
+  actionRange,
   onChange,
 }: {
   block: ActionBlock
   depth: number
   character: CharacterSummary
+  actionRange?: ActionRange
   onChange: (next: ActionBlock) => void
 }) {
   switch (block.kind) {
@@ -642,11 +646,11 @@ function BlockFields({
           <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
           <div className="ae-cblock__branch">
             <div className="ae-cblock__label">满足条件时执行</div>
-            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} character={character} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
+            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} character={character} actionRange={actionRange} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
           </div>
           <div className="ae-cblock__branch">
             <div className="ae-cblock__label">否则执行（可选）</div>
-            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} character={character} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
+            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} character={character} actionRange={actionRange} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
           </div>
         </div>
       )
@@ -695,6 +699,7 @@ function BlockFields({
                 blocks={opt.blocks}
                 depth={depth + 1}
                 character={character}
+                actionRange={actionRange}
                 onChange={optBlocks => {
                   const next = [...block.options]
                   next[idx] = { ...opt, blocks: optBlocks }
@@ -709,11 +714,12 @@ function BlockFields({
       return (
         <div className="ae-field-row">
           <label className="ae-field">
-            <span>对象</span>
-            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' | 'area', range: e.target.value === 'area' ? block.range ?? 'melee' : block.range })}>
+            <span>目标对象</span>
+            <select value={block.target} onChange={e => onChange(e.target.value === 'area'
+              ? { kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: actionRange === 'very_far' ? 'far' : actionRange && actionRange !== 'self' ? actionRange : 'close', faction: 'all', collision: 'pass_through' }
+              : { kind: 'move_token', id: block.id, target: 'targets', direction: block.direction, cells: block.cells ?? 2 })}>
               <option value="targets">已选目标</option>
               <option value="area">范围内目标</option>
-              <option value="self">自身</option>
             </select>
           </label>
           <label className="ae-field">
@@ -723,25 +729,31 @@ function BlockFields({
               <option value="pull">拉近</option>
             </select>
           </label>
-          <label className="ae-field ae-field--num">
+          {block.target === 'targets' && <label className="ae-field ae-field--num">
             <span>格数</span>
             <input type="number" min={1} max={30} value={block.cells} onChange={e => onChange({ ...block, cells: Math.max(1, Math.min(30, Number(e.target.value) || 1)) })} />
-          </label>
-          <label className="ae-field">
+          </label>}
+          {block.target === 'area' && <label className="ae-field">
             <span>范围</span>
-            <select value={block.range ?? ''} onChange={e => onChange({ ...block, range: e.target.value ? e.target.value as typeof block.range : undefined })}>
-              <option value="">未指定</option>
+            <select value={block.range} onChange={e => onChange({ ...block, range: e.target.value as typeof block.range })}>
               {RANGE_OPTIONS.filter(o => o.value !== 'self').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-          </label>
-          <label className="ae-field">
+          </label>}
+          {block.target === 'area' && <label className="ae-field">
             <span>目标类型</span>
             <select value={block.faction ?? 'all'} onChange={e => onChange({ ...block, faction: e.target.value as 'all' | 'ally' | 'enemy' })}>
               <option value="all">所有</option>
               <option value="ally">盟友</option>
               <option value="enemy">敌人</option>
             </select>
-          </label>
+          </label>}
+          {block.target === 'area' && <label className="ae-field">
+            <span>碰撞</span>
+            <select value={block.collision ?? 'pass_through'} onChange={e => onChange({ ...block, collision: e.target.value as 'pass_through' | 'stop' })}>
+              <option value="pass_through">穿过</option>
+              <option value="stop">停止</option>
+            </select>
+          </label>}
         </div>
       )
     case 'adjust_clock':
@@ -1198,6 +1210,7 @@ export default function ActionEditorDialog({
                   blocks={selectedAction.body}
                   depth={0}
                   character={character}
+                  actionRange={selectedAction.range}
                   onChange={body => updateSelected(a => ({ ...a, body }))}
                 />
               </div>

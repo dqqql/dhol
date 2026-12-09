@@ -10,7 +10,7 @@ import {
   termZh,
   toActorKey,
   validateActionScript,
-  fitMapToken,
+  MAP_SIZE,
   mapTokenSize,
   type ActionBlock,
   type ActionCondition,
@@ -177,35 +177,58 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'prompt_choice': { flush(); const chosen=await options.choose?.(block.title,block.options.map(({id,label})=>({id,label}))) ?? block.options[0].id; const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
         case 'move_token': {
           const source=room.map?.tokens.find(token=>token.id===options.actor.tokenId)
-          const radius = block.range === 'melee' ? MAP_RANGES[0].radius : block.range === 'very_close' ? MAP_RANGES[1].radius : block.range === 'close' ? MAP_RANGES[2].radius : block.range === 'far' ? MAP_RANGES[3].radius : undefined
-          const inArea = source && radius !== undefined ? room.map?.tokens.filter(token =>
-            token.id !== source.id && tokenTouchesRange(source, radius, token) &&
-            (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character'))
-          ) ?? [] : []
-          const moving = block.target === 'self' ? [source].filter((token): token is NonNullable<typeof token> => !!token)
-            : block.target === 'area' || radius !== undefined || targets.length === 0 ? inArea
-            : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is NonNullable<typeof token> => !!token)
+          if(!source || !room.map) { step.text='未找到来源棋子'; break }
+          const radius = block.target === 'area' ? ({melee:MAP_RANGES[0].radius,very_close:MAP_RANGES[1].radius,close:MAP_RANGES[2].radius,far:MAP_RANGES[3].radius} as const)[block.range as 'melee'|'very_close'|'close'|'far'] : undefined
+          const centerDistance = (token: typeof source) => Math.hypot(
+            token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2,
+            token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2,
+          )
+          const moving = block.target === 'area'
+            ? room.map.tokens.filter(token => token.id !== source.id && radius !== undefined && tokenTouchesRange(source,radius,token) &&
+              (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character')))
+              .sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
+            : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is typeof source => !!token)
           for(const token of moving) {
-            if(!source || token.id === source.id) continue
+            if(token.id === source.id) continue
             const dx=token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2
             const dy=token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2
             const dist=Math.hypot(dx,dy)
             if(dist===0) continue
             const ux=dx/dist, uy=dy/dist
-            const maxPull=Math.min(block.cells,Math.max(0,Math.floor(dist)-1))
-            const overlapsSource = (candidate: typeof token) =>
-              candidate.x < source.x + mapTokenSize(source) && candidate.x + mapTokenSize(candidate) > source.x &&
-              candidate.y < source.y + mapTokenSize(source) && candidate.y + mapTokenSize(candidate) > source.y
-            let fitted=fitMapToken({...token,x:Math.max(0,Math.round(token.x+ux*(block.direction==='knockback'?block.cells:-maxPull))),y:Math.max(0,Math.round(token.y+uy*(block.direction==='knockback'?block.cells:-maxPull)))})
-            if(block.direction==='pull') for(let pull=maxPull-1;pull>=0 && overlapsSource(fitted);pull--)
-              fitted=fitMapToken({...token,x:Math.max(0,Math.round(token.x-ux*pull)),y:Math.max(0,Math.round(token.y-uy*pull))})
-            const {x,y}=fitted
+            const steps=block.target === 'area'
+              ? block.direction === 'knockback' ? Math.max(1,Math.ceil(radius!+1-dist)) : Math.max(0,Math.ceil(dist-1))
+              : block.direction === 'knockback' ? block.cells : Math.min(block.cells,Math.max(0,Math.floor(dist)-1))
+            const sign=block.direction === 'knockback' ? 1 : -1
+            const collision=block.target === 'area' ? block.collision ?? 'pass_through' : 'pass_through'
+            const origin={x:token.x,y:token.y}
+            let destination=origin
+            let previous=origin
+            for(let cell=1;cell<=steps;cell++) {
+              const candidate={x:Math.round(origin.x+ux*sign*cell),y:Math.round(origin.y+uy*sign*cell)}
+              if(candidate.x===previous.x && candidate.y===previous.y) continue
+              previous=candidate
+              const size=mapTokenSize(token)
+              if(candidate.x<0 || candidate.y<0 || candidate.x>MAP_SIZE-size || candidate.y>MAP_SIZE-size) break
+              const occupied=room.map.tokens.some(other => other.id !== token.id &&
+                candidate.x < other.x+mapTokenSize(other) && candidate.x+size > other.x &&
+                candidate.y < other.y+mapTokenSize(other) && candidate.y+size > other.y)
+              // Pulls end on the source-facing edge, even if pass-through is enabled.
+              if(block.direction==='pull' && occupied &&
+                candidate.x < source.x+mapTokenSize(source) && candidate.x+size > source.x &&
+                candidate.y < source.y+mapTokenSize(source) && candidate.y+size > source.y) break
+              if(occupied && collision==='stop') break
+              if(!occupied) destination=candidate
+            }
+            const {x,y}=destination
             if(x===token.x && y===token.y) continue
             options.onTokenMove?.(token.id,block.direction)
             submit({type:'map.token.update',id:token.id,patch:{x,y}})
             token.x=x; token.y=y
           }
-          step.text=`${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`; break
+          step.text=block.target === 'area'
+            ? `${termZh(ACTION_MODE_ZH, block.direction)}${termZh(ACTION_MODE_ZH, block.faction ?? 'all')}范围目标`
+            : `${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`
+          break
         }
         case 'adjust_clock': {
           const clock=room.clocks.find(item=>item.name===block.clockName)

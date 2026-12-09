@@ -44,7 +44,8 @@ export type ActionBlock =
   | { kind: 'remove_status'; id: string; target: 'self' | 'targets'; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number }
   | { kind: 'if_else'; id: string; condition: ActionCondition; thenBlocks: ActionBlock[]; elseBlocks?: ActionBlock[] }
   | { kind: 'prompt_choice'; id: string; title: string; options: Array<{ id: string; label: string; blocks: ActionBlock[] }> }
-  | { kind: 'move_token'; id: string; target: 'self' | 'targets' | 'area'; direction: 'knockback' | 'pull'; cells: number; range?: ActionRange; faction?: 'all' | 'ally' | 'enemy' }
+  | { kind: 'move_token'; id: string; target: 'targets'; direction: 'knockback' | 'pull'; cells: number }
+  | { kind: 'move_token'; id: string; target: 'area'; direction: 'knockback' | 'pull'; range: ActionRange; faction?: 'all' | 'ally' | 'enemy'; collision?: 'pass_through' | 'stop'; cells?: number }
   | { kind: 'adjust_clock'; id: string; clockName: string; mode: 'create' | 'tick' | 'reset' | 'delete'; delta?: number; max?: number }
   | { kind: 'broadcast_log'; id: string; title?: string; text: string; tag?: string }
 export interface ActionScript { schemaVersion: 1; id: string; name: string; description?: string; groupName?: string; scope: 'any' | 'character' | 'enemy'; equipped: boolean; range?: ActionRange; tags?: string[]; trigger: { kind: 'on_manual_cast'; buttonLabel?: string }; body: ActionBlock[] }
@@ -96,7 +97,7 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'remove_status': valid = enums(b.target,['self','targets']) && (b.statusId !== undefined || b.clearPolarity !== undefined) && (b.statusId === undefined || str(b.statusId,64)) && (b.clearPolarity === undefined || enums(b.clearPolarity,polarity)) && (b.stacks === undefined || int(b.stacks,1,99)); break
         case 'if_else': valid = conditionValid(b.condition) && Array.isArray(b.thenBlocks) && (b.elseBlocks === undefined || Array.isArray(b.elseBlocks)); if (valid) { blocks(b.thenBlocks as unknown[],depth+1); if (b.elseBlocks) blocks(b.elseBlocks as unknown[],depth+1) } break
         case 'prompt_choice': valid = str(b.title,80) && Array.isArray(b.options) && b.options.length >= 2 && b.options.length <= 4 && b.options.every(o => record(o) && str(o.id,128) && identifier.test(o.id) && str(o.label,64) && Array.isArray(o.blocks)); if (valid) for (const o of b.options as Array<{blocks: unknown[]}>) blocks(o.blocks,depth+1); break
-        case 'move_token': valid = enums(b.target,['self','targets','area']) && enums(b.direction,['knockback','pull']) && int(b.cells,1,30) && (b.range === undefined || enums(b.range,['melee','very_close','close','far'])) && (b.faction === undefined || enums(b.faction,['all','ally','enemy'])); break
+        case 'move_token': valid = enums(b.direction,['knockback','pull']) && (b.target === 'targets' ? int(b.cells,1,30) : b.target === 'area' && enums(b.range,['melee','very_close','close','far']) && (b.faction === undefined || enums(b.faction,['all','ally','enemy'])) && (b.collision === undefined || enums(b.collision,['pass_through','stop'])) && (b.cells === undefined || int(b.cells,1,30))); break
         case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset','delete']) && (b.delta === undefined || int(b.delta,-12,12)) && (b.max === undefined || int(b.max,2,12)); break
         case 'broadcast_log': valid = str(b.text,1000) && (b.title === undefined || str(b.title,80)) && (b.tag === undefined || str(b.tag,32)); break
       }
@@ -155,7 +156,9 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
             : ''
         return `移除${what}状态`
       }
-      case 'move_token': return `${termZh(ACTION_MODE_ZH, b.direction)}${b.cells}格${b.range ? `（${termZh(ACTION_RANGE_ZH, b.range)}内${termZh(ACTION_MODE_ZH, b.faction ?? 'all')}）` : ''}`
+      case 'move_token': return b.target === 'targets'
+        ? `将已选目标${termZh(ACTION_MODE_ZH, b.direction)} ${b.cells} 格`
+        : `将${termZh(ACTION_RANGE_ZH, b.range)}范围内${termZh(ACTION_MODE_ZH, b.faction ?? 'all')}${b.faction === 'all' || !b.faction ? '目标' : ''}${termZh(ACTION_MODE_ZH, b.direction)}至${b.direction === 'knockback' ? '范围外' : '身边'}（碰撞：${termZh(ACTION_MODE_ZH, b.collision ?? 'pass_through')}）`
       case 'adjust_clock': return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」`
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
       case 'if_else': {

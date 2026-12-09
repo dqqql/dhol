@@ -64,7 +64,7 @@ describe('action runner', () => {
     for (const [faction, ids] of [['all',['ally','enemy','unbound']],['ally',['ally']],['enemy',['enemy','unbound']]] as const) {
       const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
       await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'knockback',cells:2,range:'close',faction}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
-      expect(moves.map(move=>move.id)).toEqual(ids)
+      expect(moves.map(move=>move.id).sort()).toEqual([...ids].sort())
       if(faction==='all') expect(moves.find(move=>move.id==='enemy')?.patch).toEqual({x:14,y:16})
     }
   })
@@ -76,5 +76,30 @@ describe('action runner', () => {
     const moves: Array<{patch:{x:number;y:number}}>=[]
     await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'targets',direction:'pull',cells:30}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{name:'Enemy',actor:{kind:'enemy',instanceId:'e1',tokenId:'enemy'},defense:10,thresholdMajor:5,thresholdSevere:10}],sync:{submit(command){const batch=command as {commands?: Array<{type:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
     expect(moves[0].patch).toEqual({x:12,y:10})
+  })
+  it('stops at collisions or passes through to the nearest free destination', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:5,y:10,binding:{kind:'character',characterName:'Hero'}},
+      {id:'target',image:'golem',name:'Target',labelColor:'#ffffff',x:7,y:10,binding:{kind:'enemy',enemyId:'target',enemyName:'Target'}},
+      {id:'blocker',image:'warrior',name:'Blocker',labelColor:'#ffffff',x:9,y:10,binding:{kind:'character',characterName:'Blocker'}},
+      {id:'end',image:'warrior',name:'End',labelColor:'#ffffff',x:12,y:10,binding:{kind:'character',characterName:'End'}},
+    ],strokes:[]}
+    for(const [collision, expectedX] of [['stop',8],['pass_through',11]] as const) {
+      const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
+      await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'knockback',range:'close',faction:'enemy',collision}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+      expect(moves).toEqual([{type:'map.token.update',id:'target',patch:{x:expectedX,y:10}}])
+    }
+  })
+  it('pulls area targets to the source edge in near-to-far order', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10},
+      {id:'near',image:'golem',name:'Near',labelColor:'#ffffff',x:13,y:10},
+      {id:'far',image:'golem',name:'Far',labelColor:'#ffffff',x:16,y:10},
+    ],strokes:[]}
+    const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
+    await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'pull',range:'far',collision:'pass_through'}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+    expect(moves.map(move=>move.id)).toEqual(['near','far'])
+    expect(moves[0].patch).toEqual({x:11,y:10})
+    expect(moves[1].patch).toEqual({x:12,y:10})
   })
 })

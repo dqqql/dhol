@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import ActionEditorDialog from '../desktop/actions/ActionEditorDialog'
+import type { ActionScript } from '@dhgc/shared/desktop'
 
 describe('ActionEditorDialog', () => {
   let container: HTMLDivElement
@@ -25,6 +26,39 @@ describe('ActionEditorDialog', () => {
   afterEach(() => {
     act(() => root.unmount())
     container.remove()
+  })
+
+  it('shows mode-specific movement fields and fills area range from the action header', async () => {
+    const room = createRoomV2Fixture()
+    const action: ActionScript = { schemaVersion: 1, id: 'move-test', name: '移动测试', scope: 'character', equipped: false, range: 'far', trigger: { kind: 'on_manual_cast' }, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'knockback', cells: 2 }] }
+    await act(async () => root.render(<ActionEditorDialog character={room.characters[0]} initialActions={[action]} room={room} ready onSave={() => undefined} onClose={() => undefined} />))
+    const fields = () => container.querySelector('.ae-block__body')!
+    const labels = () => Array.from(fields().querySelectorAll('label > span')).map(span => span.textContent)
+    expect(labels()).toEqual(['目标对象','方向','格数'])
+    const targetSelect = fields().querySelector('select')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(targetSelect, 'area')
+      targetSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(labels()).toEqual(['目标对象','方向','范围','目标类型','碰撞'])
+    expect(Array.from(fields().querySelectorAll('select')).find(select => Array.from(select.options).some(option => option.value === 'far'))?.value).toBe('far')
+    expect(container.textContent).toContain('将远距离范围内所有目标击退至范围外（碰撞：穿过）')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fields().querySelector('select')!, 'targets')
+      fields().querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(labels()).toEqual(['目标对象','方向','格数'])
+    const headerRange = Array.from(container.querySelectorAll('select')).find(select =>
+      Array.from(select.options).some(option => option.value === 'self') && Array.from(select.options).some(option => option.value === 'far'))!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(headerRange, 'self')
+      headerRange.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fields().querySelector('select')!, 'area')
+      fields().querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(Array.from(fields().querySelectorAll('select')).find(select => Array.from(select.options).some(option => option.value === 'far'))?.value).toBe('close')
   })
 
   it('adds an action from preset, toggles Drafts/Equipped, updates live Chinese summary, and runs Dry-Run', async () => {
