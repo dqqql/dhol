@@ -462,6 +462,10 @@
 .room-map-board[data-tool="eraser"] { cursor: pointer; }
 
 .room-map-board[data-tool="select"] .room-map-token { cursor: grab; }
+.room-map-token { transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1); }
+.room-map-token[data-move-mode="pull"] { transition-timing-function: cubic-bezier(0.7, 0, 0.84, 0); }
+.room-map-token[data-dragging="true"] { transition: none; }
+@media (prefers-reduced-motion: reduce) { .room-map-token { transition: none; } }
 .room-map-board[data-tool="select"] .room-map-token:active { cursor: grabbing; }
 .room-map-board[data-tool="select"] .room-map-token:hover circle:first-of-type { filter: brightness(1.12); }
 

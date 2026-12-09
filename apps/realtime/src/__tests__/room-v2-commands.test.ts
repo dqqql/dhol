@@ -198,6 +198,20 @@ describe('Room V2 command commits', () => {
     expect(room.clocks.size).toBe(0)
     expect(room.events.map(event => event.seq)).toEqual([1, 2, 3, 4, 5])
   })
+  it('records every batched clock change with the deleted name', async () => {
+    const room = fixture()
+    const batch = async (requestId: string, commands: Array<Record<string, unknown>>) => room.commands.mutate('player-a', '甲', {
+      type: 'room.batch', protocolVersion: 2, requestId, commands: commands as never,
+    })
+    const created = await batch('clock-create-batch', [{ type: 'clock.create', id: 'clock-batch', name: '援军', max: 4 }])
+    expect(created.event?.log?.text).toContain('新建倒计时【援军】0/4')
+    const adjusted = await batch('clock-adjust-batch', [{ type: 'clock.adjust', id: 'clock-batch', delta: 1 }])
+    expect(adjusted.event?.log?.text).toContain('调整倒计时【援军】1/4')
+    const reset = await batch('clock-reset-batch', [{ type: 'clock.reset', id: 'clock-batch' }])
+    expect(reset.event?.log?.text).toContain('重置倒计时【援军】0/4')
+    const deleted = await batch('clock-delete-batch', [{ type: 'clock.delete', id: 'clock-batch' }])
+    expect(deleted.event?.log?.text).toContain('已删除倒计时【援军】')
+  })
   it('syncs six character indicators and compacts the row when a counter reaches zero', async () => {
     const room = fixture()
     let resources = { hope: 1, hopeMax: 6, hp: [false], stress: [false], armor: [false], indicators: [] as Array<{ id: string; name: string; value: number }> }

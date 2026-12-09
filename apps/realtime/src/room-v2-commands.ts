@@ -199,6 +199,11 @@ export class RoomV2Commands {
           for (const [index, inner] of command.commands.entries()) {
             const subcommand = { ...inner, requestId: `${requestId}-${index}`, protocolVersion: 2 } as MutationCommand
             const change = this.applyCommand(actor, nickname, subcommand)(seq)
+            const deletedClockName = subcommand.type === 'clock.delete' ? this.db.clock(subcommand.id)?.name : undefined
+            if (change.event) {
+              const text = roomActionText(subcommand, change.event, deletedClockName)
+              if (text && change.event.type !== 'room.logAppended') logTexts.push(text)
+            }
             if (change.event?.type === 'room.logAppended') logTexts.push(change.event.entry.text)
             else change.write()
             if (change.event) {

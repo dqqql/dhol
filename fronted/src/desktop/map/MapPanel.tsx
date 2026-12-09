@@ -465,6 +465,7 @@ export default function MapPanel({
   statuses = [],
   onMapAttack,
   onExecuteAction,
+  tokenMoveModes = {},
   onOpenActionEditor,
   onApplyStatus,
   onRemoveStatus,
@@ -484,6 +485,7 @@ export default function MapPanel({
   statuses?: ActorStatus[]
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
   onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[]) => Promise<void>
+  tokenMoveModes?: Record<string, 'knockback' | 'pull'>
   onOpenActionEditor?: (character: CharacterSummary) => void
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
   onRemoveStatus?: (status: ActorStatus) => void
@@ -530,6 +532,9 @@ export default function MapPanel({
   const [rangeIndex, setRangeIndex] = useState(0)
   const [draft, setDraft] = useState<MapStroke | null>(null)
   const [dragged, setDragged] = useState<{ id: string; position: MapPoint; anchor: MapPoint } | null>(null)
+  const [recentlyDraggedId, setRecentlyDraggedId] = useState<string | null>(null)
+  const dragTransitionTimer = useRef<number | null>(null)
+  useEffect(() => () => { if (dragTransitionTimer.current !== null) window.clearTimeout(dragTransitionTimer.current) }, [])
   const [notice, setNotice] = useState('')
   const [isSpaceHeld, setIsSpaceHeld] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
@@ -917,6 +922,9 @@ export default function MapPanel({
         setTool('pen')
       }
     } else if (!cancelled && active.type === 'token') {
+      setRecentlyDraggedId(active.id)
+      if (dragTransitionTimer.current !== null) window.clearTimeout(dragTransitionTimer.current)
+      dragTransitionTimer.current = window.setTimeout(() => setRecentlyDraggedId(null), 400)
       const [x, y] = dragPosition(active, pointAt(event)).map(Math.round)
       if (x !== active.origin[0] || y !== active.origin[1]) {
         submit({ type: 'map.token.update', id: active.id, patch: { x, y } })
@@ -1079,6 +1087,8 @@ export default function MapPanel({
                     data-token-size={footprint}
                     data-in-range={inRange || undefined}
                     data-token-status={projected.pendingTokens.has(token.id) ? 'pending' : 'confirmed'}
+                    data-move-mode={tokenMoveModes[token.id] ?? 'knockback'}
+                    data-dragging={dragged?.id === token.id || recentlyDraggedId === token.id || undefined}
                     data-offset-x={offset[0]}
                     data-offset-y={offset[1]}
                     transform={`translate(${x} ${y})`}

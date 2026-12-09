@@ -85,6 +85,10 @@ export const ACTION_MODE_ZH = {
   create: '创建',
   tick: '推进',
   reset: '重置',
+  delete: '删除',
+  all: '所有',
+  ally: '盟友',
+  enemy: '敌人',
 } as const satisfies Record<string, string>
 
 export const ACTION_BLOCK_ZH = {

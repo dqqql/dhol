@@ -4,6 +4,16 @@ import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
+  it('validates clock deletion and ranged movement with every faction', () => {
+    const base = PLAYER_ACTION_PRESETS[5]
+    const deletion = validateActionScript({ ...base, body: [{ kind: 'adjust_clock', id: 'delete-clock', clockName: '援军', mode: 'delete' }] })
+    expect(renderActionSummaryZh(deletion)).toContain('删除倒计时「援军」')
+    for (const faction of ['all', 'ally', 'enemy'] as const) {
+      const action = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', cells: 3, range: 'far', faction }] })
+      expect(renderActionSummaryZh(action)[0]).toContain('远距离内')
+    }
+    expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', cells: 3, range: 'very_far' }] })).toThrow()
+  })
   it('validates all presets and renders every step in Chinese without raw identifiers', () => {
     expect(PLAYER_ACTION_PRESETS).toHaveLength(6)
     expect(BUILTIN_STATUS_PRESETS).toHaveLength(3)

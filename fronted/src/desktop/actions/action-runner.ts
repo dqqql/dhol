@@ -10,6 +10,8 @@ import {
   termZh,
   toActorKey,
   validateActionScript,
+  fitMapToken,
+  mapTokenSize,
   type ActionBlock,
   type ActionCondition,
   type ActionScript,
@@ -17,6 +19,7 @@ import {
   type ActorStatus,
   type RoomV2Model,
 } from '@dhgc/shared/desktop'
+import { MAP_RANGES, tokenTouchesRange } from '../map/map-geometry'
 import type { RoomSync } from '../state/room-sync'
 
 export const MAX_STEPS = 120
@@ -35,6 +38,7 @@ export interface ActionRunOptions {
   roll?: (sides: number) => number
   choose?: (title: string, options: Array<{id:string;label:string}>) => Promise<string> | string
   awaitInteraction?: (interactionId: string) => Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>
+  onTokenMove?: (tokenId: string, direction: 'knockback' | 'pull') => void
 }
 export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean }
 const number = (value: string | null | undefined): number => Number(value) || 0
@@ -173,20 +177,56 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'prompt_choice': { flush(); const chosen=await options.choose?.(block.title,block.options.map(({id,label})=>({id,label}))) ?? block.options[0].id; const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
         case 'move_token': {
           const source=room.map?.tokens.find(token=>token.id===options.actor.tokenId)
-          const moving=block.target==='self'?[{actor:options.actor}]:targets
-          for(const target of moving) {
-            const token=room.map?.tokens.find(item=>item.id===target.actor?.tokenId)
-            if(!source||!token) continue
-            const dx=Math.sign(token.x-source.x), dy=Math.sign(token.y-source.y)
-            const sign=block.direction==='knockback'?1:-1
-            const x=Math.max(0,Math.min(39,token.x+dx*block.cells*sign))
-            const y=Math.max(0,Math.min(39,token.y+dy*block.cells*sign))
+          const radius = block.range === 'melee' ? MAP_RANGES[0].radius : block.range === 'very_close' ? MAP_RANGES[1].radius : block.range === 'close' ? MAP_RANGES[2].radius : block.range === 'far' ? MAP_RANGES[3].radius : undefined
+          const inArea = source && radius !== undefined ? room.map?.tokens.filter(token =>
+            token.id !== source.id && tokenTouchesRange(source, radius, token) &&
+            (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character'))
+          ) ?? [] : []
+          const moving = block.target === 'self' ? [source].filter((token): token is NonNullable<typeof token> => !!token)
+            : block.target === 'area' || radius !== undefined || targets.length === 0 ? inArea
+            : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is NonNullable<typeof token> => !!token)
+          for(const token of moving) {
+            if(!source || token.id === source.id) continue
+            const dx=token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2
+            const dy=token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2
+            const dist=Math.hypot(dx,dy)
+            if(dist===0) continue
+            const ux=dx/dist, uy=dy/dist
+            const maxPull=Math.min(block.cells,Math.max(0,Math.floor(dist)-1))
+            const overlapsSource = (candidate: typeof token) =>
+              candidate.x < source.x + mapTokenSize(source) && candidate.x + mapTokenSize(candidate) > source.x &&
+              candidate.y < source.y + mapTokenSize(source) && candidate.y + mapTokenSize(candidate) > source.y
+            let fitted=fitMapToken({...token,x:Math.max(0,Math.round(token.x+ux*(block.direction==='knockback'?block.cells:-maxPull))),y:Math.max(0,Math.round(token.y+uy*(block.direction==='knockback'?block.cells:-maxPull)))})
+            if(block.direction==='pull') for(let pull=maxPull-1;pull>=0 && overlapsSource(fitted);pull--)
+              fitted=fitMapToken({...token,x:Math.max(0,Math.round(token.x-ux*pull)),y:Math.max(0,Math.round(token.y-uy*pull))})
+            const {x,y}=fitted
+            if(x===token.x && y===token.y) continue
+            options.onTokenMove?.(token.id,block.direction)
             submit({type:'map.token.update',id:token.id,patch:{x,y}})
             token.x=x; token.y=y
           }
           step.text=`${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`; break
         }
-        case 'adjust_clock': { const clock=room.clocks.find(item=>item.name===block.clockName); if(block.mode==='create'&&!clock) submit({type:'clock.create',id:crypto.randomUUID(),name:block.clockName,max:block.max??4}); else if(clock&&block.mode==='reset') submit({type:'clock.reset',id:clock.id}); else if(clock) for(let n=0;n<Math.abs(block.delta??1);n++) submit({type:'clock.adjust',id:clock.id,delta:(block.delta??1)>0?1:-1}); step.text=`${termZh(ACTION_MODE_ZH, block.mode)}倒计时「${block.clockName}」`; break }
+        case 'adjust_clock': {
+          const clock=room.clocks.find(item=>item.name===block.clockName)
+          if(block.mode==='create'&&!clock) {
+            const created={id:crypto.randomUUID(),name:block.clockName,value:0,max:block.max??4}
+            submit({type:'clock.create',id:created.id,name:created.name,max:created.max})
+            room.clocks.push(created)
+          } else if(clock&&block.mode==='reset') {
+            submit({type:'clock.reset',id:clock.id})
+            clock.value=0
+          } else if(clock&&block.mode==='delete') {
+            submit({type:'clock.delete',id:clock.id})
+            room.clocks.splice(room.clocks.indexOf(clock),1)
+          } else if(clock&&block.mode==='tick') {
+            const delta=block.delta??1
+            for(let n=0;n<Math.abs(delta);n++) submit({type:'clock.adjust',id:clock.id,delta:delta>0?1:-1})
+            clock.value=Math.max(0,Math.min(clock.max,clock.value+delta))
+          }
+          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}倒计时「${block.clockName}」`
+          break
+        }
         case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.title?`${block.title}：${block.text}`:block.text; break
       }
     }

@@ -47,4 +47,34 @@ describe('action runner', () => {
     expect(result.trace[0].text).toBe('击退 2 格')
     expect(state.map.tokens[1].x).toBe(12)
   })
+  it('deletes the existing room clock through the room batch', async () => {
+    const state=room(); state.clocks=[{id:'clock-1',name:'援军',value:2,max:4}]
+    const commands: Array<{type:string;commands?: Array<{type:string;id:string}>}>=[]
+    await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'adjust_clock',id:'clock',clockName:'援军',mode:'delete'}]},actor:{kind:'character',name:'Hero'},room:state,sync:{submit(command){commands.push(command as typeof commands[number]);return 'id'}}})
+    expect(commands[0].commands).toContainEqual({type:'clock.delete',id:'clock-1'})
+  })
+  it('moves every matching token in range by faction and uses normalized knockback', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10,binding:{kind:'character',characterName:'Hero'}},
+      {id:'ally',image:'warrior',name:'Ally',labelColor:'#ffffff',x:12,y:10,binding:{kind:'character',characterName:'Ally'}},
+      {id:'enemy',image:'golem',name:'Enemy',labelColor:'#ffffff',x:13,y:14,binding:{kind:'enemy',enemyId:'e1',enemyName:'Enemy'}},
+      {id:'unbound',image:'golem',name:'Unbound',labelColor:'#ffffff',x:11,y:12},
+      {id:'far',image:'golem',name:'Far',labelColor:'#ffffff',x:30,y:30},
+    ],strokes:[]}
+    for (const [faction, ids] of [['all',['ally','enemy','unbound']],['ally',['ally']],['enemy',['enemy','unbound']]] as const) {
+      const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
+      await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'knockback',cells:2,range:'close',faction}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+      expect(moves.map(move=>move.id)).toEqual(ids)
+      if(faction==='all') expect(moves.find(move=>move.id==='enemy')?.patch).toEqual({x:14,y:16})
+    }
+  })
+  it('pulls toward the source without crossing or overlapping it', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10,size:2},
+      {id:'enemy',image:'golem',name:'Enemy',labelColor:'#ffffff',x:15,y:10,size:2},
+    ],strokes:[]}
+    const moves: Array<{patch:{x:number;y:number}}>=[]
+    await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'targets',direction:'pull',cells:30}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{name:'Enemy',actor:{kind:'enemy',instanceId:'e1',tokenId:'enemy'},defense:10,thresholdMajor:5,thresholdSevere:10}],sync:{submit(command){const batch=command as {commands?: Array<{type:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+    expect(moves[0].patch).toEqual({x:12,y:10})
+  })
 })

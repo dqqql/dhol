@@ -44,8 +44,8 @@ export type ActionBlock =
   | { kind: 'remove_status'; id: string; target: 'self' | 'targets'; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number }
   | { kind: 'if_else'; id: string; condition: ActionCondition; thenBlocks: ActionBlock[]; elseBlocks?: ActionBlock[] }
   | { kind: 'prompt_choice'; id: string; title: string; options: Array<{ id: string; label: string; blocks: ActionBlock[] }> }
-  | { kind: 'move_token'; id: string; target: 'self' | 'targets'; direction: 'knockback' | 'pull'; cells: number }
-  | { kind: 'adjust_clock'; id: string; clockName: string; mode: 'create' | 'tick' | 'reset'; delta?: number; max?: number }
+  | { kind: 'move_token'; id: string; target: 'self' | 'targets' | 'area'; direction: 'knockback' | 'pull'; cells: number; range?: ActionRange; faction?: 'all' | 'ally' | 'enemy' }
+  | { kind: 'adjust_clock'; id: string; clockName: string; mode: 'create' | 'tick' | 'reset' | 'delete'; delta?: number; max?: number }
   | { kind: 'broadcast_log'; id: string; title?: string; text: string; tag?: string }
 export interface ActionScript { schemaVersion: 1; id: string; name: string; description?: string; groupName?: string; scope: 'any' | 'character' | 'enemy'; equipped: boolean; range?: ActionRange; tags?: string[]; trigger: { kind: 'on_manual_cast'; buttonLabel?: string }; body: ActionBlock[] }
 export const MAX_BLOCKS = 60
@@ -96,8 +96,8 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'remove_status': valid = enums(b.target,['self','targets']) && (b.statusId !== undefined || b.clearPolarity !== undefined) && (b.statusId === undefined || str(b.statusId,64)) && (b.clearPolarity === undefined || enums(b.clearPolarity,polarity)) && (b.stacks === undefined || int(b.stacks,1,99)); break
         case 'if_else': valid = conditionValid(b.condition) && Array.isArray(b.thenBlocks) && (b.elseBlocks === undefined || Array.isArray(b.elseBlocks)); if (valid) { blocks(b.thenBlocks as unknown[],depth+1); if (b.elseBlocks) blocks(b.elseBlocks as unknown[],depth+1) } break
         case 'prompt_choice': valid = str(b.title,80) && Array.isArray(b.options) && b.options.length >= 2 && b.options.length <= 4 && b.options.every(o => record(o) && str(o.id,128) && identifier.test(o.id) && str(o.label,64) && Array.isArray(o.blocks)); if (valid) for (const o of b.options as Array<{blocks: unknown[]}>) blocks(o.blocks,depth+1); break
-        case 'move_token': valid = enums(b.target,['self','targets']) && enums(b.direction,['knockback','pull']) && int(b.cells,1,30); break
-        case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset']) && (b.delta === undefined || int(b.delta,-12,12)) && (b.max === undefined || int(b.max,2,12)); break
+        case 'move_token': valid = enums(b.target,['self','targets','area']) && enums(b.direction,['knockback','pull']) && int(b.cells,1,30) && (b.range === undefined || enums(b.range,['melee','very_close','close','far'])) && (b.faction === undefined || enums(b.faction,['all','ally','enemy'])); break
+        case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset','delete']) && (b.delta === undefined || int(b.delta,-12,12)) && (b.max === undefined || int(b.max,2,12)); break
         case 'broadcast_log': valid = str(b.text,1000) && (b.title === undefined || str(b.title,80)) && (b.tag === undefined || str(b.tag,32)); break
       }
       if (!valid) throw new Error('INVALID_ACTION_BLOCK')
@@ -155,7 +155,7 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
             : ''
         return `移除${what}状态`
       }
-      case 'move_token': return `${termZh(ACTION_MODE_ZH, b.direction)}${b.cells}格`
+      case 'move_token': return `${termZh(ACTION_MODE_ZH, b.direction)}${b.cells}格${b.range ? `（${termZh(ACTION_RANGE_ZH, b.range)}内${termZh(ACTION_MODE_ZH, b.faction ?? 'all')}）` : ''}`
       case 'adjust_clock': return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」`
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
       case 'if_else': {

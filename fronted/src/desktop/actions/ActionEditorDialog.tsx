@@ -710,8 +710,9 @@ function BlockFields({
         <div className="ae-field-row">
           <label className="ae-field">
             <span>对象</span>
-            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' })}>
-              <option value="targets">目标</option>
+            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' | 'area', range: e.target.value === 'area' ? block.range ?? 'melee' : block.range })}>
+              <option value="targets">已选目标</option>
+              <option value="area">范围内目标</option>
               <option value="self">自身</option>
             </select>
           </label>
@@ -725,6 +726,21 @@ function BlockFields({
           <label className="ae-field ae-field--num">
             <span>格数</span>
             <input type="number" min={1} max={30} value={block.cells} onChange={e => onChange({ ...block, cells: Math.max(1, Math.min(30, Number(e.target.value) || 1)) })} />
+          </label>
+          <label className="ae-field">
+            <span>范围</span>
+            <select value={block.range ?? ''} onChange={e => onChange({ ...block, range: e.target.value ? e.target.value as typeof block.range : undefined })}>
+              <option value="">未指定</option>
+              {RANGE_OPTIONS.filter(o => o.value !== 'self').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>目标类型</span>
+            <select value={block.faction ?? 'all'} onChange={e => onChange({ ...block, faction: e.target.value as 'all' | 'ally' | 'enemy' })}>
+              <option value="all">所有</option>
+              <option value="ally">盟友</option>
+              <option value="enemy">敌人</option>
+            </select>
           </label>
         </div>
       )
@@ -741,6 +757,7 @@ function BlockFields({
               <option value="tick">推进/回退</option>
               <option value="create">创建倒计时</option>
               <option value="reset">重置倒计时</option>
+              <option value="delete">删除倒计时</option>
             </select>
           </label>
           {block.mode === 'tick' && (

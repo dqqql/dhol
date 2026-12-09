@@ -84,6 +84,9 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const toastRef = useRef<HTMLDivElement>(null)
   const [damagePrompt, setDamagePrompt] = useState<CombatDamagePrompt | null>(null)
   const [actionEditorName, setActionEditorName] = useState<string | null>(null)
+  const [tokenMoveModes, setTokenMoveModes] = useState<Record<string, 'knockback' | 'pull'>>({})
+  const tokenMoveTimers = useRef<Record<string, number>>({})
+  useEffect(() => () => { for (const timer of Object.values(tokenMoveTimers.current)) window.clearTimeout(timer) }, [])
   const [actionChoice, setActionChoice] = useState<{ title: string; options: Array<{ id: string; label: string }>; resolve: (id: string) => void; reject: (err: Error) => void } | null>(null)
   const [reactionPrompt, setReactionPrompt] = useState<ActionInteractionPrompt | null>(null)
   const [awaitingInteractionId, setAwaitingInteractionId] = useState<string | null>(null)
@@ -760,7 +763,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
           thresholdSevere: e?.severeThreshold ?? 14,
         }
       }
-      return { name: token.name, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
+      return { name: token.name, actor: { kind: 'enemy', instanceId: `unbound:${token.id}`, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
     })
 
     const choose = (title: string, options: Array<{ id: string; label: string }>) =>
@@ -796,6 +799,18 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         room: currentRoom,
         sync,
         targets,
+        onTokenMove: (tokenId, direction) => {
+          setTokenMoveModes(current => ({ ...current, [tokenId]: direction }))
+          window.clearTimeout(tokenMoveTimers.current[tokenId])
+          tokenMoveTimers.current[tokenId] = window.setTimeout(() => {
+            setTokenMoveModes(current => {
+              const next = { ...current }
+              delete next[tokenId]
+              return next
+            })
+            delete tokenMoveTimers.current[tokenId]
+          }, 400)
+        },
         choose,
         awaitInteraction,
       })
@@ -1083,6 +1098,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       statuses={room.statuses}
       onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)}
       onExecuteAction={handleExecutePlayerAction}
+      tokenMoveModes={tokenMoveModes}
       onOpenActionEditor={character => setActionEditorName(character.name)}
       onApplyStatus={(status: Omit<ActorStatus, 'createdAt'>) => submit({ type: 'status.apply', status })}
       onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
