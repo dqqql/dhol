@@ -31,4 +31,17 @@ describe('token status geometry', () => {
     const live = { instanceId: 'e', hpMarked: 3, hpMax: 5, stressMarked: 2, stressMax: 3 }
     expect(tokenStatusBars(enemyToken, settings, true, [], [live as never]).map(bar => bar.filled)).toEqual([2, 2])
   })
+  it('uses rendered icon geometry and keeps large bars positive', () => {
+    const enemyToken = { ...token, binding: { kind: 'enemy' as const, enemyId: 'boss', enemyName: 'Boss' }, enemyStatus: { hpMarked: 1, hpMax: 99, stressMarked: 0, stressMax: 0 } }
+    const settings = normalizeRoomAutomation({ enabled: true, enemyTokenStatus: { enabled: true } })
+    const normal = tokenStatusBars(enemyToken, settings, true, [], [])[0]
+    const clustered = tokenStatusBars(enemyToken, settings, true, [], [], { centerX: 0.55, centerY: 0.45, size: 0.65, labelY: 1 })[0]
+    const points = (polygon: string) => polygon.split(' ').map(pair => pair.split(',').map(Number))
+    expect(points(clustered.polygons[0])[0][0] - points(normal.polygons[0])[0][0]).toBeCloseTo(0.05)
+    expect(points(clustered.polygons[0])[0][1] - points(normal.polygons[0])[0][1]).toBeCloseTo(0.24)
+    for (const polygon of clustered.polygons) {
+      const vertices = points(polygon)
+      expect(vertices[1][0] - vertices[0][0]).toBeGreaterThan(0)
+    }
+  })
 })

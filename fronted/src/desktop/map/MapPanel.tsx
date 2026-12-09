@@ -885,7 +885,7 @@ export default function MapPanel({
                     )}
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
-                    {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} />}
+                    {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
                     {isAttackTarget && <rect x=".02" y=".02" width={footprint - .04} height={footprint - .04} fill="none" stroke={aiming?.targetId === token.id ? '#E6332A' : '#16A34A'} strokeWidth=".1" strokeDasharray=".2 .1" pointerEvents="none" />}
                     {inRange && activeRange && (
                       <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}

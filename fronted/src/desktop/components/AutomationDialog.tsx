@@ -24,7 +24,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { const node = dialog.current; node?.showModal(); return () => node?.close() }, [])
-  const toggle = (checked: boolean, onClick: () => void, label: string) => <button type="button" className={`automation-switch ${checked ? 'is-on' : ''}`} role="switch" aria-checked={checked} aria-label={label} disabled={!ready} onClick={onClick}><span /></button>
+  const toggle = (checked: boolean, onClick: () => void, label: string, disabled = false) => <button type="button" className={`automation-switch ${checked ? 'is-on' : ''}`} role="switch" aria-checked={checked} aria-label={label} disabled={!ready || disabled} onClick={onClick}><span /></button>
   const allSectionOptions = automation.enabled && OPTIONS.every(option => automation[option.key])
   const allMapOptions = automation.enabled && MAP_OPTIONS.every(option => automation[option.key]) && automation.playerTokenStatus.enabled && automation.enemyTokenStatus.enabled
   const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled
@@ -40,11 +40,11 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
         const config = kind === 'playerTokenStatus' ? automation.playerTokenStatus[resource] : automation.enemyTokenStatus[resource as 'hp' | 'stress']
         return <div className="automation-resource-row" key={resource}>
           <span className="automation-resource-label"><span className="automation-resource-swatch" style={{ backgroundColor: colors[resource] }} />{names[resource]}</span>
-          {toggle(config.enabled, () => onChange({ [kind]: { [resource]: { enabled: !config.enabled } } }), `${kind === 'playerTokenStatus' ? '玩家' : '敌人'} ${names[resource]}`)}
-          <div className="automation-side-selector" role="group" aria-label={`${names[resource]}位置`}>{TOKEN_STATUS_SIDES.map(side => <button key={side} type="button" className={config.side === side ? 'is-active' : ''} aria-pressed={config.side === side} disabled={!ready || !config.enabled} onClick={() => onChange({ [kind]: { [resource]: { side } } })}>{sideLabels[side]}</button>)}</div>
+          {toggle(config.enabled, () => onChange({ [kind]: { [resource]: { enabled: !config.enabled } } }), `${kind === 'playerTokenStatus' ? '玩家' : '敌人'} ${names[resource]}`, !automation.enabled)}
+          <div className="automation-side-selector" role="group" aria-label={`${names[resource]}位置`}>{TOKEN_STATUS_SIDES.map(side => <button key={side} type="button" className={config.side === side ? 'is-active' : ''} aria-pressed={config.side === side} disabled={!ready || !automation.enabled || !config.enabled} onClick={() => onChange({ [kind]: { [resource]: { side } } })}>{sideLabels[side]}</button>)}</div>
         </div>
       })}
-      {kind === 'enemyTokenStatus' && <div className="automation-resource-row automation-resource-row--visibility"><span><strong>向玩家展示</strong><small>开启后玩家端也可看到敌人血量与压力槽</small></span>{toggle(automation.enemyTokenStatus.visibleToPlayers, () => onChange({ enemyTokenStatus: { visibleToPlayers: !automation.enemyTokenStatus.visibleToPlayers } }), '向玩家展示敌人状态')}</div>}
+      {kind === 'enemyTokenStatus' && <div className="automation-resource-row automation-resource-row--visibility"><span><strong>向玩家展示</strong><small>开启后玩家端也可看到敌人血量与压力槽</small></span>{toggle(automation.enemyTokenStatus.visibleToPlayers, () => onChange({ enemyTokenStatus: { visibleToPlayers: !automation.enemyTokenStatus.visibleToPlayers } }), '向玩家展示敌人状态', !automation.enabled)}</div>}
     </div>
   }
 
@@ -91,10 +91,10 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <div><strong>{option.title}</strong><p>{option.description}</p></div>
           <button type="button" className={`automation-switch ${automation[option.key] ? 'is-on' : ''}`} role="switch" aria-checked={automation[option.key]} aria-label={option.title} disabled={!ready || !automation.enabled} onClick={() => onChange({ [option.key]: !automation[option.key] })}><span /></button>
         </div>)}
-        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>玩家 Token 旁边展示状态</strong></div>{toggle(automation.playerTokenStatus.enabled, () => onChange({ playerTokenStatus: { enabled: !automation.playerTokenStatus.enabled } }), '玩家 Token 旁边展示状态')}</div>
-        {automation.playerTokenStatus.enabled && resourceRows('playerTokenStatus')}
-        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>敌人 Token 旁边展示状态</strong></div>{toggle(automation.enemyTokenStatus.enabled, () => onChange({ enemyTokenStatus: { enabled: !automation.enemyTokenStatus.enabled } }), '敌人 Token 旁边展示状态')}</div>
-        {automation.enemyTokenStatus.enabled && resourceRows('enemyTokenStatus')}
+        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>玩家 Token 旁边展示状态</strong></div>{toggle(automation.playerTokenStatus.enabled, () => onChange({ playerTokenStatus: { enabled: !automation.playerTokenStatus.enabled } }), '玩家 Token 旁边展示状态', !automation.enabled)}</div>
+        {automation.enabled && automation.playerTokenStatus.enabled && resourceRows('playerTokenStatus')}
+        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>敌人 Token 旁边展示状态</strong></div>{toggle(automation.enemyTokenStatus.enabled, () => onChange({ enemyTokenStatus: { enabled: !automation.enemyTokenStatus.enabled } }), '敌人 Token 旁边展示状态', !automation.enabled)}</div>
+        {automation.enabled && automation.enemyTokenStatus.enabled && resourceRows('enemyTokenStatus')}
       </section>
     </div>
   </dialog>

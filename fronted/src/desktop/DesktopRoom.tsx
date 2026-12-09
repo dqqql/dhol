@@ -160,7 +160,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
       const card = enemyHand.find(item => item.instanceId === enemyId)
       if (!card) continue
       const enemyStatus = { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax }
-      if (JSON.stringify(token.enemyStatus) !== JSON.stringify(enemyStatus)) {
+      if (token.enemyStatus?.hpMarked !== card.hpMarked || token.enemyStatus?.hpMax !== card.hpMax || token.enemyStatus?.stressMarked !== card.stressMarked || token.enemyStatus?.stressMax !== card.stressMax) {
         try { sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus } }) } catch { /* sync state reports the error */ }
       }
     }

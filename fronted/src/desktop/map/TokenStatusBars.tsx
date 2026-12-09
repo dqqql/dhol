@@ -3,6 +3,7 @@ import type { EnemyHandCard } from '../combat/enemy-types'
 
 type Resource = 'hope' | 'armor' | 'stress' | 'hp'
 export interface StatusBar { resource: Resource; side: TokenStatusSide; total: number; filled: number; polygons: string[] }
+export interface TokenStatusGeometry { centerX: number; centerY: number; size: number; labelY: number }
 const COLORS: Record<Resource, { fill: string; empty: string }> = {
   hp: { fill: '#E6332A', empty: '#FDEEEC' },
   armor: { fill: '#004BD6', empty: '#EDF3FD' },
@@ -12,7 +13,7 @@ const COLORS: Record<Resource, { fill: string; empty: string }> = {
 const ORDER: Resource[] = ['hope', 'armor', 'stress', 'hp']
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function tokenStatusBars(token: MapToken, automation: RoomAutomationSettings, isGm: boolean, characters: CharacterSummary[], enemyHand: EnemyHandCard[]): StatusBar[] {
+export function tokenStatusBars(token: MapToken, automation: RoomAutomationSettings, isGm: boolean, characters: CharacterSummary[], enemyHand: EnemyHandCard[], geometry?: TokenStatusGeometry): StatusBar[] {
   if (!automation.enabled) return []
   const bars: Array<Omit<StatusBar, 'polygons'>> = []
   if (token.binding?.kind === 'character' && automation.playerTokenStatus.enabled) {
@@ -44,31 +45,33 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
   }
   const counts = { top: 0, bottom: 0, left: 0, right: 0 }
   const footprint = mapTokenSize(token)
-  const center = footprint / 2
-  const size = footprint - 0.12
-  const labelY = footprint - 0.24
+  const centerX = geometry?.centerX ?? footprint / 2
+  const centerY = geometry?.centerY ?? footprint / 2
+  const size = geometry?.size ?? footprint - 0.12
+  const labelY = geometry?.labelY ?? footprint - 0.24
   return bars.map(bar => {
     const stack = counts[bar.side]++
     const horizontal = bar.side === 'top' || bar.side === 'bottom'
     const length = horizontal ? Math.max(0.92, footprint * 0.96) : Math.max(0.84, footprint * 0.86)
-    const segment = (length - (bar.total - 1) * 0.022) / bar.total
+    const gap = bar.total > 1 ? Math.min(0.022, length / (bar.total * 4)) : 0
+    const segment = (length - (bar.total - 1) * gap) / bar.total
     const polygons = Array.from({ length: bar.total }, (_, i) => {
       if (horizontal) {
-        const x = center - length / 2 + i * (segment + 0.022)
-        const y = bar.side === 'top' ? center - size / 2 - 0.165 - stack * 0.155 : labelY + 0.35 + stack * 0.155
+        const x = centerX - length / 2 - 0.0225 + i * (segment + gap)
+        const y = bar.side === 'top' ? centerY - size / 2 - 0.165 - stack * 0.155 : labelY + 0.35 + stack * 0.155
         return `${x + 0.045},${y} ${x + segment + 0.045},${y} ${x + segment},${y + 0.125} ${x},${y + 0.125}`
       }
-      const x = bar.side === 'left' ? center - size / 2 - 0.165 - stack * 0.155 : center + size / 2 + 0.04 + stack * 0.155
-      const y = center - length / 2 + (bar.total - i - 1) * (segment + 0.022)
+      const x = bar.side === 'left' ? centerX - size / 2 - 0.165 - stack * 0.155 : centerX + size / 2 + 0.04 + stack * 0.155
+      const y = centerY - length / 2 - 0.02 + (bar.total - i - 1) * (segment + gap)
       return `${x},${y + 0.04} ${x + 0.125},${y} ${x + 0.125},${y + segment} ${x},${y + segment + 0.04}`
     })
     return { ...bar, polygons }
   })
 }
 
-export default function TokenStatusBars(props: { token: MapToken; automation: RoomAutomationSettings; isGm: boolean; characters: CharacterSummary[]; enemyHand: EnemyHandCard[] }) {
+export default function TokenStatusBars(props: { token: MapToken; automation: RoomAutomationSettings; isGm: boolean; characters: CharacterSummary[]; enemyHand: EnemyHandCard[]; geometry?: TokenStatusGeometry }) {
   return <g className="room-map-token-status-bars" pointerEvents="none">
-    {tokenStatusBars(props.token, props.automation, props.isGm, props.characters, props.enemyHand).flatMap(bar => bar.polygons.map((points, index) =>
+    {tokenStatusBars(props.token, props.automation, props.isGm, props.characters, props.enemyHand, props.geometry).flatMap(bar => bar.polygons.map((points, index) =>
       <polygon key={`${bar.resource}-${index}`} points={points} fill={index < bar.filled ? COLORS[bar.resource].fill : COLORS[bar.resource].empty} stroke="#111111" strokeWidth="0.015" />))}
   </g>
 }
