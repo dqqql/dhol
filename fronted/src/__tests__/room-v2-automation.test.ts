@@ -36,10 +36,12 @@ describe('room automation event projection', () => {
     expect(manual).toContain('aria-checked="false" aria-label="启用主界面与二元骰全部选项"')
     const partial = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true }))
     expect(partial).toContain('aria-label="自动化预设" aria-valuetext="半自动"')
-    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true }))
+    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
     expect(full).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
     expect(full).toContain('aria-checked="true" aria-label="启用主界面与二元骰全部选项"')
     expect(full).toContain('aria-checked="true" aria-label="启用地图与战斗联动全部选项"')
+    expect(full).toContain('向玩家展示')
+    expect(full).toContain('希望位置')
   })
   it('uses major and severe sheet thresholds for damage suggestions', () => {
     expect(damageSeverity(4, '5', '10')).toEqual({ severity: 'minor', suggestedHp: 1 })

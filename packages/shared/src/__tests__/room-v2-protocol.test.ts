@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
+import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
 
 describe('v2 protocol', () => {
   it('validates owner binding and damage prompt commands', () => {
@@ -24,6 +25,19 @@ describe('v2 protocol', () => {
     expect(parseMutationCommand(roll)).toMatchObject({ payload: { reaction: true, source_character_name: '阿岚' } })
     for (const payload of [{ ...roll.payload, reaction: 'true' }, { ...roll.payload, source_character_name: 'a'.repeat(65) }]) {
       expect(() => parseMutationCommand({ ...roll, payload })).toThrow('INVALID_COMMAND')
+    }
+  })
+  it('normalizes legacy settings and validates nested status patches', () => {
+    expect(normalizeRoomAutomation({ enabled: true }).playerTokenStatus).toEqual(DEFAULT_ROOM_AUTOMATION.playerTokenStatus)
+    expect(normalizeRoomAutomation({ enemyTokenStatus: { hp: { side: 'invalid' } } }).enemyTokenStatus).toEqual(DEFAULT_ROOM_AUTOMATION.enemyTokenStatus)
+    const merged = mergeRoomAutomation(DEFAULT_ROOM_AUTOMATION, { playerTokenStatus: { hp: { side: 'top' } }, enemyTokenStatus: { visibleToPlayers: true } })
+    expect(merged.playerTokenStatus.hp).toEqual({ enabled: true, side: 'top' })
+    expect(merged.playerTokenStatus.armor.side).toBe('left')
+    expect(merged.enemyTokenStatus.visibleToPlayers).toBe(true)
+    const base = { protocolVersion: 2, requestId: 'nested', type: 'room.updateAutomation' }
+    expect(parseMutationCommand({ ...base, patch: { playerTokenStatus: { hp: { side: 'left' } }, enemyTokenStatus: { visibleToPlayers: true } } })).toMatchObject({ patch: { playerTokenStatus: { hp: { side: 'left' } } } })
+    for (const patch of [{ playerTokenStatus: { hp: { side: 'diagonal' } } }, { enemyTokenStatus: { visibleToPlayers: 1 } }, { playerTokenStatus: { unknown: true } }, { enemyTokenStatus: { hp: { extra: true } } }, { unknown: true }]) {
+      expect(() => parseMutationCommand({ ...base, patch })).toThrow('INVALID_COMMAND')
     }
   })
   it('bounds shared log messages and discards client-supplied actor identity', () => {

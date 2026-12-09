@@ -1,0 +1,74 @@
+import { mapTokenSize, type CharacterSummary, type MapToken, type RoomAutomationSettings, type TokenStatusSide } from '@dhgc/shared/desktop'
+import type { EnemyHandCard } from '../combat/enemy-types'
+
+type Resource = 'hope' | 'armor' | 'stress' | 'hp'
+export interface StatusBar { resource: Resource; side: TokenStatusSide; total: number; filled: number; polygons: string[] }
+const COLORS: Record<Resource, { fill: string; empty: string }> = {
+  hp: { fill: '#E6332A', empty: '#FDEEEC' },
+  armor: { fill: '#004BD6', empty: '#EDF3FD' },
+  stress: { fill: '#7C3AED', empty: '#F3E8FF' },
+  hope: { fill: '#E5A000', empty: '#FFF8E6' },
+}
+const ORDER: Resource[] = ['hope', 'armor', 'stress', 'hp']
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function tokenStatusBars(token: MapToken, automation: RoomAutomationSettings, isGm: boolean, characters: CharacterSummary[], enemyHand: EnemyHandCard[]): StatusBar[] {
+  if (!automation.enabled) return []
+  const bars: Array<Omit<StatusBar, 'polygons'>> = []
+  if (token.binding?.kind === 'character' && automation.playerTokenStatus.enabled) {
+    const characterName = token.binding.characterName
+    const character = characters.find(item => item.name === characterName)
+    if (!character) return []
+    const r = character.resources
+    const values: Record<Resource, { total: number; filled: number }> = {
+      hope: { total: r.hopeMax, filled: r.hope },
+      armor: { total: r.armor.length, filled: r.armor.filter(mark => !mark).length },
+      stress: { total: r.stress.length, filled: r.stress.filter(Boolean).length },
+      hp: { total: r.hp.length, filled: r.hp.filter(mark => !mark).length },
+    }
+    for (const resource of ORDER) {
+      const config = automation.playerTokenStatus[resource]
+      if (config.enabled && values[resource].total > 0) bars.push({ resource, side: config.side, ...values[resource] })
+    }
+  } else if (token.binding?.kind === 'enemy' && automation.enemyTokenStatus.enabled && (isGm || automation.enemyTokenStatus.visibleToPlayers)) {
+    const enemyId = token.binding.enemyId
+    const card = isGm ? enemyHand.find(item => item.instanceId === enemyId) : undefined
+    const status = card ?? token.enemyStatus
+    if (!status) return []
+    for (const resource of ['hp', 'stress'] as const) {
+      const config = automation.enemyTokenStatus[resource]
+      const total = resource === 'hp' ? status.hpMax : status.stressMax
+      const filled = resource === 'hp' ? Math.max(0, total - status.hpMarked) : status.stressMarked
+      if (config.enabled && total > 0) bars.push({ resource, side: config.side, total, filled })
+    }
+  }
+  const counts = { top: 0, bottom: 0, left: 0, right: 0 }
+  const footprint = mapTokenSize(token)
+  const center = footprint / 2
+  const size = footprint - 0.12
+  const labelY = footprint - 0.24
+  return bars.map(bar => {
+    const stack = counts[bar.side]++
+    const horizontal = bar.side === 'top' || bar.side === 'bottom'
+    const length = horizontal ? Math.max(0.92, footprint * 0.96) : Math.max(0.84, footprint * 0.86)
+    const segment = (length - (bar.total - 1) * 0.022) / bar.total
+    const polygons = Array.from({ length: bar.total }, (_, i) => {
+      if (horizontal) {
+        const x = center - length / 2 + i * (segment + 0.022)
+        const y = bar.side === 'top' ? center - size / 2 - 0.165 - stack * 0.155 : labelY + 0.35 + stack * 0.155
+        return `${x + 0.045},${y} ${x + segment + 0.045},${y} ${x + segment},${y + 0.125} ${x},${y + 0.125}`
+      }
+      const x = bar.side === 'left' ? center - size / 2 - 0.165 - stack * 0.155 : center + size / 2 + 0.04 + stack * 0.155
+      const y = center - length / 2 + (bar.total - i - 1) * (segment + 0.022)
+      return `${x},${y + 0.04} ${x + 0.125},${y} ${x + 0.125},${y + segment} ${x},${y + segment + 0.04}`
+    })
+    return { ...bar, polygons }
+  })
+}
+
+export default function TokenStatusBars(props: { token: MapToken; automation: RoomAutomationSettings; isGm: boolean; characters: CharacterSummary[]; enemyHand: EnemyHandCard[] }) {
+  return <g className="room-map-token-status-bars" pointerEvents="none">
+    {tokenStatusBars(props.token, props.automation, props.isGm, props.characters, props.enemyHand).flatMap(bar => bar.polygons.map((points, index) =>
+      <polygon key={`${bar.resource}-${index}`} points={points} fill={index < bar.filled ? COLORS[bar.resource].fill : COLORS[bar.resource].empty} stroke="#111111" strokeWidth="0.015" />))}
+  </g>
+}

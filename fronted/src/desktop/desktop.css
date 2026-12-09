@@ -843,6 +843,19 @@ input, select, textarea {
 .automation-row.is-disabled { opacity: .55; }
 .automation-row strong { font-size: 14px; }
 .automation-row p { margin-top: 5px; color: var(--ink-secondary); font-size: 12px; line-height: 1.6; }
+.automation-subpanel { margin: 0 0 10px 12px; padding: 7px 12px; border-left: 3px solid var(--border); background: var(--surface-subtle); border-radius: 0; }
+.automation-resource-row { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 5px 0; border-bottom: 1px solid var(--border-subtle); }
+.automation-resource-row:last-child { border-bottom: 0; }
+.automation-resource-label { display: flex; align-items: center; gap: 8px; min-width: 68px; font-size: 13px; font-weight: 800; }
+.automation-resource-swatch { display: inline-block; width: 15px; height: 12px; transform: skewX(-18deg); border: 1px solid var(--border); }
+.automation-resource-row .automation-switch { transform: scale(.75); transform-origin: center; margin: 0 -5px; }
+.automation-side-selector { display: inline-flex; border: 1px solid var(--border); }
+.automation-side-selector button { min-width: 31px; padding: 4px 7px; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 800; cursor: pointer; }
+.automation-side-selector button:last-child { border-right: 0; }
+.automation-side-selector button.is-active { color: #fff; background: #111; }
+.automation-side-selector button:disabled { opacity: .5; cursor: not-allowed; }
+.automation-resource-row--visibility { justify-content: space-between; }
+.automation-resource-row--visibility small { display: block; margin-top: 3px; color: var(--ink-secondary); font-size: 11px; }
 .reaction-toggle { width: 100%; border: 1px solid var(--blue); color: var(--blue); background: var(--surface); }
 .reaction-toggle.is-on, .reaction-toggle.is-on:hover { background: var(--blue); color: #fff; }
 .reaction-tag { display: inline-block; color: #15803D; font-size: 11px; font-weight: 800; }

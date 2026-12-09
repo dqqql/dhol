@@ -9,6 +9,7 @@ import MapOverlayEditor from './MapOverlayEditor'
 import TokenIcon from './token-icons'
 import RangeControl from './RangeControl'
 import MiniMap from './MiniMap'
+import TokenStatusBars from './TokenStatusBars'
 import { animateMapWindow } from './map-window-animation'
 import './map.css'
 
@@ -172,7 +173,7 @@ function TokenEditor({
   enemyHand,
 }: {
   token: MapToken
-  save(patch: { name?: string; labelColor?: string; size?: MapTokenSize; binding?: MapTokenBinding | null }): boolean
+  save(patch: { name?: string; labelColor?: string; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapToken['enemyStatus'] }): boolean
   remove(): void
   rangeIndex: number
   onRangeChange(index: number): void
@@ -251,7 +252,7 @@ function TokenEditor({
         </div>
       </div>
       <div className="room-map-editor-actions">
-        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill">已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null })}>×</button>}</span> : isGm && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
+        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill">已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
         <RangeControl value={rangeIndex} onChange={onRangeChange} />
         <button type="submit" className="button--primary room-map-btn-sm" disabled={!hasChanges}>
           保存
@@ -884,6 +885,7 @@ export default function MapPanel({
                     )}
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
+                    {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} />}
                     {isAttackTarget && <rect x=".02" y=".02" width={footprint - .04} height={footprint - .04} fill="none" stroke={aiming?.targetId === token.id ? '#E6332A' : '#16A34A'} strokeWidth=".1" strokeDasharray=".2 .1" pointerEvents="none" />}
                     {inRange && activeRange && (
                       <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}

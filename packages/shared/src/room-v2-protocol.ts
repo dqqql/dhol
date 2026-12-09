@@ -2,7 +2,7 @@ import type { DiceRollRecord, DiceRollRequest } from './dice-types'
 import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
-import type { CharacterResources, CharacterSummary, CountdownClock, RoomAutomationSettings, RoomLogEntry, RoomMember, RoomV2Model, TrackResource } from './room-v2-model'
+import { TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
@@ -32,7 +32,7 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
 )
 export type RoomCommand = MutationEnvelope & (
   | { type: 'room.adjustFear'; delta: 1 | -1 }
-  | { type: 'room.updateAutomation'; patch: Partial<RoomAutomationSettings> }
+  | { type: 'room.updateAutomation'; patch: RoomAutomationPatch }
   | { type: 'character.bindOwner'; name: string; generation: number; playerId: string | null }
   | { type: 'combat.sendDamagePrompt'; prompt: Omit<CombatDamagePrompt, 'createdAt'> }
   | { type: 'combat.resolveDamagePrompt'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarks: number; armorMarks: number }
@@ -109,10 +109,13 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'room.updateAutomation': {
       const patch = command.patch
       const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll', 'mapCombatBinding', 'damagePromptOnHit']
+      const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+      const slot = (value: unknown): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' ? typeof item === 'boolean' : key === 'side' && TOKEN_STATUS_SIDES.includes(item as typeof TOKEN_STATUS_SIDES[number]))
+      const nested = (value: unknown, enemy: boolean): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' || enemy && key === 'visibleToPlayers' ? typeof item === 'boolean' : (enemy ? ['hp', 'stress'] : ['hope', 'armor', 'stress', 'hp']).includes(key) && slot(item))
       if (patch && typeof patch === 'object' && !Array.isArray(patch) && (Object.getPrototypeOf(patch) === Object.prototype || Object.getPrototypeOf(patch) === null)) {
         const entries = Object.entries(patch)
-        if (entries.length > 0 && entries.every(([key, item]) => keys.includes(key) && typeof item === 'boolean')) {
-          return { type: command.type, protocolVersion: 2, requestId: command.requestId, patch: patch as Partial<RoomAutomationSettings> }
+        if (entries.length > 0 && entries.every(([key, item]) => keys.includes(key) ? typeof item === 'boolean' : key === 'playerTokenStatus' ? nested(item, false) : key === 'enemyTokenStatus' && nested(item, true))) {
+          return { type: command.type, protocolVersion: 2, requestId: command.requestId, patch: patch as RoomAutomationPatch }
         }
       }
       break

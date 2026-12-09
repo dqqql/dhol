@@ -4,6 +4,17 @@ import { fitMapToken, mapTokenSize, parseMapOperation, parseRoomMap, MAP_AVATAR_
 const token: MapToken = { id: 'token-1', image: 'dragon', name: '巨龙', labelColor: '#263950', x: 39, y: 39 }
 
 describe('map token binding', () => {
+  it('validates bounded enemy status and clears it with null', () => {
+    const enemyStatus = { hpMarked: 2, hpMax: 5, stressMarked: 1, stressMax: 3 }
+    expect(parseMapOperation({ type: 'map.token.create', token: { ...token, enemyStatus } })).toMatchObject({ token: { enemyStatus } })
+    expect(parseMapOperation({ type: 'map.token.update', id: token.id, patch: { enemyStatus } })).toMatchObject({ patch: { enemyStatus } })
+    expect(parseMapOperation({ type: 'map.token.update', id: token.id, patch: { enemyStatus: null } })).toMatchObject({ patch: { enemyStatus: null } })
+    expect(fitMapToken({ ...token, enemyStatus: null }).enemyStatus).toBeUndefined()
+    for (const invalid of [{ ...enemyStatus, hpMarked: 6 }, { ...enemyStatus, stressMax: 100 }, { ...enemyStatus, hpMax: 1.5 }, { ...enemyStatus, stressMarked: -1 }]) {
+      expect(() => parseMapOperation({ type: 'map.token.create', token: { ...token, enemyStatus: invalid } })).toThrow()
+      expect(() => parseMapOperation({ type: 'map.token.update', id: token.id, patch: { enemyStatus: invalid } })).toThrow()
+    }
+  })
   it('validates and retains enemy and character bindings, and clears them with null', () => {
     const enemy = { kind: 'enemy' as const, enemyId: 'enemy-1', enemyName: ' 哥布林 ' }
     expect(parseMapOperation({ type: 'map.token.create', token: { ...token, binding: enemy } })).toMatchObject({ token: { binding: { ...enemy, enemyName: '哥布林' } } })

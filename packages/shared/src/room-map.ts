@@ -19,7 +19,8 @@ export type MapTokenBinding =
   | { kind: 'character'; characterName: string }
 
 export type MapPoint = [number, number]
-export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null }
+export interface MapEnemyStatus { hpMarked: number; hpMax: number; stressMarked: number; stressMax: number }
+export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
 export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; overlay?: string | null }
 export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [] }
@@ -83,8 +84,15 @@ export function mapTokenSize(token: Pick<MapToken, 'size'>): MapTokenSize { retu
 
 export function fitMapToken(token: MapToken): MapToken {
   const max = MAP_SIZE - mapTokenSize(token)
-  const { binding, ...rest } = token
-  return { ...rest, ...(binding ? { binding } : {}), x: Math.min(token.x, max), y: Math.min(token.y, max) }
+  const { binding, enemyStatus, ...rest } = token
+  return { ...rest, ...(binding ? { binding } : {}), ...(enemyStatus ? { enemyStatus } : {}), x: Math.min(token.x, max), y: Math.min(token.y, max) }
+}
+function enemyStatus(value: unknown): MapEnemyStatus | null {
+  if (value === null) return null
+  const item = record(value)
+  const integer = (n: unknown, max: number): n is number => Number.isInteger(n) && typeof n === 'number' && n >= 0 && n <= max
+  if (!integer(item.hpMax, 99) || !integer(item.stressMax, 99) || !integer(item.hpMarked, item.hpMax) || !integer(item.stressMarked, item.stressMax)) invalid()
+  return { hpMarked: item.hpMarked, hpMax: item.hpMax, stressMarked: item.stressMarked, stressMax: item.stressMax }
 }
 
 function binding(value: unknown): MapTokenBinding | null {
@@ -107,7 +115,7 @@ function tokenSize(value: unknown): MapTokenSize {
 }
 function token(value: unknown): MapToken {
   const item = record(value)
-  return fitMapToken({ id: identifier(item.id), image: image(item.image), name: name(item.name), labelColor: color(item.labelColor), x: cell(item.x), y: cell(item.y), ...(item.size !== undefined ? { size: tokenSize(item.size) } : {}), ...(item.binding !== undefined ? { binding: binding(item.binding) } : {}) })
+  return fitMapToken({ id: identifier(item.id), image: image(item.image), name: name(item.name), labelColor: color(item.labelColor), x: cell(item.x), y: cell(item.y), ...(item.size !== undefined ? { size: tokenSize(item.size) } : {}), ...(item.binding !== undefined ? { binding: binding(item.binding) } : {}), ...(item.enemyStatus !== undefined ? { enemyStatus: enemyStatus(item.enemyStatus) } : {}) })
 }
 function stroke(value: unknown): MapStroke {
   const item = record(value)
@@ -135,6 +143,7 @@ export function parseMapOperation(input: Record<string, unknown>): MapOperation 
       if (inputPatch.labelColor !== undefined) patch.labelColor = color(inputPatch.labelColor)
       if (inputPatch.image !== undefined) patch.image = image(inputPatch.image)
       if (inputPatch.binding !== undefined) patch.binding = binding(inputPatch.binding)
+      if (inputPatch.enemyStatus !== undefined) patch.enemyStatus = enemyStatus(inputPatch.enemyStatus)
       if (!Object.keys(patch).length) invalid()
       return { type: input.type, id: identifier(input.id), patch }
     }

@@ -1,4 +1,4 @@
-import { normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomV2Model } from '@dhgc/shared/desktop'
+import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomV2Model } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -48,7 +48,8 @@ function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
       }
       view = { ...view, characters: view.characters.map(item => item === character ? { ...character, resources } : item) }
     } else if (command.type === 'room.adjustFear') view = { ...view, fear: { ...view.fear, value: Math.max(0, Math.min(view.fear.max, view.fear.value + command.delta)) } }
-    else if (command.type === 'room.updateAutomation') view = { ...view, automation: { ...normalizeRoomAutomation(view.automation), ...command.patch } }
+    else if (command.type === 'room.updateAutomation') view = { ...view, automation: mergeRoomAutomation(normalizeRoomAutomation(view.automation), command.patch) }
+    else if (command.type === 'map.token.update' && view.map) view = { ...view, map: { ...view.map, tokens: view.map.tokens.map(token => token.id === command.id ? fitMapToken({ ...token, ...command.patch }) : token) } }
     else if (command.type === 'clock.create') view = { ...view, clocks: [...view.clocks, { id: command.id, name: command.name, value: command.value ?? 0, max: command.max }] }
     else if (command.type === 'clock.delete') view = { ...view, clocks: view.clocks.filter(clock => clock.id !== command.id) }
     else if (command.type === 'clock.adjust' || command.type === 'clock.reset') view = { ...view, clocks: view.clocks.map(clock => clock.id === command.id ? { ...clock, value: command.type === 'clock.reset' ? 0 : Math.max(0, Math.min(clock.max, clock.value + command.delta)) } : clock) }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings, type TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -151,6 +151,20 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   // have no clocks field, so keep the room usable until the Worker is updated.
   const clocksSupported = Array.isArray(room?.clocks)
   const submit = (command: Parameters<RoomSync['submit']>[0]) => { try { sync.submit(command) } catch { /* status explains the failure */ } }
+
+  useEffect(() => {
+    if (!ready || !isGm || !room?.map || !automation.enabled || !(automation.enemyTokenStatus.enabled || automation.enemyTokenStatus.visibleToPlayers)) return
+    for (const token of room.map.tokens) {
+      if (token.binding?.kind !== 'enemy') continue
+      const enemyId = token.binding.enemyId
+      const card = enemyHand.find(item => item.instanceId === enemyId)
+      if (!card) continue
+      const enemyStatus = { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax }
+      if (JSON.stringify(token.enemyStatus) !== JSON.stringify(enemyStatus)) {
+        try { sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus } }) } catch { /* sync state reports the error */ }
+      }
+    }
+  }, [ready, isGm, room?.map, enemyHand, automation.enabled, automation.enemyTokenStatus.enabled, automation.enemyTokenStatus.visibleToPlayers, sync])
 
   useEffect(() => {
     if (!ready || !room || !clocksSupported || legacyClocksQueued.current) return
@@ -465,6 +479,10 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     setEnemyHand(prev => prev.map(item => item.instanceId === instanceId
       ? { ...item, [resource === 'hp' ? 'hpMarked' : 'stressMarked']: clamped }
       : item))
+    const updated = { ...card, [resource === 'hp' ? 'hpMarked' : 'stressMarked']: clamped }
+    for (const token of room?.map?.tokens ?? []) {
+      if (token.binding?.kind === 'enemy' && token.binding.enemyId === instanceId) submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: { hpMarked: updated.hpMarked, hpMax: updated.hpMax, stressMarked: updated.stressMarked, stressMax: updated.stressMax } } })
+    }
 
     if (becameDefeated) {
       addRoomLog(`${card.name} 生命耗尽，已击败`, '战斗')
@@ -889,7 +907,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
-    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: Partial<RoomAutomationSettings>) => submit({ type: 'room.updateAutomation', patch })} />}
+    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">
