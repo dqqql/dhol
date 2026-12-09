@@ -729,7 +729,7 @@
   gap: 12px;
 }
 .combat-toast[popover] { inset: 72px auto auto 50%; margin: 0; }
-.combat-toast:not(:popover-open) { display: none; }
+.combat-toast[popover]:not(:popover-open) { display: none; }
 .combat-damage-prompt { position: fixed; inset: 0; margin: auto; width: min(430px, calc(100vw - 32px)); padding: 18px; border: 2px solid var(--border); border-radius: 0; background: var(--surface); color: var(--ink); box-shadow: 10px 10px 0 var(--border); font-family: var(--font); }
 .combat-damage-prompt::backdrop { background: rgba(10, 10, 10, 0.45); }
 .combat-damage-prompt__head { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 9px; border-bottom: 2px solid var(--border); }

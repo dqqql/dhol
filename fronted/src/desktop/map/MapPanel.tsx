@@ -445,6 +445,14 @@ export default function MapPanel({
   const aimingSource = aiming ? projected.tokens.get(aiming.sourceId) : undefined
   const aimingTarget = aiming?.targetId ? projected.tokens.get(aiming.targetId) : undefined
   const aimingEndpoint = aimingTarget ? [aimingTarget.x + mapTokenSize(aimingTarget) / 2, aimingTarget.y + mapTokenSize(aimingTarget) / 2] as MapPoint : aimPoint
+  const aimingStart: MapPoint | null = aimingSource ? [aimingSource.x + mapTokenSize(aimingSource) / 2, aimingSource.y + mapTokenSize(aimingSource) / 2] : null
+  const aimingTip: MapPoint | null = aimingStart && aimingEndpoint ? (() => {
+    const dx = aimingEndpoint[0] - aimingStart[0]
+    const dy = aimingEndpoint[1] - aimingStart[1]
+    const distance = Math.hypot(dx, dy)
+    const inset = aimingTarget ? mapTokenSize(aimingTarget) / 2 + 0.06 : 0.36
+    return distance > 0.5 ? [aimingEndpoint[0] - dx / distance * inset, aimingEndpoint[1] - dy / distance * inset] : aimingEndpoint
+  })() : null
   const activeRange = rangeIndex > 0 ? MAP_RANGES[rangeIndex - 1] : null
   const rangeSource = selected ? {
     ...selected,
@@ -762,7 +770,7 @@ export default function MapPanel({
           }}
         >
           <defs>
-            <marker id="room-map-attack-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M 0 0 L 7 3.5 L 0 7 Z" fill="#E6332A" /></marker>
+            <marker id="room-map-attack-arrow" markerWidth="0.34" markerHeight="0.26" refX="0.28" refY="0.13" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.34 0.13 L 0 0.26 L 0.08 0.13 Z" fill="#E6332A" /></marker>
             <pattern id="room-map-grid-minor" width="1" height="1" patternUnits="userSpaceOnUse">
               <path d="M 1 0 H 0 V 1" fill="none" stroke="#DCDCD4" strokeWidth=".04" />
             </pattern>
@@ -779,7 +787,6 @@ export default function MapPanel({
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="#111111" strokeWidth=".1" />
-          {aimingSource && aimingEndpoint && <line x1={aimingSource.x + mapTokenSize(aimingSource) / 2} y1={aimingSource.y + mapTokenSize(aimingSource) / 2} x2={aimingEndpoint[0]} y2={aimingEndpoint[1]} stroke="#E6332A" strokeWidth=".14" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
 
           {/* 地图中心十字标记 (20, 20) */}
           <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
@@ -945,6 +952,7 @@ export default function MapPanel({
               })
             )}
           </g>
+          {aimingStart && aimingTip && <line x1={aimingStart[0]} y1={aimingStart[1]} x2={aimingTip[0]} y2={aimingTip[1]} stroke="#E6332A" strokeWidth="0.065" strokeLinecap="round" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
         </svg>
   )
 
