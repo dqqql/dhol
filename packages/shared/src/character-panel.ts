@@ -180,12 +180,29 @@ export function resourcesFromSheet(sheet: CharacterSheetJson): CharacterResource
 }
 
 export function summaryFromSheet(sheet: CharacterSheetJson, resources: CharacterResources, generation: number, position: number): CharacterSummary {
+  const proficiency = Array.isArray(sheet.proficiency) ? Math.max(1, sheet.proficiency.filter(Boolean).length) : Number.isInteger(sheet.proficiency) && (sheet.proficiency as number) >= 1 ? sheet.proficiency as number : null
+  const traitNames: Record<CharacterAttribute, string> = { agility: '敏捷', strength: '力量', finesse: '灵巧', instinct: '本能', presence: '风度', knowledge: '知识' }
+  const findTrait = (value: unknown): CharacterAttribute | null => {
+    if (typeof value !== 'string') return null
+    const lower = value.toLowerCase()
+    return CHARACTER_ATTRIBUTES.find(trait => lower.includes(trait) || value.includes(traitNames[trait])) ?? null
+  }
+  const cardTrait = Array.isArray(sheet.cards) ? sheet.cards.map(card => {
+    if (!card || typeof card !== 'object') return null
+    const item = card as Record<string, unknown>
+    const direct = findTrait(item.spellcastTrait) ?? findTrait(item.spellcast)
+    if (direct) return direct
+    const category = [item.kind,item.type,item.category,item.cardType,item.name].filter(x => typeof x === 'string').join(' ').toLowerCase()
+    if (!/subclass|profession|class|子职业|职业/.test(category)) return null
+    return findTrait([item.description, item.text].filter(x => typeof x === 'string').join(' '))
+  }).find(Boolean) : null
+  const spellcastTrait = findTrait(sheet.spellcastTrait) ?? findTrait(sheet.spellcast) ?? cardTrait ?? null
   const shownAttribute = (key: CharacterAttribute) => sheet.desktopView ? display(sheet.desktopView.attributes[key]) : attribute(sheet[key])
   const primaryWeapon = weaponDisplay(sheet, 'primary')
   const secondaryWeapon = weaponDisplay(sheet, 'secondary')
   return {
     name: characterNameKey(sheet.name), ruleSetId: sheet.ruleSetId, generation, position,
-    resources, level: display(sheet.level), profession: professionFromSheet(sheet),
+    resources, proficiency, spellcastTrait, level: display(sheet.level), profession: professionFromSheet(sheet),
     evasion: display(sheet.desktopView?.evasion ?? sheet.evasion), armorValue: display(sheet.desktopView?.armorValue ?? sheet.armorValue),
     minorThreshold: display(sheet.desktopView?.minorThreshold ?? sheet.minorThreshold), majorThreshold: display(sheet.desktopView?.majorThreshold ?? sheet.majorThreshold),
     attributes: {

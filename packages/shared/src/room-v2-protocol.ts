@@ -3,6 +3,7 @@ import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
 import { TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
+import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusPolarity } from './action-dsl'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
@@ -24,6 +25,7 @@ export interface CombatDamagePrompt {
   createdAt: string
 }
 export type DamagePromptAction = 'mark_hp' | 'armor_and_hp' | 'ignore'
+export interface ActionInteractionPrompt { id: string; kind: 'reaction_roll'; targetPlayerId: string; targetCharacterName: string; trait: import('./character-panel').CharacterAttribute; difficulty: number; actionName: string; attackerName: string; runId: string; createdAt: string }
 export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
   | { type: 'character.adjustHope'; delta: 1 | -1 }
   | { type: 'character.setMark'; resource: TrackResource; index: number; marked: boolean }
@@ -47,8 +49,15 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'clock.adjust'; id: string; delta: 1 | -1 }
   | { type: 'clock.reset'; id: string }
   | { type: 'clock.delete'; id: string }
+  | { type: 'character.saveActions'; name: string; generation: number; actions: ActionScript[] }
+  | { type: 'status.apply'; status: Omit<ActorStatus, 'createdAt'> }
+  | { type: 'status.remove'; actorKey: ActorKey; statusId?: string; id?: string; clearPolarity?: StatusPolarity; stacks?: number }
+  | { type: 'action.sendInteraction'; interaction: Omit<ActionInteractionPrompt, 'createdAt'> }
+  | { type: 'action.resolveInteraction'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
 )
-export type MutationCommand = ResourceCommand | RoomCommand | (MutationEnvelope & MapOperation)
+type StripEnvelope<T> = T extends MutationEnvelope ? Omit<T, 'requestId' | 'protocolVersion'> : never
+export type BatchSubCommand = StripEnvelope<Exclude<ResourceCommand | RoomCommand | (MutationEnvelope & MapOperation), { type: 'dice.roll' }>>
+export type MutationCommand = ResourceCommand | RoomCommand | (MutationEnvelope & MapOperation) | (MutationEnvelope & { type: 'room.batch'; commands: BatchSubCommand[] })
 export interface SyncRequest { type: 'room.sync'; protocolVersion: 2; afterSeq: number; pendingRequestIds: string[]; mapEvents?: true }
 export interface MutationAck { type: 'operation.ack'; requestId: string; seq: number }
 export interface MutationError {
@@ -59,7 +68,7 @@ export interface MutationError {
 type EventBase = { seq: number; requestId: string; log?: RoomLogEntry }
 export type RoomEvent = EventBase & (
   | { type: 'character.replaced'; name: string; generation: number; summary: CharacterSummary }
-  | { type: 'character.resourcesChanged'; name: string; generation: number; resources: CharacterResources }
+  | { type: 'character.resourcesChanged'; name: string; generation: number; resources: CharacterResources; statuses?: ActorStatus[] }
   | { type: 'character.deleted'; name: string; generation: number }
   | { type: 'character.ownerChanged'; name: string; playerId: string | null; bindings: Record<string, string> }
   | { type: 'combat.damagePrompted'; prompt: CombatDamagePrompt }
@@ -67,13 +76,18 @@ export type RoomEvent = EventBase & (
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
   | { type: 'room.gmChanged'; gmId: string }
-  | { type: 'dice.rolled'; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources } }
+  | { type: 'dice.rolled'; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources }; statuses?: ActorStatus[] }
   | { type: 'dice.historyCleared' }
   | { type: 'room.logAppended'; entry: RoomLogEntry }
   | { type: 'room.logCleared' }
   | { type: 'xcard.changed'; xCard: { active: boolean; updatedAt: string | null } }
   | { type: 'clock.changed'; clock: CountdownClock }
   | { type: 'clock.deleted'; id: string }
+  | { type: 'character.actionsChanged'; name: string; generation: number; actions: ActionScript[] }
+  | { type: 'status.changed'; statuses: ActorStatus[] }
+  | { type: 'room.batched'; events: RoomEvent[] }
+  | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }
+  | { type: 'action.interactionResolved'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
   | MapChange
 )
 export interface RoomSnapshot { type: 'room.snapshot'; protocolVersion: 2; room: RoomV2Model; receipts: MutationAck[] }
@@ -101,6 +115,48 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     try { command.name = characterNameKey(command.name) } catch { throw new Error('INVALID_COMMAND') }
   }
   switch (command.type) {
+    case 'character.saveActions':
+      if (typeof command.name === 'string' && Number.isSafeInteger(command.generation) && (command.generation as number) > 0) {
+        try {
+          const actions = validateActionPackJson(command.actions)
+          if (actions.filter(action => action.equipped).length > 6) break
+          return { ...command, name: characterNameKey(command.name), actions } as unknown as MutationCommand
+        } catch { break }
+      }
+      break
+    case 'status.apply':
+      try { return { ...command, status: validateActorStatus(command.status) } as unknown as MutationCommand } catch { break }
+    case 'status.remove':
+      if (typeof command.actorKey === 'string' && /^(pc|enemy):[^:]{1,120}$/.test(command.actorKey) &&
+        (command.statusId !== undefined || command.id !== undefined || command.clearPolarity !== undefined) &&
+        (command.statusId === undefined || (typeof command.statusId === 'string' && command.statusId.trim().length > 0 && command.statusId.length <= 64)) &&
+        (command.id === undefined || (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id))) &&
+        (command.clearPolarity === undefined || ['buff','debuff','neutral'].includes(String(command.clearPolarity))) &&
+        (command.stacks === undefined || Number.isSafeInteger(command.stacks) && (command.stacks as number) >= 1 && (command.stacks as number) <= 99)) return command as unknown as MutationCommand
+      break
+    case 'room.batch':
+      if (Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 8) {
+        try {
+          const commands = command.commands.map((item, index) => {
+            if (!item || typeof item !== 'object' || Array.isArray(item) || 'requestId' in item || 'protocolVersion' in item || (item as Record<string,unknown>).type === 'room.batch' || (item as Record<string,unknown>).type === 'dice.roll') throw new Error('INVALID_COMMAND')
+            const { requestId: _requestId, protocolVersion: _protocolVersion, ...subcommand } = parseMutationCommand({ ...item, requestId: `${command.requestId}-${index}`, protocolVersion: 2 })
+            return subcommand as BatchSubCommand
+          })
+          return { ...command, commands } as unknown as MutationCommand
+        } catch { break }
+      }
+      break
+    case 'action.sendInteraction': {
+      const p = command.interaction
+      if (p && typeof p === 'object' && !Array.isArray(p)) {
+        const v = p as Record<string, unknown>
+        if (v.kind === 'reaction_roll' && typeof v.id === 'string' && /^[\w-]{1,128}$/.test(v.id) && typeof v.targetPlayerId === 'string' && /^[\w-]{1,128}$/.test(v.targetPlayerId) && typeof v.targetCharacterName === 'string' && v.targetCharacterName.length <= 80 && ['agility','strength','finesse','instinct','presence','knowledge'].includes(String(v.trait)) && Number.isSafeInteger(v.difficulty) && (v.difficulty as number) >= 0 && (v.difficulty as number) <= 99 && typeof v.actionName === 'string' && v.actionName.length <= 48 && typeof v.attackerName === 'string' && v.attackerName.length <= 80 && typeof v.runId === 'string' && /^[\w-]{1,128}$/.test(v.runId)) return command as unknown as MutationCommand
+      }
+      break
+    }
+    case 'action.resolveInteraction':
+      if (typeof command.interactionId === 'string' && /^[\w-]{1,128}$/.test(command.interactionId) && ['success','fail','ignore'].includes(String(command.outcome)) && (command.rollTotal === undefined || Number.isSafeInteger(command.rollTotal) && (command.rollTotal as number) >= 0 && (command.rollTotal as number) <= 999)) return command as unknown as MutationCommand
+      break
     case 'room.appendLog':
       if (typeof command.text === 'string' && command.text.trim().length > 0 && command.text.length <= 1000 && (command.tag === undefined || (typeof command.tag === 'string' && command.tag.length <= 32))) {
         return { type: command.type, protocolVersion: 2, requestId: command.requestId, text: command.text.trim(), ...(command.tag === undefined ? {} : { tag: command.tag }) }
@@ -113,7 +169,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       break
     case 'room.updateAutomation': {
       const patch = command.patch
-      const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll', 'mapCombatBinding', 'damagePromptOnHit']
+      const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll', 'mapCombatBinding', 'damagePromptOnHit', 'actionEditor']
       const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
       const slot = (value: unknown): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' ? typeof item === 'boolean' : key === 'side' && TOKEN_STATUS_SIDES.includes(item as typeof TOKEN_STATUS_SIDES[number]))
       const nested = (value: unknown, enemy: boolean): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' || enemy && key === 'visibleToPlayers' ? typeof item === 'boolean' : (enemy ? ['hp', 'stress'] : ['hope', 'armor', 'stress', 'hp']).includes(key) && slot(item))
@@ -160,7 +216,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'character.bindOwner':
       if (typeof command.name === 'string' && Number.isSafeInteger(command.generation) && (command.generation as number) > 0 &&
         (command.playerId === null || (typeof command.playerId === 'string' && /^[\w-]{1,128}$/.test(command.playerId)))) {
-        try { return { ...command, name: characterNameKey(command.name) } as MutationCommand } catch { break }
+        try { return { ...command, name: characterNameKey(command.name) } as unknown as MutationCommand } catch { break }
       }
       break
     case 'combat.sendDamagePrompt': {
@@ -178,7 +234,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         !['minor', 'major', 'severe'].includes(String(prompt.severity)) || (prompt.suggestedHp !== 1 && prompt.suggestedHp !== 2 && prompt.suggestedHp !== 3) ||
         prompt.createdAt !== undefined) break
       try {
-        return { ...command, prompt: { ...prompt, targetCharacterName: characterNameKey(prompt.targetCharacterName as string), attackerName: prompt.attackerName.trim(), damageDetail: prompt.damageDetail.trim() } } as MutationCommand
+        return { ...command, prompt: { ...prompt, targetCharacterName: characterNameKey(prompt.targetCharacterName as string), attackerName: prompt.attackerName.trim(), damageDetail: prompt.damageDetail.trim() } } as unknown as MutationCommand
       } catch { break }
     }
     case 'combat.resolveDamagePrompt':
@@ -187,7 +243,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         ['mark_hp', 'armor_and_hp', 'ignore'].includes(String(command.action)) &&
         Number.isSafeInteger(command.hpMarks) && (command.hpMarks as number) >= 0 && (command.hpMarks as number) <= 3 &&
         Number.isSafeInteger(command.armorMarks) && (command.armorMarks as number) >= 0 && (command.armorMarks as number) <= 3) {
-        try { return { ...command, characterName: characterNameKey(command.characterName) } as MutationCommand } catch { break }
+        try { return { ...command, characterName: characterNameKey(command.characterName) } as unknown as MutationCommand } catch { break }
       }
       break
     case 'xcard.set':
@@ -200,7 +256,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
           typeof payload.repeat !== 'number' || !Number.isInteger(payload.repeat) || typeof payload.modifier !== 'number' || !Number.isInteger(payload.modifier) || !Array.isArray(payload.dice) ||
           (payload.reaction !== undefined && typeof payload.reaction !== 'boolean') ||
           (payload.source_character_name !== undefined && (typeof payload.source_character_name !== 'string' || payload.source_character_name.length > 64))) break
-        try { return { ...command, payload: normalizeDiceRollRequest(payload as unknown as DiceRollRequest) } as MutationCommand }
+        try { return { ...command, payload: normalizeDiceRollRequest(payload as unknown as DiceRollRequest) } as unknown as MutationCommand }
         catch { break }
       }
       break

@@ -163,7 +163,13 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   private broadcast(event: RoomEvent): void {
-    const message = JSON.stringify(event)
+    const filterEvent = (item: RoomEvent, gm: boolean): RoomEvent => {
+      if (gm) return item
+      if (item.type === 'status.changed') return { ...item, statuses: item.statuses.filter(status => status.visibility !== 'gm_only') }
+      if (item.type === 'dice.rolled' || item.type === 'character.resourcesChanged') return { ...item, ...(item.statuses ? { statuses: item.statuses.filter(status => status.visibility !== 'gm_only') } : {}) }
+      if (item.type === 'room.batched') return { ...item, events: item.events.map(inner => filterEvent(inner, gm)) }
+      return item
+    }
     const mapEvent = event.type.startsWith('map.')
     let legacyMessage: string | undefined
     for (const socket of this.ctx.getWebSockets()) {
@@ -172,10 +178,14 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
           // Older tabs can advance their sequence with a snapshot instead of an unknown event.
           legacyMessage ??= JSON.stringify({ type: 'room.snapshot', protocolVersion: 2, ...this.snapshot('', [], false) })
           socket.send(legacyMessage)
-        } else socket.send(message)
+        } else {
+          const session = socket.deserializeAttachment() as RoomV2Session | null
+          const meta = this.db.meta()
+          socket.send(JSON.stringify(filterEvent(event, Boolean(meta && session?.playerId === effectiveGmId(meta)))))
+        }
       } catch { /* closed socket */ }
     }
-    if (event.type === 'room.gmChanged') this.broadcastPresence()
+    if (event.type === 'room.gmChanged' || event.type === 'room.batched' && event.events.some(inner => inner.type === 'room.gmChanged')) this.broadcastPresence()
   }
 
   private broadcastPresence(excludeRecipient?: WebSocket, excludeOnline?: WebSocket): void {

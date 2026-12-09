@@ -1,5 +1,7 @@
 import type { DiceRollRecord } from './dice-types'
 import type { RoomMap } from './room-map'
+import type { ActionScript, ActorStatus } from './action-dsl'
+import type { CharacterAttribute } from './character-panel'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
 export type TrackResource = 'hp' | 'stress' | 'armor' | 'gold'
@@ -16,6 +18,8 @@ export interface CharacterResources {
   indicators?: CharacterIndicator[]
 }
 export interface CharacterSummary {
+  proficiency?: number | null
+  spellcastTrait?: CharacterAttribute | null
   name: string
   ruleSetId: RuleSetId
   generation: number
@@ -51,6 +55,7 @@ export interface TokenResourceSlotConfig { enabled: boolean; side: TokenStatusSi
 export interface PlayerTokenStatusConfig { enabled: boolean; hope: TokenResourceSlotConfig; armor: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; hp: TokenResourceSlotConfig }
 export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; visibleToPlayers: boolean }
 export interface RoomAutomationSettings {
+  actionEditor: boolean
   enabled: boolean
   reactionRollToggle: boolean
   autoFearOnFearRoll: boolean
@@ -61,6 +66,7 @@ export interface RoomAutomationSettings {
   enemyTokenStatus: EnemyTokenStatusConfig
 }
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
+  actionEditor: false,
   enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
   mapCombatBinding: false, damagePromptOnHit: false,
   playerTokenStatus: { enabled: false, hope: { enabled: true, side: 'top' }, armor: { enabled: true, side: 'left' }, stress: { enabled: true, side: 'right' }, hp: { enabled: true, side: 'bottom' } },
@@ -84,6 +90,7 @@ export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings
   const p = DEFAULT_ROOM_AUTOMATION.playerTokenStatus
   const e = DEFAULT_ROOM_AUTOMATION.enemyTokenStatus
   return {
+    actionEditor: asBoolean(input.actionEditor, false),
     enabled: asBoolean(input.enabled, false),
     reactionRollToggle: asBoolean(input.reactionRollToggle, false),
     autoFearOnFearRoll: asBoolean(input.autoFearOnFearRoll, false),
@@ -103,6 +110,8 @@ export function mergeRoomAutomation(previous: RoomAutomationSettings, patch: Roo
   })
 }
 export interface RoomV2Model {
+  statuses?: ActorStatus[]
+  characterActions?: Record<string, ActionScript[]>
   protocolVersion: 2
   roomId: string
   name: string
