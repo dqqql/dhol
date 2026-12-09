@@ -675,7 +675,7 @@ describe('Room V2 workerd integration', () => {
     expect(join.status).toBe(404)
   })
 
-  it('requires the browser owner key and original nickname for new rooms, including after rejoining', async () => {
+  it('allows the GM to delete without a key and preserves owner-key compatibility', async () => {
     const room = { ...meta('WRK008'), ownerKeyHash: await roomOwnerKeyHash('a'.repeat(64)) }
     const stub = env.ROOMS_V2.getByName(room.inviteCode)
     const created = await stub.fetch(new Request('https://room-v2.internal/internal/v2/create', { method: 'POST', body: JSON.stringify(room) }))
@@ -687,7 +687,7 @@ describe('Room V2 workerd integration', () => {
     const remove = async (playerId: string, nickname: string, key?: string) => stub.fetch(new Request('https://room-v2.internal/internal/v2/delete', {
       method: 'DELETE', headers: { Authorization: `Bearer ${await tokenFor(playerId, nickname)}`, ...(key ? { 'X-Room-Owner-Key': key } : {}) },
     }))
-    expect((await remove('player-a', '甲')).status).toBe(403)
+    expect((await remove('player-b', '乙')).status).toBe(403)
     expect((await remove('player-b', '乙', 'a'.repeat(64))).status).toBe(403)
     const joined = await stub.fetch(new Request('https://room-v2.internal/internal/v2/join', {
       method: 'POST', body: JSON.stringify({ playerId: 'player-c', nickname: '甲' }),
@@ -696,6 +696,51 @@ describe('Room V2 workerd integration', () => {
     await joined.arrayBuffer()
     expect((await remove('player-c', '甲', 'b'.repeat(64))).status).toBe(403)
     expect((await remove('player-c', '甲', 'a'.repeat(64))).status).toBe(200)
+  })
+
+  it('transfers live GM powers and permits a claim after the GM disconnects', async () => {
+    const { stub, room } = await createRoom('WRKGM1')
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const sheet = { ruleSetId: 'daggerheart' as const, name: '阿岚', hope: 2, hp: [false], stress: [false], armorBoxes: [false], cards: [] }
+      const resources = { hope: 2, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
+      db.saveCharacter(sheet.name, 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+      expect(db.snapshot('player-a', [])?.room.gmId).toBe('player-a')
+    })
+    const creator = await socketFor(stub, room, room.players[0])
+    const player = await socketFor(stub, room, room.players[1])
+    const send = async (socket: WebSocket, requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(socket, 'operation.ack', requestId)
+      socket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack
+    }
+    await send(player, 'bind-gm', { type: 'character.bindOwner', name: '阿岚', generation: 1, playerId: 'player-b' })
+    await send(creator, 'transfer-gm', { type: 'room.setGm', targetPlayerId: 'player-b' })
+    await runInDurableObject(stub, async (_, state) => { expect(new RoomV2Storage(state.storage).meta()?.gmId).toBe('player-b') })
+    const denied = nextMessage(creator, 'operation.error', 'old-settings')
+    creator.send(JSON.stringify({ type: 'room.updateAutomation', protocolVersion: 2, requestId: 'old-settings', patch: { enabled: true } }))
+    await expect(denied).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+    await send(player, 'new-settings', { type: 'room.updateAutomation', patch: { enabled: true, damagePromptOnHit: true } })
+    const prompt = { id: 'workerd-gm-prompt', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-b', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 9, damageDetail: '9', severity: 'major', suggestedHp: 2 }
+    const oldPrompt = nextMessage(creator, 'operation.error', 'old-prompt')
+    creator.send(JSON.stringify({ type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'old-prompt', prompt }))
+    await expect(oldPrompt).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+    await send(player, 'new-prompt', { type: 'combat.sendDamagePrompt', prompt })
+    const token = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-b', nickname: '乙' })
+    const removed = await stub.fetch(new Request('https://room-v2.internal/internal/v2/delete', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }))
+    expect(removed.status).toBe(200)
+    creator.close(); player.close()
+
+    const offline = await createRoom('WRKGM2')
+    const claimant = await socketFor(offline.stub, offline.room, offline.room.players[1])
+    const offlineToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: offline.room.roomId, inviteCode: offline.room.inviteCode, playerId: 'player-b', nickname: '乙' })
+    const snapshot = async () => (await offline.stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${offlineToken}` } }))).json() as Promise<{ room: { gmId: string; members: Array<{ id: string; online: boolean }> } }>
+    expect((await snapshot()).room).toMatchObject({ gmId: 'player-a', members: [{ id: 'player-a', online: false }, { id: 'player-b', online: true }] })
+    const claimAck = nextMessage(claimant, 'operation.ack', 'offline-claim')
+    claimant.send(JSON.stringify({ type: 'room.setGm', protocolVersion: 2, requestId: 'offline-claim', targetPlayerId: 'player-b' }))
+    await claimAck
+    await runInDurableObject(offline.stub, async (_, state) => { expect(new RoomV2Storage(state.storage).meta()?.gmId).toBe('player-b') })
+    claimant.close()
   })
 
   it('returns an owner key only on creation and forwards it for public deletion', async () => {

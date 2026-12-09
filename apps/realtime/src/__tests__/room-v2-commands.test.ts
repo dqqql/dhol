@@ -3,11 +3,12 @@ import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-
 import { roomActionText } from '../room-v2-log'
 import type { CombatDamagePrompt, RoomEvent } from '@dhgc/shared/desktop'
 
-function fixture(randomInt?: (max: number) => number) {
+function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', onlineMembers?: () => Map<string, string>) {
   let seq = 0
   let fear = 3
   let automation_json: string | null = null
   let bindings: Record<string, string> = {}
+  let roomMeta = { inviteCode: 'ABC123', gmId: initialGmId, players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }
   const prompts = new Map<string, { prompt: CombatDamagePrompt; resolved: boolean }>()
   let failNext = false
   const receipts = new Map<string, { payload_hash: string; seq: number; result_json: string }>()
@@ -16,7 +17,8 @@ function fixture(randomInt?: (max: number) => number) {
   const events: RoomEvent[] = []
   const db: CommandStorage = {
     receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-    metaRow: () => ({ room_json: JSON.stringify({ inviteCode: 'ABC123', players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }), seq, fear, xcard_json: null, automation_json, character_bindings_json: JSON.stringify(bindings) }),
+    metaRow: () => ({ room_json: JSON.stringify(roomMeta), seq, fear, xcard_json: null, automation_json, character_bindings_json: JSON.stringify(bindings) }),
+    updateMeta: next => { roomMeta = next as typeof roomMeta },
     characterHeader: () => null, resources: () => null, nextPosition: () => 0,
     transaction: callback => { if (failNext) { failNext = false; throw new Error('disk failed') } return callback() },
     advance: (next, nextFear, _xCard, automation) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation) },
@@ -32,10 +34,37 @@ function fixture(randomInt?: (max: number) => number) {
     clocks: () => [...clocks.values()], clock: id => clocks.get(id) ?? null,
     saveClock: clock => { clocks.set(clock.id, clock) }, deleteClock: id => { clocks.delete(id) },
   }
-  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, bindings, automation_json, receipts: receipts.size }) }
+  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt, onlineMembers }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, bindings, automation_json, gmId: roomMeta.gmId, receipts: receipts.size }) }
 }
 
 describe('Room V2 command commits', () => {
+  it('transfers GM authority and allows a self-claim only after the GM goes offline', async () => {
+    const online = new Map([['gm', '主持人'], ['player-a', '甲'], ['player-b', '乙']])
+    const room = fixture(undefined, 'gm', () => online)
+    const transfer = (requestId: string, targetPlayerId: string) => ({ type: 'room.setGm' as const, protocolVersion: 2 as const, requestId, targetPlayerId })
+    const automation = (requestId: string) => ({ type: 'room.updateAutomation' as const, protocolVersion: 2 as const, requestId, patch: { enabled: true, damagePromptOnHit: true } })
+    await expect(room.commands.mutate('player-a', '甲', transfer('denied-transfer', 'player-b'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('gm', '主持人', transfer('offline-target', 'absent'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('player-a', '甲', automation('denied-settings'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const changed = await room.commands.mutate('gm', '主持人', transfer('transfer', 'player-b'))
+    expect(changed.event).toMatchObject({ type: 'room.gmChanged', gmId: 'player-b' })
+    expect(room.state().gmId).toBe('player-b')
+    await expect(room.commands.mutate('gm', '主持人', automation('old-gm-settings'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-b', '乙', automation('new-gm-settings'))
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    const bind = (requestId: string, playerId: string | null) => ({ type: 'character.bindOwner' as const, protocolVersion: 2 as const, requestId, name: '阿岚', generation: 1, playerId })
+    await room.commands.mutate('player-a', '甲', bind('claim-character', 'player-a'))
+    await expect(room.commands.mutate('gm', '主持人', bind('old-gm-unbind', null))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-b', '乙', bind('new-gm-unbind', null))
+    await room.commands.mutate('player-a', '甲', bind('claim-again', 'player-a'))
+    const prompt = { id: 'gm-prompt', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major' as const, suggestedHp: 2 as const }
+    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'old-gm-prompt', prompt })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-b', '乙', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'new-gm-prompt', prompt })
+    online.delete('player-b')
+    await expect(room.commands.mutate('gm', '主持人', transfer('claim-another', 'player-a'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-a', '甲', transfer('self-claim', 'player-a'))
+    expect(room.state().gmId).toBe('player-a')
+  })
   it('enforces one-to-one character claims and permits owner or GM unbinding', async () => {
     const room = fixture()
     room.db.characterHeader = name => ['阿岚', '阿德兰'].includes(name) ? { name, generation: 1, position: 0 } : null
@@ -90,7 +119,7 @@ describe('Room V2 command commits', () => {
     expect(resources.hp).toEqual([true, true, false, false])
   })
   it('persists default-off automation updates and skips unchanged patches', async () => {
-    const room = fixture()
+    const room = fixture(undefined, 'a')
     expect(room.state().automation_json).toBeNull()
     const changed = await room.commands.mutate('a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'settings', patch: { enabled: true, autoFearOnFearRoll: true } })
     expect(changed.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, reactionRollToggle: false, autoFearOnFearRoll: true, autoHopeOnHopeRoll: false } })
@@ -112,7 +141,7 @@ describe('Room V2 command commits', () => {
   it('automates capped Fear only for enabled ordinary fear rolls and deduplicates requests', async () => {
     // Hope die 1, Fear die 12.
     let die = 0
-    const room = fixture(() => die++ % 2 === 0 ? 0 : 11)
+    const room = fixture(() => die++ % 2 === 0 ? 0 : 11, 'a')
     const roll = (requestId: string, reaction = false) => ({ type: 'dice.roll' as const, protocolVersion: 2 as const, requestId, payload: { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 0, dice: [], ...(reaction ? { reaction: true } : {}) } })
     await room.commands.mutate('a', '甲', roll('off'))
     expect(room.state().fear).toBe(3)
@@ -131,7 +160,7 @@ describe('Room V2 command commits', () => {
 
   it('automates capped Hope only for a matching character on ordinary Hope and critical rolls', async () => {
     let die = 0
-    const room = fixture(() => [11, 0, 5, 5][die++ % 4])
+    const room = fixture(() => [11, 0, 5, 5][die++ % 4], 'a')
     let resources = { hope: 1, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
     room.db.characterHeader = name => name === '阿岚' ? { name, generation: 2, position: 0 } : null
     room.db.resources = name => name === '阿岚' ? resources : null

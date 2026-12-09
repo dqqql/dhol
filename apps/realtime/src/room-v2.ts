@@ -3,7 +3,7 @@ import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, parseMutationCommand, par
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
-import { RoomV2Storage, type StoredMeta } from './room-v2-storage'
+import { effectiveGmId, RoomV2Storage, type StoredMeta } from './room-v2-storage'
 
 export interface RoomV2Env {
   ROOMS_V2: DurableObjectNamespace<RoomV2DurableObject>
@@ -23,23 +23,33 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     super(ctx, env)
     this.db = new RoomV2Storage(ctx.storage)
     this.commands = new RoomV2Commands(this.db, event => this.broadcast(event), {
+      onlineMembers: () => this.onlineMembers(),
       onRollMetric: metric => console.log(JSON.stringify({ type: 'room_v2_roll_metric', ...metric })),
       onMapMetric: metric => console.log(JSON.stringify({ type: 'room_v2_map_metric', ...metric })),
     })
     ctx.blockConcurrencyWhile(async () => { this.db.initialize() })
   }
 
-  private members(exclude?: WebSocket): NonNullable<ReturnType<RoomV2Storage['snapshot']>>['room']['members'] {
-    const owner = this.db.meta()?.players[0]
-    const online = new Map<string, { id: string; nickname: string; online: boolean }>()
+  private onlineMembers(exclude?: WebSocket): Map<string, string> {
+    const online = new Map<string, string>()
     for (const socket of this.ctx.getWebSockets()) {
       if (socket === exclude) continue
       const session = socket.deserializeAttachment() as RoomV2Session | null
-      if (session?.playerId) online.set(session.playerId, { id: session.playerId, nickname: session.nickname, online: true })
+      if (session?.playerId) online.set(session.playerId, session.nickname)
     }
-    return owner
-      ? [{ ...owner, online: online.has(owner.id) }, ...[...online.values()].filter(member => member.id !== owner.id)]
-      : [...online.values()]
+    return online
+  }
+
+  private members(exclude?: WebSocket): NonNullable<ReturnType<RoomV2Storage['snapshot']>>['room']['members'] {
+    const meta = this.db.meta()
+    if (!meta) return []
+    const online = this.onlineMembers(exclude)
+    const gmId = effectiveGmId(meta)
+    const creator = meta.players[0]
+    const members = creator ? [{ id: creator.id, nickname: online.get(creator.id) ?? creator.nickname, online: online.has(creator.id) }] : []
+    members.push(...[...online].filter(([id]) => id !== creator?.id).map(([id, nickname]) => ({ id, nickname, online: true })))
+    if (gmId && !online.has(gmId) && gmId !== creator?.id) members.push({ id: gmId, nickname: meta.gmNickname ?? 'GM', online: false })
+    return members
   }
 
   private snapshot(actor: string, pendingRequestIds: string[], includeMap = true): ReturnType<RoomV2Storage['snapshot']> {
@@ -82,7 +92,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         await roomOwnerKeyHash(input.ownerKey) === meta.ownerKeyHash && meta.players[0])
       const player = isOwner ? { id: meta.players[0].id, nickname: input.nickname } : { id: input.playerId, nickname: input.nickname }
       if (meta.players.length > 1 || (isOwner && meta.players[0].nickname !== input.nickname)) {
-        this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]] })
+        this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]], ...(isOwner && (!meta.gmId || meta.gmId === meta.players[0].id) ? { gmNickname: input.nickname } : {}) })
       }
       return json({ room: this.snapshot('', [])!.room, player })
     }
@@ -104,14 +114,12 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     if (url.pathname === '/internal/v2/delete' && request.method === 'DELETE') {
       const meta = this.db.meta()
       if (!meta) return json({ code: 'ROOM_NOT_FOUND' }, 404)
+      let ownerKeyAuthorized = false
       if (meta.ownerKeyHash) {
         const ownerKey = request.headers.get('X-Room-Owner-Key') ?? ''
-        if (!/^[a-f0-9]{64}$/.test(ownerKey) || meta.players[0]?.nickname !== session.nickname ||
-          await roomOwnerKeyHash(ownerKey) !== meta.ownerKeyHash) return json({ code: 'ROOM_DELETE_FORBIDDEN' }, 403)
-      } else if (meta.players[0]?.id !== session.playerId) {
-        // Rooms created before owner keys existed retain their original creator-session rule.
-        return json({ code: 'ROOM_DELETE_FORBIDDEN' }, 403)
+        ownerKeyAuthorized = Boolean(/^[a-f0-9]{64}$/.test(ownerKey) && meta.players[0]?.nickname === session.nickname && await roomOwnerKeyHash(ownerKey) === meta.ownerKeyHash)
       }
+      if (session.playerId !== effectiveGmId(meta) && !ownerKeyAuthorized) return json({ code: 'ROOM_DELETE_FORBIDDEN' }, 403)
       try {
         await this.ctx.storage.deleteAlarm()
         await this.ctx.storage.deleteAll()
@@ -167,6 +175,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         } else socket.send(message)
       } catch { /* closed socket */ }
     }
+    if (event.type === 'room.gmChanged') this.broadcastPresence()
   }
 
   private broadcastPresence(excludeRecipient?: WebSocket, excludeOnline?: WebSocket): void {

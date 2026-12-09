@@ -26,6 +26,7 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'combat.damageResolved': return event.resources ? { ...base, characters: room.characters.map(character => character.name === event.characterName && character.generation === event.generation ? { ...character, resources: event.resources! } : character) } : base
     case 'room.fearChanged': return { ...base, fear: event.fear }
     case 'room.automationChanged': return { ...base, automation: event.automation }
+    case 'room.gmChanged': return { ...base, gmId: event.gmId }
     case 'dice.rolled': return { ...base, dice: [...room.dice, event.roll].slice(-50),
       ...(event.fear ? { fear: event.fear } : {}),
       ...(event.characterResources ? { characters: room.characters.map(character => character.name === event.characterResources?.name && character.generation === event.characterResources.generation ? { ...character, resources: event.characterResources.resources } : character) } : {}) }

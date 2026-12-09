@@ -110,6 +110,7 @@ export interface RoomV2Model {
   expiresAt: string
   seq: number
   members: RoomMember[]
+  gmId?: string | null
   characters: CharacterSummary[]
   fear: { value: number; max: number }
   automation?: RoomAutomationSettings

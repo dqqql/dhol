@@ -1,15 +1,19 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { buildRoomLink } from '../room-links'
-import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings, type RoomMember } from '@dhgc/shared/desktop'
 
 export default function RoomToolbar({
   roomName,
   inviteCode,
   status,
   activeCount,
+  members = [],
+  currentPlayerId,
+  gmId,
+  onSetGm,
   xCardNode,
   automation = DEFAULT_ROOM_AUTOMATION,
-  onAutomation = () => undefined,
+  onAutomation,
   onExport,
   onLeave,
   onDelete,
@@ -18,6 +22,10 @@ export default function RoomToolbar({
   inviteCode: string
   status: string
   activeCount?: number
+  members?: RoomMember[]
+  currentPlayerId?: string
+  gmId?: string | null
+  onSetGm?: (targetPlayerId: string) => void
   xCardNode?: ReactNode
   automation?: RoomAutomationSettings
   onAutomation?: () => void
@@ -28,6 +36,18 @@ export default function RoomToolbar({
   const copy = () => void navigator.clipboard?.writeText(inviteCode)
   const [shareLink, setShareLink] = useState('')
   const [shareStatus, setShareStatus] = useState('')
+  const [membersOpen, setMembersOpen] = useState(false)
+  const membersRef = useRef<HTMLDivElement>(null)
+  const isGm = Boolean(gmId && gmId === currentPlayerId)
+  const gmOnline = Boolean(gmId && members.some(member => member.id === gmId && member.online))
+  useEffect(() => {
+    if (!membersOpen) return
+    const outside = (event: PointerEvent) => { if (!membersRef.current?.contains(event.target as Node)) setMembersOpen(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMembersOpen(false) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+  }, [membersOpen])
   const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll) + Number(automation.mapCombatBinding) + Number(automation.damagePromptOnHit)
   async function share() {
     const link = buildRoomLink(window.location.href, inviteCode)
@@ -57,11 +77,24 @@ export default function RoomToolbar({
         <i aria-hidden="true" />
         <span>{status === 'ready' ? '已连接' : status === 'expired' ? '已过期' : '正在连接'}</span>
       </div>
-      {typeof activeCount === 'number' && <div className="member-count-badge">{activeCount}人在线</div>}
+      {typeof activeCount === 'number' && <div className="room-members" ref={membersRef}>
+        <button type="button" className="member-count-badge" aria-expanded={membersOpen} aria-controls="room-members-popover" onClick={() => setMembersOpen(open => !open)}>{activeCount}人在线 <span aria-hidden="true">▾</span></button>
+        {membersOpen && <div id="room-members-popover" className="room-members-popover" role="group" aria-label="房间成员">
+          <div className="room-members-popover__header"><strong>房间成员</strong><span>{activeCount} 人在线</span></div>
+          {members.map(member => <div className="room-members-popover__row" key={member.id}>
+            <span className="room-members-popover__dot" data-online={member.online} aria-label={member.online ? '在线' : '离线'} />
+            <span className="room-members-popover__name">{member.nickname}{member.id === currentPlayerId && <small> (我)</small>}</span>
+            {member.id === gmId && <span className="room-members-popover__gm">GM</span>}
+            {isGm && member.online && member.id !== currentPlayerId && onSetGm && <button type="button" className="room-members-popover__action" onClick={() => { onSetGm(member.id); setMembersOpen(false) }}>转交 GM</button>}
+            {!isGm && !gmOnline && member.id === currentPlayerId && onSetGm && <button type="button" className="room-members-popover__action room-members-popover__action--claim" onClick={() => { onSetGm(currentPlayerId); setMembersOpen(false) }}>认领 GM</button>}
+          </div>)}
+          {!isGm && !gmOnline && <p className="room-members-popover__hint">当前 GM 已离线，可认领 GM 权限</p>}
+        </div>}
+      </div>}
     </div>
     <div className="room-toolbar__actions">
       {xCardNode}
-      <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>
+      {onAutomation && <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>}
       <div className="room-share">
         <button type="button" className="button button--ghost" aria-expanded={Boolean(shareLink)} onClick={() => void share()}>分享链接</button>
         {shareLink && <div className="room-share__popover" role="group" aria-label="房间分享链接">

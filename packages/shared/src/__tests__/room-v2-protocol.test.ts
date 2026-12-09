@@ -3,6 +3,11 @@ import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from
 import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
 
 describe('v2 protocol', () => {
+  it('accepts only valid GM target identifiers', () => {
+    const base = { protocolVersion: 2, requestId: 'gm-transfer', type: 'room.setGm' }
+    expect(parseMutationCommand({ ...base, targetPlayerId: 'player-2' })).toMatchObject({ type: 'room.setGm', targetPlayerId: 'player-2' })
+    for (const targetPlayerId of ['', 'has space', 'a'.repeat(129), 4, null]) expect(() => parseMutationCommand({ ...base, targetPlayerId })).toThrow('INVALID_COMMAND')
+  })
   it('validates owner binding and damage prompt commands', () => {
     const base = { protocolVersion: 2, requestId: 'phase-2' }
     expect(parseMutationCommand({ ...base, type: 'room.updateAutomation', patch: { mapCombatBinding: true, damagePromptOnHit: true } })).toMatchObject({ patch: { mapCombatBinding: true, damagePromptOnHit: true } })
