@@ -808,13 +808,17 @@ input, select, textarea {
 .automation-dialog__header h2 { margin: 0 0 6px; font-size: 24px; font-weight: 900; }
 .automation-dialog__header p { color: var(--ink-secondary); font-size: 13px; line-height: 1.6; }
 .automation-dialog__close { align-self: flex-start; width: 36px; height: 36px; padding: 0; font-size: 18px; }
-.automation-dialog__body { padding: 24px; overflow-y: auto; }
+.automation-dialog__body { padding: 24px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ink) var(--surface-subtle); }
+.automation-dialog__body::-webkit-scrollbar { width: 8px; }
+.automation-dialog__body::-webkit-scrollbar-track { background: var(--surface-subtle); border-left: 1px solid var(--border-subtle); }
+.automation-dialog__body::-webkit-scrollbar-thumb { background: var(--ink); border-radius: 0; }
+.automation-dialog__body::-webkit-scrollbar-thumb:hover { background: var(--blue); }
 .automation-master { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 18px; border: 2px solid var(--border); background: var(--blue-subtle); }
 .automation-master__control { display: flex; align-items: center; gap: 12px; }
 .automation-master__control strong { font-size: 16px; }
 .automation-slider { box-sizing: border-box; width: min(280px, 100%); flex: 0 1 280px; padding-inline: 40px; user-select: none; }
 .automation-slider__track { position: relative; width: 100%; height: 24px; display: flex; align-items: center; touch-action: none; }
-.automation-slider__track:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.automation-slider input:focus, .automation-slider input:focus-visible { outline: none; }
 .automation-slider__rail { position: absolute; left: 8px; right: 8px; height: 6px; border: 1px solid var(--border); background: var(--surface-subtle); pointer-events: none; }
 .automation-slider__fill { position: absolute; left: 8px; height: 6px; pointer-events: none; transition: width .16s ease, background-color .16s ease; }
 .automation-slider__node { position: absolute; top: 50%; width: 11px; height: 11px; border: 2px solid; transform: translate(-50%, -50%); pointer-events: none; transition: width .16s ease, height .16s ease; }
@@ -843,7 +847,11 @@ input, select, textarea {
 .automation-row.is-disabled { opacity: .55; }
 .automation-row strong { font-size: 14px; }
 .automation-row p { margin-top: 5px; color: var(--ink-secondary); font-size: 12px; line-height: 1.6; }
-.automation-subpanel { margin: 0 0 10px 12px; padding: 7px 12px; border-left: 3px solid var(--border); background: var(--surface-subtle); border-radius: 0; }
+.automation-subpanel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; margin: 0 0 10px 12px; padding: 7px 12px; border-left: 3px solid var(--border); background: var(--surface-subtle); border-radius: 0; }
+.automation-subpanel__controls { min-width: 0; }
+.automation-preview-box { width: 168px; height: 156px; border: 1px solid var(--border); border-radius: 0; background: #fff; overflow: hidden; }
+.automation-preview-box--enemy { width: 148px; height: 126px; }
+.automation-preview-box svg { display: block; width: 100%; height: 100%; }
 .automation-resource-row { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 5px 0; border-bottom: 1px solid var(--border-subtle); }
 .automation-resource-row:last-child { border-bottom: 0; }
 .automation-resource-label { display: flex; align-items: center; gap: 8px; min-width: 68px; font-size: 13px; font-weight: 800; }
@@ -854,8 +862,12 @@ input, select, textarea {
 .automation-side-selector button:last-child { border-right: 0; }
 .automation-side-selector button.is-active { color: #fff; background: #111; }
 .automation-side-selector button:disabled { opacity: .5; cursor: not-allowed; }
-.automation-resource-row--visibility { justify-content: space-between; }
+.automation-resource-row--visibility { grid-column: 1 / -1; justify-content: space-between; }
 .automation-resource-row--visibility small { display: block; margin-top: 3px; color: var(--ink-secondary); font-size: 11px; }
+@media (max-width: 640px) {
+  .automation-subpanel { grid-template-columns: minmax(0, 1fr); }
+  .automation-preview-box { justify-self: center; }
+}
 .reaction-toggle { width: 100%; border: 1px solid var(--blue); color: var(--blue); background: var(--surface); }
 .reaction-toggle.is-on, .reaction-toggle.is-on:hover { background: var(--blue); color: #fff; }
 .reaction-tag { display: inline-block; color: #15803D; font-size: 11px; font-weight: 800; }

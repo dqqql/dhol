@@ -6,9 +6,9 @@ export interface StatusBar { resource: Resource; side: TokenStatusSide; total: n
 export interface TokenStatusGeometry { centerX: number; centerY: number; size: number; labelY: number }
 const COLORS: Record<Resource, { fill: string; empty: string }> = {
   hp: { fill: '#E6332A', empty: '#FDEEEC' },
-  armor: { fill: '#004BD6', empty: '#EDF3FD' },
-  stress: { fill: '#7C3AED', empty: '#F3E8FF' },
-  hope: { fill: '#E5A000', empty: '#FFF8E6' },
+  armor: { fill: '#94A3B8', empty: '#F1F5F9' },
+  stress: { fill: '#E5A000', empty: '#FFF8E6' },
+  hope: { fill: '#004BD6', empty: '#EDF3FD' },
 }
 const ORDER: Resource[] = ['hope', 'armor', 'stress', 'hp']
 
@@ -58,10 +58,10 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
     const polygons = Array.from({ length: bar.total }, (_, i) => {
       if (horizontal) {
         const x = centerX - length / 2 - 0.0225 + i * (segment + gap)
-        const y = bar.side === 'top' ? centerY - size / 2 - 0.165 - stack * 0.155 : labelY + 0.35 + stack * 0.155
+        const y = bar.side === 'top' ? centerY - size / 2 - 0.225 - stack * 0.17 : labelY + 0.41 + stack * 0.17
         return `${x + 0.045},${y} ${x + segment + 0.045},${y} ${x + segment},${y + 0.125} ${x},${y + 0.125}`
       }
-      const x = bar.side === 'left' ? centerX - size / 2 - 0.165 - stack * 0.155 : centerX + size / 2 + 0.04 + stack * 0.155
+      const x = bar.side === 'left' ? centerX - size / 2 - 0.225 - stack * 0.17 : centerX + size / 2 + 0.10 + stack * 0.17
       const y = centerY - length / 2 - 0.02 + (bar.total - i - 1) * (segment + gap)
       return `${x},${y + 0.04} ${x + 0.125},${y} ${x + 0.125},${y + segment} ${x},${y + segment + 0.04}`
     })

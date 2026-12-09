@@ -88,7 +88,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     const node = toastRef.current
     if (!node || typeof node.showPopover !== 'function') return
     if (node.matches(':popover-open')) node.hidePopover()
-    if (combatToast) node.showPopover()
+    if (combatToast && !mapOpen) node.showPopover()
   }, [combatToast, mapOpen])
 
   useEffect(() => {
@@ -676,30 +676,25 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     }
   }
 
+  const toastContent = combatToast && <>
+    <div className="combat-toast__body">
+      <div className="combat-toast__title">
+        {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
+        {combatToast.outcome === 'crit' && ' · 自然20暴击！'}
+        {combatToast.outcome === 'hit' && ' · 命中！'}
+        {combatToast.outcome === 'miss' && ' · 未命中'}
+        {combatToast.outcome === 'unverified' && ' · 目标未填闪避'}
+      </div>
+      <div className="combat-toast__line">命中：{combatToast.hitFormula}{combatToast.evasion !== null ? ` vs 闪避 ${combatToast.evasion}` : ''}</div>
+      {combatToast.damageDetail && <div className="combat-toast__line">伤害：{combatToast.damageDetail}</div>}
+    </div>
+    <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
+  </>
+
   return <main className="desktop-app">
     {/* 攻击战报浮层 */}
     <div ref={toastRef} popover="manual" className={`combat-toast ${combatToast ? `is-${combatToast.outcome}` : ''}`} role="status" aria-live="polite">
-    {combatToast && <>
-        <div className="combat-toast__body">
-          <div className="combat-toast__title">
-            {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
-            {combatToast.outcome === 'crit' && ' · 自然20暴击！'}
-            {combatToast.outcome === 'hit' && ' · 命中！'}
-            {combatToast.outcome === 'miss' && ' · 未命中'}
-            {combatToast.outcome === 'unverified' && ' · 目标未填闪避'}
-          </div>
-          <div className="combat-toast__line">
-            命中：{combatToast.hitFormula}
-            {combatToast.evasion !== null ? ` vs 闪避 ${combatToast.evasion}` : ''}
-          </div>
-          {combatToast.damageDetail && (
-            <div className="combat-toast__line">
-              伤害：{combatToast.damageDetail}
-            </div>
-          )}
-        </div>
-        <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
-      </>}
+    {toastContent}
     </div>
 
     <div className="room-topbar">
@@ -875,7 +870,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
       </>
     )}
 
-    {mapOpen && room?.map && <MapPanel map={room.map} sync={sync} pending={sync.pending()} connected={ready} onClose={() => setMapOpen(false)} automation={automation} isGm={isGm} myBoundCharacterName={myBoundCharacterName} enemyHand={enemyHand} characters={room.characters} onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)} />}
+    {mapOpen && room?.map && <MapPanel map={room.map} sync={sync} pending={sync.pending()} connected={ready} onClose={() => setMapOpen(false)} automation={automation} isGm={isGm} myBoundCharacterName={myBoundCharacterName} enemyHand={enemyHand} characters={room.characters} onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)} combatToast={combatToast && <div className={`combat-toast is-${combatToast.outcome}`} role="status" aria-live="polite">{toastContent}</div>} />}
     {automationGateOpen && damagePrompt && room?.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration) && <CombatDamageModal key={damagePrompt.id} prompt={damagePrompt} resources={room.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)!.resources} ready={ready} mapOpen={mapOpen} onResolve={(action, hpMarks, armorMarks) => {
       try {
         sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })

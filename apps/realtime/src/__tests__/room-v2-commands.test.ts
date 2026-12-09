@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-commands'
+import { roomActionText } from '../room-v2-log'
 import type { CombatDamagePrompt, RoomEvent } from '@dhgc/shared/desktop'
 
 function fixture(randomInt?: (max: number) => number, inviteCode = 'BDG666') {
@@ -131,6 +132,7 @@ describe('Room V2 command commits', () => {
     await expect(room.commands.mutate('gm', '主持人', resolve('gm-resolve', 'p1', 'mark_hp', 2, 0))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
     const changed = await room.commands.mutate('player-a', '甲', resolve('resolve-1', 'p1', 'armor_and_hp', 1, 1))
     expect(changed.event).toMatchObject({ type: 'combat.damageResolved', hpMarked: 1, armorMarked: 1, resources: { hp: [true, true, false, false], armor: [true] } })
+    expect(roomActionText(resolve('resolve-1', 'p1', 'armor_and_hp', 1, 1), changed.event!)).toContain('标记 1 护甲并标记 1 点生命')
     expect(resources.hp).toEqual([true, true, false, false])
     await expect(room.commands.mutate('player-a', '甲', resolve('repeat', 'p1', 'mark_hp', 2, 0))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
     await room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-2', prompt: prompt('p2') })
