@@ -1,0 +1,1288 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  BUILTIN_STATUS_PRESETS,
+  MAX_DEPTH,
+  PLAYER_ACTION_PRESETS,
+  renderActionSummaryZh,
+  validateActionPackJson,
+  validateActionScript,
+  type ActionBlock,
+  type ActionCondition,
+  type ActionRange,
+  type ActionResourceKind,
+  type ActionScript,
+  type ActorStatus,
+  type CharacterAttribute,
+  type CharacterSummary,
+  type RoomV2Model,
+  type StatusExpiry,
+  type StatusPolarity,
+} from '@dhgc/shared/desktop'
+import { runActionScript, type DryRunStep } from './action-runner'
+import {
+  actionPrimaryRange,
+  BLOCK_CATALOG,
+  BLOCK_META_MAP,
+  cloneBlockDeep,
+  createBlankAction,
+  createDefaultBlock,
+  defaultCondition,
+  EXPIRY_OPTIONS,
+  instantiatePreset,
+  newId,
+  POLARITY_OPTIONS,
+  RANGE_LABELS,
+  RANGE_OPTIONS,
+  RESOURCE_OPTIONS,
+  ROLL_TRAIT_OPTIONS,
+  TRAIT_OPTIONS,
+} from './action-editor-helpers'
+import './action-editor.css'
+
+const MAX_EQUIPPED = 6
+const MAX_ACTIONS = 24
+
+function BlockListEditor({
+  blocks,
+  depth,
+  onChange,
+}: {
+  blocks: ActionBlock[]
+  depth: number
+  onChange: (next: ActionBlock[]) => void
+}) {
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  const updateAt = (index: number, patch: ActionBlock) => {
+    const next = [...blocks]
+    next[index] = patch
+    onChange(next)
+  }
+
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= blocks.length || from === to) return
+    const next = [...blocks]
+    const [item] = next.splice(from, 1)
+    next.splice(to, 0, item)
+    onChange(next)
+  }
+
+  const duplicate = (index: number) => {
+    const next = [...blocks]
+    next.splice(index + 1, 0, cloneBlockDeep(blocks[index]))
+    onChange(next)
+  }
+
+  const remove = (index: number) => {
+    onChange(blocks.filter((_, i) => i !== index))
+  }
+
+  const append = (kind: ActionBlock['kind']) => {
+    onChange([...blocks, createDefaultBlock(kind)])
+    setPickerOpen(false)
+  }
+
+  return (
+    <div className={`ae-block-list ae-block-list--depth-${depth}`}>
+      {blocks.length === 0 && (
+        <div className="ae-block-empty">暂无积木 — 点击下方或上方积木面板添加</div>
+      )}
+      {blocks.map((block, index) => {
+        const meta = BLOCK_META_MAP[block.kind]
+        return (
+          <div
+            key={block.id}
+            className={`ae-block ae-block--${meta.category} ${dragIndex === index ? 'is-dragging' : ''}`}
+            draggable
+            onDragStart={e => {
+              e.stopPropagation()
+              setDragIndex(index)
+              e.dataTransfer.effectAllowed = 'move'
+            }}
+            onDragOver={e => {
+              e.preventDefault()
+              e.stopPropagation()
+            }}
+            onDrop={e => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (dragIndex !== null && dragIndex !== index) move(dragIndex, index)
+              setDragIndex(null)
+            }}
+            onDragEnd={() => setDragIndex(null)}
+          >
+            <div className="ae-block__head">
+              <span className="ae-block__drag" title="拖拽排序" aria-hidden="true">⋮⋮</span>
+              <strong className="ae-block__title">{meta.label}</strong>
+              <span className="ae-block__cat">{meta.categoryLabel}</span>
+              <div className="ae-block__controls">
+                <button type="button" aria-label="上移积木" disabled={index === 0} onClick={() => move(index, index - 1)}>↑</button>
+                <button type="button" aria-label="下移积木" disabled={index === blocks.length - 1} onClick={() => move(index, index + 1)}>↓</button>
+                <button type="button" aria-label="复制积木" onClick={() => duplicate(index)}>复制</button>
+                <button type="button" className="is-danger" aria-label="删除积木" onClick={() => remove(index)}>×</button>
+              </div>
+            </div>
+            <div className="ae-block__body">
+              <BlockFields block={block} depth={depth} onChange={updated => updateAt(index, updated)} />
+            </div>
+          </div>
+        )
+      })}
+      {depth > 0 && (
+        <div className="ae-inline-add">
+          <button type="button" className="ae-inline-add__btn" onClick={() => setPickerOpen(o => !o)}>
+            + 添加积木
+          </button>
+          {pickerOpen && (
+            <div className="ae-inline-picker">
+              {BLOCK_CATALOG.filter(item => depth < MAX_DEPTH || (item.kind !== 'if_else' && item.kind !== 'prompt_choice')).map(item => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  className={`ae-palette-chip ae-palette-chip--${item.category}`}
+                  onClick={() => append(item.kind)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ConditionEditor({
+  condition,
+  onChange,
+}: {
+  condition: ActionCondition
+  onChange: (next: ActionCondition) => void
+}) {
+  return (
+    <div className="ae-field-row">
+      <label className="ae-field">
+        <span>条件类型</span>
+        <select
+          value={condition.kind}
+          onChange={e => onChange(defaultCondition(e.target.value as ActionCondition['kind']))}
+        >
+          <option value="last_roll">上次检定结果</option>
+          <option value="has_status">具有状态</option>
+          <option value="hp_check">生命值检查</option>
+          <option value="resource_check">资源数量检查</option>
+        </select>
+      </label>
+      {condition.kind === 'last_roll' && (
+        <label className="ae-field">
+          <span>结果</span>
+          <select
+            value={condition.outcome}
+            onChange={e => onChange({ kind: 'last_roll', outcome: e.target.value as typeof condition.outcome })}
+          >
+            <option value="hit">命中 (含暴击)</option>
+            <option value="miss">未命中</option>
+            <option value="critical">关键成功 (暴击)</option>
+            <option value="hope">希望结果</option>
+            <option value="fear">恐惧结果</option>
+            <option value="reaction_fail">反应掷骰失败</option>
+            <option value="reaction_success">反应掷骰成功</option>
+          </select>
+        </label>
+      )}
+      {condition.kind === 'has_status' && (
+        <>
+          <label className="ae-field">
+            <span>对象</span>
+            <select value={condition.target} onChange={e => onChange({ ...condition, target: e.target.value as 'self' | 'target' })}>
+              <option value="target">目标</option>
+              <option value="self">自身</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>状态 ID</span>
+            <input value={condition.statusId} maxLength={64} onChange={e => onChange({ ...condition, statusId: e.target.value })} />
+          </label>
+          <label className="ae-check">
+            <input type="checkbox" checked={Boolean(condition.negated)} onChange={e => onChange({ ...condition, negated: e.target.checked })} />
+            <span>取反(不具有)</span>
+          </label>
+        </>
+      )}
+      {condition.kind === 'hp_check' && (
+        <>
+          <label className="ae-field">
+            <span>对象</span>
+            <select value={condition.target} onChange={e => onChange({ ...condition, target: e.target.value as 'self' | 'target' })}>
+              <option value="self">自身</option>
+              <option value="target">目标</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>判定</span>
+            <select value={condition.op} onChange={e => onChange({ ...condition, op: e.target.value as 'gte_half' | 'full' | 'gte', value: e.target.value === 'gte' ? (condition.value ?? 1) : undefined })}>
+              <option value="gte_half">剩余 ≥ 一半</option>
+              <option value="full">满生命</option>
+              <option value="gte">剩余 ≥ 数值</option>
+            </select>
+          </label>
+          {condition.op === 'gte' && (
+            <label className="ae-field ae-field--num">
+              <span>数值</span>
+              <input type="number" min={0} max={99} value={condition.value ?? 1} onChange={e => onChange({ ...condition, value: Math.max(0, Number(e.target.value) || 0) })} />
+            </label>
+          )}
+        </>
+      )}
+      {condition.kind === 'resource_check' && (
+        <>
+          <label className="ae-field">
+            <span>资源</span>
+            <select
+              value={condition.resource}
+              onChange={e => {
+                const res = e.target.value as 'hope' | 'fear' | 'indicator'
+                onChange({ ...condition, target: res === 'fear' ? 'room' : 'self', resource: res, indicatorName: res === 'indicator' ? (condition.indicatorName ?? '指示物') : undefined })
+              }}
+            >
+              <option value="hope">希望</option>
+              <option value="fear">恐惧</option>
+              <option value="indicator">指示物</option>
+            </select>
+          </label>
+          {condition.resource === 'indicator' && (
+            <label className="ae-field">
+              <span>指示物名</span>
+              <input value={condition.indicatorName ?? ''} maxLength={32} onChange={e => onChange({ ...condition, indicatorName: e.target.value })} />
+            </label>
+          )}
+          <label className="ae-field">
+            <span>比较</span>
+            <select value={condition.op} onChange={e => onChange({ ...condition, op: e.target.value as 'gte' | 'lte' })}>
+              <option value="gte">≥</option>
+              <option value="lte">≤</option>
+            </select>
+          </label>
+          <label className="ae-field ae-field--num">
+            <span>数值</span>
+            <input type="number" min={0} max={999} value={condition.value} onChange={e => onChange({ ...condition, value: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+        </>
+      )}
+    </div>
+  )
+}
+
+function BlockFields({
+  block,
+  depth,
+  onChange,
+}: {
+  block: ActionBlock
+  depth: number
+  onChange: (next: ActionBlock) => void
+}) {
+  switch (block.kind) {
+    case 'pay_resource':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>资源</span>
+            <select
+              value={block.resource}
+              onChange={e => {
+                const res = e.target.value as ActionResourceKind
+                onChange({
+                  ...block,
+                  actor: res === 'fear' ? 'room' : 'self',
+                  resource: res,
+                  indicatorName: res === 'indicator' ? (block.indicatorName ?? '指示物') : undefined,
+                })
+              }}
+            >
+              {RESOURCE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          {block.resource === 'indicator' && (
+            <label className="ae-field">
+              <span>指示物名称</span>
+              <input value={block.indicatorName ?? ''} maxLength={32} onChange={e => onChange({ ...block, indicatorName: e.target.value })} />
+            </label>
+          )}
+          <label className="ae-field ae-field--num">
+            <span>数量</span>
+            <input type="number" min={1} max={99} value={block.amount} onChange={e => onChange({ ...block, amount: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />
+          </label>
+          <label className="ae-field">
+            <span>不足时</span>
+            <select value={block.onInsufficient ?? 'abort'} onChange={e => onChange({ ...block, onInsufficient: e.target.value as 'warn' | 'abort' })}>
+              <option value="abort">中止行动</option>
+              <option value="warn">仅提示并继续</option>
+            </select>
+          </label>
+        </div>
+      )
+    case 'select_targets':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>模式</span>
+            <select value={block.mode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
+              <option value="single">单体目标</option>
+              <option value="multi">多个目标</option>
+              <option value="area_around_self">自身周围区域</option>
+              <option value="self">仅自身</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>阵营</span>
+            <select value={block.faction} onChange={e => onChange({ ...block, faction: e.target.value as typeof block.faction })}>
+              <option value="enemy">敌方</option>
+              <option value="ally">友方</option>
+              <option value="any">任意</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>射程</span>
+            <select value={block.range} onChange={e => onChange({ ...block, range: e.target.value as ActionRange })}>
+              {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          {block.mode === 'multi' && (
+            <label className="ae-field ae-field--num">
+              <span>上限</span>
+              <input type="number" min={1} max={12} value={block.maxCount ?? 3} onChange={e => onChange({ ...block, maxCount: Math.max(1, Math.min(12, Number(e.target.value) || 1)) })} />
+            </label>
+          )}
+        </div>
+      )
+    case 'roll_action_check':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>检定属性</span>
+            <select value={block.trait} onChange={e => onChange({ ...block, trait: e.target.value as typeof block.trait })}>
+              {ROLL_TRAIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="ae-field ae-field--num">
+            <span>额外加值</span>
+            <input type="number" min={-99} max={99} value={block.modifier ?? 0} onChange={e => onChange({ ...block, modifier: Math.max(-99, Math.min(99, Number(e.target.value) || 0)) })} />
+          </label>
+          <label className="ae-field">
+            <span>优劣势</span>
+            <select value={block.advantage} onChange={e => onChange({ ...block, advantage: e.target.value as typeof block.advantage })}>
+              <option value="auto">自动(依状态)</option>
+              <option value="normal">正常</option>
+              <option value="advantage">优势 (+1d6)</option>
+              <option value="disadvantage">劣势 (-1d6)</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>难度</span>
+            <select
+              value={block.difficulty === 'target_defense' ? 'target_defense' : block.difficulty === undefined ? 'none' : 'fixed'}
+              onChange={e => {
+                const v = e.target.value
+                onChange({ ...block, difficulty: v === 'target_defense' ? 'target_defense' : v === 'none' ? undefined : 12 })
+              }}
+            >
+              <option value="target_defense">目标闪避/难度</option>
+              <option value="fixed">固定数值</option>
+              <option value="none">无难度</option>
+            </select>
+          </label>
+          {typeof block.difficulty === 'number' && (
+            <label className="ae-field ae-field--num">
+              <span>难度值</span>
+              <input type="number" min={0} max={99} value={block.difficulty} onChange={e => onChange({ ...block, difficulty: Math.max(0, Math.min(99, Number(e.target.value) || 0)) })} />
+            </label>
+          )}
+        </div>
+      )
+    case 'request_reaction_roll':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>目标反应属性</span>
+            <select value={block.trait} onChange={e => onChange({ ...block, trait: e.target.value as CharacterAttribute })}>
+              {TRAIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>难度来源</span>
+            <select
+              value={block.difficulty === 'last_roll_total' ? 'last_roll_total' : 'fixed'}
+              onChange={e => onChange({ ...block, difficulty: e.target.value === 'last_roll_total' ? 'last_roll_total' : 12 })}
+            >
+              <option value="last_roll_total">上次检定总值</option>
+              <option value="fixed">固定难度</option>
+            </select>
+          </label>
+          {typeof block.difficulty === 'number' && (
+            <label className="ae-field ae-field--num">
+              <span>难度值</span>
+              <input type="number" min={0} max={99} value={block.difficulty} onChange={e => onChange({ ...block, difficulty: Math.max(0, Math.min(99, Number(e.target.value) || 0)) })} />
+            </label>
+          )}
+        </div>
+      )
+    case 'deal_damage':
+      return (
+        <>
+          <div className="ae-field-row">
+            <label className="ae-field">
+              <span>武器引用</span>
+              <select
+                value={block.useWeapon ?? ''}
+                onChange={e => onChange({ ...block, useWeapon: (e.target.value || null) as 'primary' | 'secondary' | null })}
+              >
+                <option value="">自定义公式</option>
+                <option value="primary">主手武器</option>
+                <option value="secondary">副手武器</option>
+              </select>
+            </label>
+            <label className="ae-field">
+              <span>伤害公式</span>
+              <input value={block.formula} maxLength={80} placeholder="如 1d8+2" onChange={e => onChange({ ...block, formula: e.target.value })} />
+            </label>
+            <label className="ae-field">
+              <span>伤害类型</span>
+              <select value={block.damageType} onChange={e => onChange({ ...block, damageType: e.target.value as 'physical' | 'magic' })}>
+                <option value="physical">物理</option>
+                <option value="magic">魔法</option>
+              </select>
+            </label>
+            <label className="ae-field">
+              <span>结算模式</span>
+              <select value={block.mode ?? 'normal_threshold'} onChange={e => onChange({ ...block, mode: e.target.value as 'normal_threshold' | 'direct_hp_marks' })}>
+                <option value="normal_threshold">常规阈值结算</option>
+                <option value="direct_hp_marks">直接扣除生命格</option>
+              </select>
+            </label>
+          </div>
+          <div className="ae-check-row">
+            <label className="ae-check">
+              <input type="checkbox" checked={Boolean(block.scaleByProficiency)} onChange={e => onChange({ ...block, scaleByProficiency: e.target.checked })} />
+              <span>按熟练度缩放</span>
+            </label>
+            <label className="ae-check">
+              <input type="checkbox" checked={Boolean(block.bypassArmor)} onChange={e => onChange({ ...block, bypassArmor: e.target.checked })} />
+              <span>直接伤害(无视护甲)</span>
+            </label>
+            <label className="ae-check">
+              <input type="checkbox" checked={Boolean(block.halfDamage)} onChange={e => onChange({ ...block, halfDamage: e.target.checked })} />
+              <span>半伤</span>
+            </label>
+          </div>
+        </>
+      )
+    case 'modify_resource':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>对象</span>
+            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' })}>
+              <option value="self">自身</option>
+              <option value="targets">已选目标</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>操作</span>
+            <select value={block.mode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
+              <option value="heal">恢复 / 清除标记</option>
+              <option value="mark">标记 / 消耗</option>
+              <option value="add">增加</option>
+              <option value="subtract">减少</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>资源</span>
+            <select value={block.resource} onChange={e => onChange({ ...block, resource: e.target.value as typeof block.resource, indicatorName: e.target.value === 'indicator' ? (block.indicatorName ?? '指示物') : undefined })}>
+              <option value="hp">生命</option>
+              <option value="stress">压力</option>
+              <option value="armor">护甲</option>
+              <option value="hope">希望</option>
+              <option value="fear">恐惧</option>
+              <option value="indicator">指示物</option>
+            </select>
+          </label>
+          {block.resource === 'indicator' && (
+            <label className="ae-field">
+              <span>指示物名</span>
+              <input value={block.indicatorName ?? ''} maxLength={32} onChange={e => onChange({ ...block, indicatorName: e.target.value })} />
+            </label>
+          )}
+          <label className="ae-field ae-field--num">
+            <span>数量</span>
+            <input type="number" min={1} max={99} value={block.amount} onChange={e => onChange({ ...block, amount: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />
+          </label>
+        </div>
+      )
+    case 'apply_status': {
+      const isPreset = BUILTIN_STATUS_PRESETS.some(p => p.statusId === block.statusId)
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>对象</span>
+            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' })}>
+              <option value="targets">目标</option>
+              <option value="self">自身</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>预设状态</span>
+            <select
+              value={isPreset ? block.statusId : '__custom__'}
+              onChange={e => {
+                const v = e.target.value
+                if (v === '__custom__') {
+                  onChange({ ...block, statusId: `custom_${Date.now().toString(36)}`, label: '自定义状态', effects: undefined })
+                } else {
+                  const preset = BUILTIN_STATUS_PRESETS.find(p => p.statusId === v)
+                  if (preset) onChange({ ...block, statusId: preset.statusId, label: preset.label, polarity: preset.polarity, effects: preset.effects.map(ef => ({ ...ef })) })
+                }
+              }}
+            >
+              {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              <option value="__custom__">+ 自定义标签</option>
+            </select>
+          </label>
+          {!isPreset && (
+            <>
+              <label className="ae-field">
+                <span>标签名</span>
+                <input value={block.label} maxLength={64} onChange={e => onChange({ ...block, label: e.target.value })} />
+              </label>
+              <label className="ae-field">
+                <span>性质</span>
+                <select value={block.polarity} onChange={e => onChange({ ...block, polarity: e.target.value as StatusPolarity })}>
+                  {POLARITY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            </>
+          )}
+          <label className="ae-field ae-field--num">
+            <span>层数</span>
+            <input type="number" min={1} max={99} value={block.stacks ?? 1} onChange={e => onChange({ ...block, stacks: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />
+          </label>
+          <label className="ae-field">
+            <span>持续至</span>
+            <select value={block.expiresOn} onChange={e => onChange({ ...block, expiresOn: e.target.value as StatusExpiry })}>
+              {EXPIRY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>可见性</span>
+            <select value={block.visibility ?? 'public'} onChange={e => onChange({ ...block, visibility: e.target.value as 'public' | 'gm_only' })}>
+              <option value="public">公开</option>
+              <option value="gm_only">仅 GM 可见</option>
+            </select>
+          </label>
+        </div>
+      )
+    }
+    case 'remove_status':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>对象</span>
+            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' })}>
+              <option value="targets">目标</option>
+              <option value="self">自身</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>移除方式</span>
+            <select
+              value={block.clearPolarity ? `pol:${block.clearPolarity}` : block.statusId ?? 'vulnerable'}
+              onChange={e => {
+                const v = e.target.value
+                if (v.startsWith('pol:')) onChange({ ...block, statusId: undefined, clearPolarity: v.slice(4) as StatusPolarity })
+                else onChange({ ...block, clearPolarity: undefined, statusId: v })
+              }}
+            >
+              {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>指定：{p.label}</option>)}
+              <option value="pol:debuff">净化全部负面状态</option>
+              <option value="pol:buff">驱散全部增益状态</option>
+            </select>
+          </label>
+        </div>
+      )
+    case 'if_else':
+      return (
+        <div className="ae-cblock">
+          <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
+          <div className="ae-cblock__branch">
+            <div className="ae-cblock__label">满足条件时执行 (Then)</div>
+            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
+          </div>
+          <div className="ae-cblock__branch">
+            <div className="ae-cblock__label">否则执行 (Else，可选)</div>
+            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
+          </div>
+        </div>
+      )
+    case 'prompt_choice':
+      return (
+        <div className="ae-cblock">
+          <div className="ae-field-row">
+            <label className="ae-field ae-field--grow">
+              <span>选择弹窗标题</span>
+              <input value={block.title} maxLength={80} onChange={e => onChange({ ...block, title: e.target.value })} />
+            </label>
+            {block.options.length < 4 && (
+              <button
+                type="button"
+                className="ae-btn-sm"
+                onClick={() => onChange({ ...block, options: [...block.options, { id: newId('opt'), label: `选项 ${block.options.length + 1}`, blocks: [] }] })}
+              >
+                + 新增选项
+              </button>
+            )}
+          </div>
+          {block.options.map((opt, idx) => (
+            <div key={opt.id} className="ae-cblock__branch">
+              <div className="ae-cblock__option-head">
+                <input
+                  value={opt.label}
+                  maxLength={64}
+                  aria-label={`选项 ${idx + 1} 名称`}
+                  onChange={e => {
+                    const next = [...block.options]
+                    next[idx] = { ...opt, label: e.target.value }
+                    onChange({ ...block, options: next })
+                  }}
+                />
+                {block.options.length > 2 && (
+                  <button
+                    type="button"
+                    className="ae-btn-sm is-danger"
+                    onClick={() => onChange({ ...block, options: block.options.filter((_, i) => i !== idx) })}
+                  >
+                    删选项
+                  </button>
+                )}
+              </div>
+              <BlockListEditor
+                blocks={opt.blocks}
+                depth={depth + 1}
+                onChange={optBlocks => {
+                  const next = [...block.options]
+                  next[idx] = { ...opt, blocks: optBlocks }
+                  onChange({ ...block, options: next })
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      )
+    case 'move_token':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>对象</span>
+            <select value={block.target} onChange={e => onChange({ ...block, target: e.target.value as 'self' | 'targets' })}>
+              <option value="targets">目标</option>
+              <option value="self">自身</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>方向</span>
+            <select value={block.direction} onChange={e => onChange({ ...block, direction: e.target.value as 'knockback' | 'pull' })}>
+              <option value="knockback">击退 (远离)</option>
+              <option value="pull">拉近</option>
+            </select>
+          </label>
+          <label className="ae-field ae-field--num">
+            <span>格数</span>
+            <input type="number" min={1} max={30} value={block.cells} onChange={e => onChange({ ...block, cells: Math.max(1, Math.min(30, Number(e.target.value) || 1)) })} />
+          </label>
+        </div>
+      )
+    case 'adjust_clock':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>倒计时名称</span>
+            <input value={block.clockName} maxLength={60} onChange={e => onChange({ ...block, clockName: e.target.value })} />
+          </label>
+          <label className="ae-field">
+            <span>操作</span>
+            <select value={block.mode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
+              <option value="tick">推进/回退</option>
+              <option value="create">创建倒计时</option>
+              <option value="reset">重置倒计时</option>
+            </select>
+          </label>
+          {block.mode === 'tick' && (
+            <label className="ae-field ae-field--num">
+              <span>变化量</span>
+              <input type="number" min={-12} max={12} value={block.delta ?? 1} onChange={e => onChange({ ...block, delta: Math.max(-12, Math.min(12, Number(e.target.value) || 0)) })} />
+            </label>
+          )}
+          {block.mode === 'create' && (
+            <label className="ae-field ae-field--num">
+              <span>最大格数</span>
+              <input type="number" min={2} max={12} value={block.max ?? 4} onChange={e => onChange({ ...block, max: Math.max(2, Math.min(12, Number(e.target.value) || 4)) })} />
+            </label>
+          )}
+        </div>
+      )
+    case 'broadcast_log':
+      return (
+        <div className="ae-field-row">
+          <label className="ae-field">
+            <span>标题 (可选)</span>
+            <input value={block.title ?? ''} maxLength={80} placeholder="如 领域卡效果" onChange={e => onChange({ ...block, title: e.target.value || undefined })} />
+          </label>
+          <label className="ae-field ae-field--grow">
+            <span>播报内容</span>
+            <input value={block.text} maxLength={1000} onChange={e => onChange({ ...block, text: e.target.value })} />
+          </label>
+        </div>
+      )
+  }
+}
+
+export default function ActionEditorDialog({
+  character,
+  initialActions,
+  room,
+  ready,
+  onSave,
+  onClose,
+}: {
+  character: CharacterSummary
+  initialActions: ActionScript[]
+  room: RoomV2Model
+  ready: boolean
+  onSave: (actions: ActionScript[]) => void
+  onClose: () => void
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = dialogRef.current
+    if (node && typeof node.showModal === 'function' && !node.open) node.showModal()
+    return () => { if (node?.open) node.close() }
+  }, [])
+
+  const [actions, setActions] = useState<ActionScript[]>(() => structuredClone(initialActions))
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialActions[0]?.id ?? null)
+  const [presetOpen, setPresetOpen] = useState(false)
+  const [jsonModalOpen, setJsonModalOpen] = useState(false)
+  const [jsonText, setJsonText] = useState('')
+  const [jsonError, setJsonError] = useState('')
+  const [saveMessage, setSaveMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
+
+  // Dry-run mock target state
+  const [mockDefense, setMockDefense] = useState(12)
+  const [mockMajor, setMockMajor] = useState(7)
+  const [mockSevere, setMockSevere] = useState(14)
+  const [mockStatusIds, setMockStatusIds] = useState<string[]>([])
+  const [dryTrace, setDryTrace] = useState<DryRunStep[] | null>(null)
+  const [dryError, setDryError] = useState<string | null>(null)
+  const [dryRunning, setDryRunning] = useState(false)
+
+  const equippedActions = useMemo(() => actions.filter(a => a.equipped), [actions])
+  const draftActions = useMemo(() => actions.filter(a => !a.equipped), [actions])
+  const selectedAction = useMemo(() => actions.find(a => a.id === selectedId) ?? null, [actions, selectedId])
+
+  const updateSelected = (updater: (current: ActionScript) => ActionScript) => {
+    if (!selectedId) return
+    setActions(prev => prev.map(a => (a.id === selectedId ? updater(a) : a)))
+    setSaveMessage(null)
+  }
+
+  const addBlank = () => {
+    if (actions.length >= MAX_ACTIONS) {
+      setSaveMessage({ kind: 'error', text: `最多只能保存 ${MAX_ACTIONS} 个行动` })
+      return
+    }
+    const created = createBlankAction(false)
+    setActions(prev => [...prev, created])
+    setSelectedId(created.id)
+    setSaveMessage(null)
+  }
+
+  const addFromPreset = (preset: ActionScript) => {
+    if (actions.length >= MAX_ACTIONS) {
+      setSaveMessage({ kind: 'error', text: `最多只能保存 ${MAX_ACTIONS} 个行动` })
+      return
+    }
+    const created = instantiatePreset(preset, false)
+    setActions(prev => [...prev, created])
+    setSelectedId(created.id)
+    setPresetOpen(false)
+    setSaveMessage(null)
+  }
+
+  const toggleEquip = (id: string, nextEquipped: boolean) => {
+    if (nextEquipped && equippedActions.length >= MAX_EQUIPPED) {
+      setSaveMessage({ kind: 'error', text: `装配区最多可装配 ${MAX_EQUIPPED} 个行动` })
+      return
+    }
+    setActions(prev => prev.map(a => (a.id === id ? { ...a, equipped: nextEquipped } : a)))
+    setSaveMessage(null)
+  }
+
+  const duplicateAction = (id: string) => {
+    if (actions.length >= MAX_ACTIONS) {
+      setSaveMessage({ kind: 'error', text: `最多只能保存 ${MAX_ACTIONS} 个行动` })
+      return
+    }
+    const target = actions.find(a => a.id === id)
+    if (!target) return
+    const copy = instantiatePreset(target, false)
+    copy.name = `${target.name} 副本`.slice(0, 48)
+    setActions(prev => [...prev, copy])
+    setSelectedId(copy.id)
+    setSaveMessage(null)
+  }
+
+  const deleteAction = (id: string) => {
+    setActions(prev => {
+      const next = prev.filter(a => a.id !== id)
+      if (selectedId === id) setSelectedId(next[0]?.id ?? null)
+      return next
+    })
+    setSaveMessage(null)
+  }
+
+  const validationError = useMemo(() => {
+    if (!selectedAction) return null
+    try {
+      validateActionScript(selectedAction)
+      return null
+    } catch (err) {
+      return err instanceof Error ? err.message : '行动配置校验未通过'
+    }
+  }, [selectedAction])
+
+  const summaryLines = useMemo(() => {
+    if (!selectedAction) return []
+    return renderActionSummaryZh(selectedAction)
+  }, [selectedAction])
+
+  const handleSaveAll = () => {
+    try {
+      const validated = validateActionPackJson(actions)
+      if (validated.filter(a => a.equipped).length > MAX_EQUIPPED) {
+        setSaveMessage({ kind: 'error', text: `装配区最多可装配 ${MAX_EQUIPPED} 个行动` })
+        return
+      }
+      onSave(validated)
+      setSaveMessage({ kind: 'ok', text: '已保存全部行动' })
+    } catch (err) {
+      setSaveMessage({ kind: 'error', text: `校验失败：${err instanceof Error ? err.message : '请检查行动配置'}` })
+    }
+  }
+
+  const handleDryRun = async () => {
+    if (!selectedAction) return
+    setDryRunning(true)
+    setDryError(null)
+    try {
+      const mockStatuses: ActorStatus[] = mockStatusIds.flatMap(statusId => {
+        const preset = BUILTIN_STATUS_PRESETS.find(p => p.statusId === statusId)
+        if (!preset) return []
+        return [{
+          id: `mock-${statusId}`,
+          actorKey: 'enemy:mock-target' as const,
+          statusId: preset.statusId,
+          label: preset.label,
+          polarity: preset.polarity,
+          stacks: 1,
+          visibility: 'public' as const,
+          expiresOn: 'manual' as const,
+          effects: preset.effects.map(e => ({ ...e })),
+        }]
+      })
+      const result = await runActionScript({
+        mode: 'dry_run',
+        script: selectedAction,
+        actor: { kind: 'character', name: character.name, generation: character.generation },
+        room,
+        mockTarget: {
+          name: '木桩目标',
+          actor: { kind: 'enemy', instanceId: 'mock-target', enemyName: '木桩目标' },
+          defense: mockDefense,
+          thresholdMajor: mockMajor,
+          thresholdSevere: mockSevere,
+          statuses: mockStatuses,
+        },
+      })
+      setDryTrace(result.trace)
+    } catch (err) {
+      setDryTrace(null)
+      setDryError(err instanceof Error ? err.message : '模拟试跑失败')
+    } finally {
+      setDryRunning(false)
+    }
+  }
+
+  const openJsonModal = () => {
+    setJsonText(JSON.stringify(actions, null, 2))
+    setJsonError('')
+    setJsonModalOpen(true)
+  }
+
+  const handleImportJson = () => {
+    try {
+      const parsed = JSON.parse(jsonText)
+      const validated = validateActionPackJson(parsed)
+      if (validated.filter(a => a.equipped).length > MAX_EQUIPPED) {
+        setJsonError(`装配区行动超过上限（最多 ${MAX_EQUIPPED} 个）`)
+        return
+      }
+      setActions(validated)
+      setSelectedId(validated[0]?.id ?? null)
+      setJsonModalOpen(false)
+      setSaveMessage({ kind: 'ok', text: `已导入 ${validated.length} 个行动（请点击「保存全部行动」同步）` })
+    } catch (err) {
+      setJsonError(`JSON 校验失败：${err instanceof Error ? err.message : '格式无效'}`)
+    }
+  }
+
+  const mockToggleOptions = BUILTIN_STATUS_PRESETS.filter(p =>
+    ['vulnerable', 'hidden', 'resistance_phy', 'resistance_mag'].includes(p.statusId)
+  )
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="ae-dialog"
+      aria-labelledby="ae-dialog-title"
+      onCancel={e => { e.preventDefault(); onClose() }}
+    >
+      <header className="ae-header">
+        <div className="ae-header__title">
+          <span className="ae-header__badge">ACTION EDITOR</span>
+          <h2 id="ae-dialog-title">{character.name} · 行动编辑器</h2>
+        </div>
+        <div className="ae-header__actions">
+          {saveMessage && (
+            <span className={`ae-save-msg ae-save-msg--${saveMessage.kind}`} role="status">
+              {saveMessage.text}
+            </span>
+          )}
+          <button type="button" className="ae-btn ae-btn--primary" disabled={!ready} onClick={handleSaveAll}>
+            保存全部行动
+          </button>
+          <button type="button" className="ae-btn" aria-label="关闭行动编辑器" onClick={onClose}>
+            ✕ 关闭
+          </button>
+        </div>
+      </header>
+
+      <div className="ae-mobile-tabs" role="tablist" aria-label="编辑器视图切换">
+        <button type="button" role="tab" aria-selected={mobileTab === 'editor'} className={mobileTab === 'editor' ? 'is-active' : ''} onClick={() => setMobileTab('editor')}>
+          编辑流程
+        </button>
+        <button type="button" role="tab" aria-selected={mobileTab === 'preview'} className={mobileTab === 'preview' ? 'is-active' : ''} onClick={() => setMobileTab('preview')}>
+          规则预览与试跑
+        </button>
+      </div>
+
+      <div className={`ae-body ae-body--tab-${mobileTab}`}>
+        {/* 左侧栏：装配区 + 草稿区 */}
+        <aside className="ae-sidebar">
+          <div className="ae-sidebar__tools">
+            <button type="button" className="ae-btn ae-btn--primary" onClick={addBlank}>+ 空白行动</button>
+            <div className="ae-preset-wrap">
+              <button type="button" className="ae-btn" aria-expanded={presetOpen} onClick={() => setPresetOpen(o => !o)}>
+                从模板新建 ▾
+              </button>
+              {presetOpen && (
+                <div className="ae-preset-menu" role="menu" aria-label="行动预设模板">
+                  {PLAYER_ACTION_PRESETS.map(preset => (
+                    <button key={preset.id} type="button" role="menuitem" onClick={() => addFromPreset(preset)}>
+                      <strong>{preset.name}</strong>
+                      {preset.groupName && <small>{preset.groupName}</small>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button type="button" className="ae-btn" onClick={openJsonModal}>导入 / 导出 JSON</button>
+          </div>
+
+          <section className="ae-zone" aria-label="装配区">
+            <div className="ae-zone__head">
+              <div>
+                <h3>装配区 ({equippedActions.length}/{MAX_EQUIPPED})</h3>
+                <p>可在地图对应 Token 右键直接使用</p>
+              </div>
+            </div>
+            {equippedActions.length === 0 ? (
+              <div className="ae-zone__empty">暂未装配行动</div>
+            ) : (
+              <ul className="ae-action-list">
+                {equippedActions.map(action => {
+                  const range = actionPrimaryRange(action)
+                  return (
+                    <li key={action.id} className={`ae-action-item ${selectedId === action.id ? 'is-selected' : ''}`}>
+                      <button type="button" className="ae-action-item__main" onClick={() => setSelectedId(action.id)}>
+                        <span className="ae-action-item__name">{action.name}</span>
+                        <span className="ae-action-item__tags">
+                          {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
+                          {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
+                        </span>
+                      </button>
+                      <div className="ae-action-item__ops">
+                        <button type="button" onClick={() => toggleEquip(action.id, false)}>移回草稿</button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="ae-zone" aria-label="草稿区">
+            <div className="ae-zone__head">
+              <div>
+                <h3>草稿区 ({draftActions.length})</h3>
+                <p>备选领域卡与自定义行动库</p>
+              </div>
+            </div>
+            {draftActions.length === 0 ? (
+              <div className="ae-zone__empty">草稿区为空</div>
+            ) : (
+              <ul className="ae-action-list">
+                {draftActions.map(action => {
+                  const range = actionPrimaryRange(action)
+                  return (
+                    <li key={action.id} className={`ae-action-item ${selectedId === action.id ? 'is-selected' : ''}`}>
+                      <button type="button" className="ae-action-item__main" onClick={() => setSelectedId(action.id)}>
+                        <span className="ae-action-item__name">{action.name}</span>
+                        <span className="ae-action-item__tags">
+                          {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
+                          {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
+                        </span>
+                      </button>
+                      <div className="ae-action-item__ops">
+                        <button
+                          type="button"
+                          disabled={equippedActions.length >= MAX_EQUIPPED}
+                          title={equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '装配到地图快捷栏'}
+                          onClick={() => toggleEquip(action.id, true)}
+                        >
+                          装配
+                        </button>
+                        <button type="button" onClick={() => duplicateAction(action.id)}>复制</button>
+                        <button type="button" className="is-danger" onClick={() => deleteAction(action.id)}>删除</button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+        </aside>
+
+        {/* 中间栏：积木流程编辑器 */}
+        <section className="ae-center" aria-label="积木流程编辑">
+          {!selectedAction ? (
+            <div className="ae-empty-canvas">
+              <p>从左侧选择一个行动，或点击「+ 空白行动」/「从模板新建」开始编排。</p>
+            </div>
+          ) : (
+            <>
+              <div className="ae-meta-bar">
+                <label className="ae-field ae-field--grow">
+                  <span>行动名称</span>
+                  <input
+                    aria-label="行动名称"
+                    maxLength={48}
+                    value={selectedAction.name}
+                    onChange={e => updateSelected(a => ({ ...a, name: e.target.value }))}
+                  />
+                </label>
+                <label className="ae-field">
+                  <span>分组名称 (可选)</span>
+                  <input
+                    aria-label="分组名称"
+                    maxLength={32}
+                    placeholder="如 艾娃之书"
+                    value={selectedAction.groupName ?? ''}
+                    onChange={e => updateSelected(a => ({ ...a, groupName: e.target.value.trim() ? e.target.value : undefined }))}
+                  />
+                </label>
+                <label className="ae-field">
+                  <span>射程</span>
+                  <select
+                    aria-label="行动射程"
+                    value={selectedAction.range ?? ''}
+                    onChange={e => updateSelected(a => ({ ...a, range: (e.target.value || undefined) as ActionRange | undefined }))}
+                  >
+                    <option value="">自动/未指定</option>
+                    {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label className="ae-field">
+                  <span>分区</span>
+                  <button
+                    type="button"
+                    className={`ae-btn ${selectedAction.equipped ? 'ae-btn--equipped' : ''}`}
+                    disabled={!selectedAction.equipped && equippedActions.length >= MAX_EQUIPPED}
+                    onClick={() => toggleEquip(selectedAction.id, !selectedAction.equipped)}
+                  >
+                    {selectedAction.equipped ? '已装配 · 移回草稿' : '草稿 · 移入装配区'}
+                  </button>
+                </label>
+              </div>
+
+              <div className="ae-palette" aria-label="积木面板">
+                {(['blue', 'red', 'yellow', 'slate'] as const).map(cat => (
+                  <div key={cat} className="ae-palette__group">
+                    {BLOCK_CATALOG.filter(item => item.category === cat).map(item => (
+                      <button
+                        key={item.kind}
+                        type="button"
+                        className={`ae-palette-chip ae-palette-chip--${cat}`}
+                        onClick={() => updateSelected(a => ({ ...a, body: [...a.body, createDefaultBlock(item.kind)] }))}
+                      >
+                        + {item.label}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              <div className="ae-canvas-scroll">
+                <BlockListEditor
+                  blocks={selectedAction.body}
+                  depth={0}
+                  onChange={body => updateSelected(a => ({ ...a, body }))}
+                />
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* 右侧栏：实时中文规则卡 + 模拟试跑 */}
+        <aside className="ae-right" aria-label="规则预览与模拟试跑">
+          <div className="ae-card">
+            <div className="ae-card__head">
+              <h3>实时中文规则卡</h3>
+              {selectedAction && (
+                <span className={`ae-valid-pill ${validationError ? 'is-error' : 'is-ok'}`}>
+                  {validationError ? '校验异常' : '格式有效'}
+                </span>
+              )}
+            </div>
+            <div className="ae-card__body">
+              {!selectedAction ? (
+                <p className="ae-muted">未选择行动</p>
+              ) : (
+                <>
+                  {validationError && <p className="ae-error-box" role="alert">{validationError}</p>}
+                  {summaryLines.length === 0 ? (
+                    <p className="ae-muted">当前行动尚未添加积木步骤。</p>
+                  ) : (
+                    <ol className="ae-summary-list">
+                      {summaryLines.map((line, idx) => <li key={idx}>{line}</li>)}
+                    </ol>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="ae-card">
+            <div className="ae-card__head">
+              <h3>模拟试跑 (Dry-Run)</h3>
+            </div>
+            <div className="ae-card__body ae-dryrun">
+              <div className="ae-dryrun__inputs">
+                <label className="ae-field ae-field--num">
+                  <span>目标闪避/难度</span>
+                  <input type="number" min={0} max={99} value={mockDefense} onChange={e => setMockDefense(Number(e.target.value) || 0)} />
+                </label>
+                <label className="ae-field ae-field--num">
+                  <span>重伤阈值</span>
+                  <input type="number" min={1} max={99} value={mockMajor} onChange={e => setMockMajor(Number(e.target.value) || 1)} />
+                </label>
+                <label className="ae-field ae-field--num">
+                  <span>致命阈值</span>
+                  <input type="number" min={1} max={99} value={mockSevere} onChange={e => setMockSevere(Number(e.target.value) || 1)} />
+                </label>
+              </div>
+              <div className="ae-dryrun__statuses">
+                <span className="ae-dryrun__label">模拟目标状态：</span>
+                <div className="ae-check-row">
+                  {mockToggleOptions.map(p => (
+                    <label key={p.statusId} className="ae-check">
+                      <input
+                        type="checkbox"
+                        checked={mockStatusIds.includes(p.statusId)}
+                        onChange={e => setMockStatusIds(prev => e.target.checked ? [...prev, p.statusId] : prev.filter(id => id !== p.statusId))}
+                      />
+                      <span>{p.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ae-btn ae-btn--primary ae-dryrun__run"
+                disabled={!selectedAction || dryRunning}
+                onClick={() => void handleDryRun()}
+              >
+                {dryRunning ? '试跑中…' : '▶ 试跑一次'}
+              </button>
+              {dryError && <p className="ae-error-box" role="alert">{dryError}</p>}
+              {dryTrace && (
+                <ol className="ae-trace-list" aria-label="试跑结果步骤">
+                  {dryTrace.length === 0 ? (
+                    <li className="ae-muted">无执行步骤</li>
+                  ) : dryTrace.map((step, idx) => (
+                    <li key={`${step.blockId}-${idx}`}>
+                      <span className="ae-trace-step__num">{String(idx + 1).padStart(2, '0')}</span>
+                      <span className="ae-trace-step__text">{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* 导入 / 导出 JSON 覆层 */}
+      {jsonModalOpen && (
+        <div className="ae-json-overlay" role="dialog" aria-modal="true" aria-label="导入或导出行动 JSON">
+          <div className="ae-json-box">
+            <div className="ae-json-box__head">
+              <h3>导入 / 导出行动 JSON</h3>
+              <button type="button" className="ae-btn-sm" onClick={() => setJsonModalOpen(false)}>关闭</button>
+            </div>
+            <textarea
+              className="ae-json-textarea"
+              aria-label="行动包 JSON"
+              value={jsonText}
+              onChange={e => { setJsonText(e.target.value); setJsonError('') }}
+            />
+            {jsonError && <p className="ae-error-box" role="alert">{jsonError}</p>}
+            <div className="ae-json-box__actions">
+              <button
+                type="button"
+                className="ae-btn"
+                onClick={() => { void navigator.clipboard?.writeText(jsonText) }}
+              >
+                复制到剪贴板
+              </button>
+              <button type="button" className="ae-btn ae-btn--primary" onClick={handleImportJson}>
+                校验并导入覆盖
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </dialog>
+  )
+}

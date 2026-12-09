@@ -5,7 +5,7 @@ export function automationPresetPatch(index: number, automation: RoomAutomationS
   if (index === 1) return automation.enabled ? null : { enabled: true }
   if (index === 2) return {
     enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true,
-    mapCombatBinding: true, damagePromptOnHit: true,
+    mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true,
     playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true },
   }
   return null

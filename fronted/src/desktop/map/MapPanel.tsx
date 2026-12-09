@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
+import { BUILTIN_STATUS_PRESETS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorKey, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
+import { actionCostBadge, actionPrimaryRange, RANGE_LABELS } from '../actions/action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
 import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
@@ -10,8 +11,22 @@ import TokenIcon from './token-icons'
 import RangeControl from './RangeControl'
 import MiniMap from './MiniMap'
 import TokenStatusBars from './TokenStatusBars'
+import TokenStatusBadges from './TokenStatusBadges'
 import { animateMapWindow } from './map-window-animation'
 import './map.css'
+
+const RANGE_TO_INDEX: Partial<Record<ActionRange, number>> = {
+  melee: 1,
+  very_close: 2,
+  close: 3,
+  far: 4,
+  very_far: 4,
+}
+
+function tokenActorKey(token: MapToken): ActorKey | null {
+  if (!token.binding) return null
+  return token.binding.kind === 'character' ? `pc:${token.binding.characterName}` : `enemy:${token.binding.enemyId}`
+}
 
 const DEFAULT_VIEW = { x: 5, y: 10, zoom: 1 }
 const VIEW_WIDTH = 15
@@ -168,9 +183,13 @@ function TokenEditor({
   rangeIndex,
   onRangeChange,
   bindingEnabled,
+  actionEditorEnabled,
   isGm,
   canUnbind,
   enemyHand,
+  tokenStatuses,
+  onApplyStatus,
+  onRemoveStatus,
 }: {
   token: MapToken
   save(patch: { name?: string; labelColor?: string; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapToken['enemyStatus'] }): boolean
@@ -178,15 +197,22 @@ function TokenEditor({
   rangeIndex: number
   onRangeChange(index: number): void
   bindingEnabled: boolean
+  actionEditorEnabled: boolean
   isGm: boolean
   canUnbind: boolean
   enemyHand: EnemyHandCard[]
+  tokenStatuses: ActorStatus[]
+  onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
+  onRemoveStatus?: (status: ActorStatus) => void
 }) {
   const [name, setName] = useState(token.name)
   const [color, setColor] = useState(token.labelColor)
   const [bindingMenuOpen, setBindingMenuOpen] = useState(false)
   const [colorPopoverOpen, setColorPopoverOpen] = useState(false)
+  const [statusPopoverOpen, setStatusPopoverOpen] = useState(false)
+  const [customStatus, setCustomStatus] = useState('')
   const colorPopoverRef = useRef<HTMLDivElement>(null)
+  const actorKey = tokenActorKey(token)
   useEffect(() => {
     if (!colorPopoverOpen) return
     const dismiss = (event: PointerEvent) => {
@@ -273,6 +299,85 @@ function TokenEditor({
         </div>}
       </div>
       <div className="room-map-editor-actions">
+        {actionEditorEnabled && actorKey && (
+          <div className="room-map-token-statuses" aria-label="Token 状态">
+            {tokenStatuses.map(status => (
+              <span key={status.id} className={`room-map-status-pill room-map-status-pill--${status.polarity}`}>
+                <span>{status.label}{status.stacks > 1 ? ` ×${status.stacks}` : ''}</span>
+                {onRemoveStatus && <button type="button" aria-label={`移除 ${status.label}`} onClick={() => onRemoveStatus(status)}>×</button>}
+              </span>
+            ))}
+            {onApplyStatus && (
+              <span className="room-map-status-add-wrap">
+                <button type="button" className="room-map-btn-sm" onClick={() => setStatusPopoverOpen(open => !open)}>+ 状态</button>
+                {statusPopoverOpen && (
+                  <div className="room-map-status-popover" role="group" aria-label="施加 Token 状态">
+                    <div className="room-map-status-presets">
+                      {BUILTIN_STATUS_PRESETS.map(preset => (
+                        <button key={preset.statusId} type="button" onClick={() => {
+                          onApplyStatus({
+                            id: crypto.randomUUID(),
+                            actorKey,
+                            statusId: preset.statusId,
+                            label: preset.label,
+                            polarity: preset.polarity,
+                            stacks: 1,
+                            visibility: 'public',
+                            expiresOn: 'manual',
+                            effects: preset.effects.map(e => ({ ...e })),
+                          })
+                          setStatusPopoverOpen(false)
+                        }}>{preset.label}</button>
+                      ))}
+                    </div>
+                    <div className="room-map-status-custom">
+                      <input
+                        maxLength={24}
+                        placeholder="自定义标签"
+                        value={customStatus}
+                        onChange={e => setCustomStatus(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key !== 'Enter') return
+                          e.preventDefault()
+                          const trimmed = customStatus.trim()
+                          if (!trimmed) return
+                          onApplyStatus({
+                            id: crypto.randomUUID(),
+                            actorKey,
+                            statusId: `custom_${Date.now().toString(36)}`,
+                            label: trimmed,
+                            polarity: 'debuff',
+                            stacks: 1,
+                            visibility: 'public',
+                            expiresOn: 'manual',
+                          })
+                          setCustomStatus('')
+                          setStatusPopoverOpen(false)
+                        }}
+                      />
+                      <button type="button" className="room-map-btn-sm button--primary" onClick={() => {
+                        const trimmed = customStatus.trim()
+                        if (!trimmed) return
+                        onApplyStatus({
+                          id: crypto.randomUUID(),
+                          actorKey,
+                          statusId: `custom_${Date.now().toString(36)}`,
+                          label: trimmed,
+                          polarity: 'debuff',
+                          stacks: 1,
+                          visibility: 'public',
+                          expiresOn: 'manual',
+                        })
+                        setCustomStatus('')
+                        setStatusPopoverOpen(false)
+                      }}>加</button>
+                    </div>
+                  </div>
+                )}
+              </span>
+            )}
+          </div>
+        )}
         {bindingEnabled && (token.binding ? <span className="room-map-binding-pill"><span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
         <RangeControl value={rangeIndex} onChange={onRangeChange} />
         <button type="submit" className="button--primary room-map-btn-sm" disabled={!hasChanges}>
@@ -356,7 +461,13 @@ export default function MapPanel({
   myBoundCharacterName,
   enemyHand,
   characters,
+  characterActions = {},
+  statuses = [],
   onMapAttack,
+  onExecuteAction,
+  onOpenActionEditor,
+  onApplyStatus,
+  onRemoveStatus,
   combatToast,
 }: {
   map: RoomMap
@@ -369,7 +480,13 @@ export default function MapPanel({
   myBoundCharacterName?: string
   enemyHand: EnemyHandCard[]
   characters: CharacterSummary[]
+  characterActions?: Record<string, ActionScript[]>
+  statuses?: ActorStatus[]
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
+  onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[]) => Promise<void>
+  onOpenActionEditor?: (character: CharacterSummary) => void
+  onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
+  onRemoveStatus?: (status: ActorStatus) => void
   combatToast?: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -418,20 +535,56 @@ export default function MapPanel({
   const [isPanning, setIsPanning] = useState(false)
   const [hoverCell, setHoverCell] = useState<MapPoint | null>(null)
   const [hoverStrokeId, setHoverStrokeId] = useState<string | null>(null)
-  const [enemyContext, setEnemyContext] = useState<{ tokenId: string; x: number; y: number } | null>(null)
+  const [contextMenu, setContextMenu] = useState<
+    | { kind: 'enemy'; tokenId: string; x: number; y: number; closing: boolean }
+    | { kind: 'character'; tokenId: string; characterName: string; x: number; y: number; closing: boolean }
+    | null
+  >(null)
+  const contextCloseTimerRef = useRef<number | null>(null)
   const [aiming, setAiming] = useState<{ sourceId: string; enemyId: string; targetId: string | null; advantage: DiceModifierMode } | null>(null)
+  const [actionAiming, setActionAiming] = useState<{
+    sourceId: string
+    characterName: string
+    action: ActionScript
+    selectBlock: Extract<ActionBlock, { kind: 'select_targets' }>
+    targetIds: string[]
+  } | null>(null)
   const [aimPoint, setAimPoint] = useState<MapPoint | null>(null)
   const [attackBusy, setAttackBusy] = useState(false)
-  const enemyContextRef = useRef<HTMLDivElement>(null)
+  const contextMenuRef = useRef<HTMLDivElement>(null)
+
+  const dismissContextMenu = useCallback(() => {
+    setContextMenu(current => {
+      if (!current || current.closing) return current
+      if (contextCloseTimerRef.current !== null) window.clearTimeout(contextCloseTimerRef.current)
+      contextCloseTimerRef.current = window.setTimeout(() => {
+        contextCloseTimerRef.current = null
+        setContextMenu(null)
+      }, 140)
+      return { ...current, closing: true }
+    })
+  }, [])
+
+  const openContextMenu = useCallback((next: { kind: 'enemy'; tokenId: string; x: number; y: number } | { kind: 'character'; tokenId: string; characterName: string; x: number; y: number }) => {
+    if (contextCloseTimerRef.current !== null) {
+      window.clearTimeout(contextCloseTimerRef.current)
+      contextCloseTimerRef.current = null
+    }
+    setContextMenu({ ...next, closing: false })
+  }, [])
+
+  useEffect(() => () => {
+    if (contextCloseTimerRef.current !== null) window.clearTimeout(contextCloseTimerRef.current)
+  }, [])
 
   useEffect(() => {
-    if (!enemyContext) return
+    if (!contextMenu || contextMenu.closing) return
     const closeOutside = (event: PointerEvent) => {
-      if (enemyContextRef.current && !enemyContextRef.current.contains(event.target as Node)) setEnemyContext(null)
+      if (contextMenuRef.current && !contextMenuRef.current.contains(event.target as Node)) dismissContextMenu()
     }
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
-  }, [enemyContext])
+  }, [contextMenu, dismissContextMenu])
 
   const projected = useMemo(() => projectMap(map, pending), [map, pending])
   const miniBounds = miniMapBounds(projected.tokens.values())
@@ -453,16 +606,26 @@ export default function MapPanel({
     const inset = aimingTarget ? mapTokenSize(aimingTarget) / 2 + 0.06 : 0.36
     return distance > 0.5 ? [aimingEndpoint[0] - dx / distance * inset, aimingEndpoint[1] - dy / distance * inset] : aimingEndpoint
   })() : null
-  const activeRange = rangeIndex > 0 ? MAP_RANGES[rangeIndex - 1] : null
-  const rangeSource = selected ? {
-    ...selected,
-    x: dragged?.id === selected.id ? dragged.anchor[0] : selected.x,
-    y: dragged?.id === selected.id ? dragged.anchor[1] : selected.y,
+  const actionAimSource = actionAiming ? projected.tokens.get(actionAiming.sourceId) : undefined
+  const actionAimRangeIndex = actionAiming ? (RANGE_TO_INDEX[actionAiming.selectBlock.range] ?? 0) : 0
+  const effectiveRangeIndex = actionAiming ? actionAimRangeIndex : rangeIndex
+  const activeRange = effectiveRangeIndex > 0 ? MAP_RANGES[effectiveRangeIndex - 1] : null
+  const rangeToken = actionAiming ? actionAimSource : selected
+  const rangeSource = rangeToken ? {
+    ...rangeToken,
+    x: dragged?.id === rangeToken.id ? dragged.anchor[0] : rangeToken.x,
+    y: dragged?.id === rangeToken.id ? dragged.anchor[1] : rangeToken.y,
   } : null
   const rangeCenter: MapPoint | null = rangeSource ? [
     rangeSource.x + mapTokenSize(rangeSource) / 2,
     rangeSource.y + mapTokenSize(rangeSource) / 2,
   ] : null
+  const actionOutOfRange = Boolean(
+    actionAiming && actionAimSource && activeRange && actionAiming.targetIds.some(id => {
+      const t = projected.tokens.get(id)
+      return t ? !tokenTouchesRange(actionAimSource, activeRange.radius, t) : false
+    })
+  )
   const syncFailure = sync.getState().save === 'failed' ? sync.getState().reason : null
 
   useLayoutEffect(() => {
@@ -493,8 +656,9 @@ export default function MapPanel({
     setHoverCell(null)
     setHoverStrokeId(null)
     setAddMenuOpen(false)
-    setEnemyContext(null)
+    setContextMenu(null)
     setAiming(null)
+    setActionAiming(null)
     setMinimized(true)
   }
 
@@ -515,7 +679,7 @@ export default function MapPanel({
       el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (aiming || enemyContext)) { e.preventDefault(); setAiming(null); setEnemyContext(null); return }
+      if (e.key === 'Escape' && (aiming || actionAiming || contextMenu)) { e.preventDefault(); setAiming(null); setActionAiming(null); dismissContextMenu(); return }
       if (isInput(e.target)) return
 
       if (e.code === 'Space' && !e.repeat) {
@@ -539,7 +703,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, enemyContext])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu])
 
   useEffect(() => {
     if (minimized) return
@@ -579,7 +743,25 @@ export default function MapPanel({
       if (id && targetCharacter(projected.tokens.get(id))) setAiming(current => current ? { ...current, targetId: id } : null)
       return
     }
-    setEnemyContext(null)
+    if (actionAiming && event.button === 0) {
+      event.preventDefault()
+      const id = (event.target as Element).closest('[data-token-id]')?.getAttribute('data-token-id')
+      if (id && projected.tokens.has(id)) {
+        setActionAiming(current => {
+          if (!current) return null
+          const exists = current.targetIds.includes(id)
+          if (current.selectBlock.mode === 'single') {
+            return { ...current, targetIds: exists ? [] : [id] }
+          }
+          const maxCount = current.selectBlock.maxCount ?? 12
+          if (exists) return { ...current, targetIds: current.targetIds.filter(item => item !== id) }
+          if (current.targetIds.length >= maxCount) return current
+          return { ...current, targetIds: [...current.targetIds, id] }
+        })
+      }
+      return
+    }
+    dismissContextMenu()
     const isPan =
       event.button === 2 ||
       event.button === 1 ||
@@ -712,11 +894,13 @@ export default function MapPanel({
     if (!active || active.pointer !== event.pointerId) return
     gesture.current = null
 
-    if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId && automation.enabled && automation.mapCombatBinding && isGm) {
+    if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId && automation.enabled) {
       const token = projected.tokens.get(active.tokenId)
       const binding = token?.binding
-      if (binding?.kind === 'enemy' && enemyHand.some(card => card.instanceId === binding.enemyId)) {
-        setEnemyContext({ tokenId: active.tokenId, x: event.clientX, y: event.clientY })
+      if (binding?.kind === 'enemy' && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
+        openContextMenu({ kind: 'enemy', tokenId: active.tokenId, x: event.clientX, y: event.clientY })
+      } else if (binding?.kind === 'character' && automation.actionEditor && (isGm || binding.characterName === myBoundCharacterName)) {
+        openContextMenu({ kind: 'character', tokenId: active.tokenId, characterName: binding.characterName, x: event.clientX, y: event.clientY })
       }
     }
 
@@ -792,8 +976,8 @@ export default function MapPanel({
           <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
           <line x1="20" y1="19.4" x2="20" y2="20.6" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
 
-          {!minimized && rangeCenter && selected && activeRange && (
-            <RangeRings key={selected.id} center={rangeCenter} footprint={mapTokenSize(selected)} activeRange={activeRange} />
+          {!minimized && rangeCenter && rangeToken && activeRange && (
+            <RangeRings key={rangeToken.id} center={rangeCenter} footprint={mapTokenSize(rangeToken)} activeRange={activeRange} />
           )}
 
           {/* 笔迹层 */}
@@ -880,8 +1064,11 @@ export default function MapPanel({
                   )
                 )
                 const isSelected = !minimized && selectedId === token.id
-                const isAttackTarget = Boolean(aiming && targetCharacter(token))
+                const isAttackTarget = Boolean((aiming && targetCharacter(token)) || actionAiming)
+                const isActionSelected = Boolean(actionAiming?.targetIds.includes(token.id))
                 const inRange = !minimized && !isSelected && rangeSource !== null && activeRange !== null && tokenTouchesRange(rangeSource, activeRange.radius, token)
+                const actorKey = tokenActorKey(token)
+                const tokenStatuses = actorKey ? statuses.filter(s => s.actorKey === actorKey) : []
 
                 return (
                   <g
@@ -916,7 +1103,10 @@ export default function MapPanel({
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
                     {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
-                    {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id ? '#E6332A' : '#004BD6'} strokeWidth={aiming?.targetId === token.id ? '0.085' : '0.065'} pointerEvents="none" />}
+                    {!minimized && automation.enabled && automation.actionEditor && tokenStatuses.length > 0 && (
+                      <TokenStatusBadges token={token} statuses={tokenStatuses} />
+                    )}
+                    {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id || isActionSelected ? '#E6332A' : '#004BD6'} strokeWidth={aiming?.targetId === token.id || isActionSelected ? '0.085' : '0.065'} pointerEvents="none" />}
                     {inRange && activeRange && (
                       <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}
                         fill="none" stroke={activeRange.color} strokeWidth="0.065" pointerEvents="none" />
@@ -967,7 +1157,7 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
-        if (aiming || enemyContext) { setAiming(null); setEnemyContext(null); return }
+        if (aiming || actionAiming || contextMenu) { setAiming(null); setActionAiming(null); dismissContextMenu(); return }
         void closeMap()
       }}
     >
@@ -1164,12 +1354,125 @@ export default function MapPanel({
         {mapBoard}
       </div>
 
-      {enemyContext && <div ref={enemyContextRef} className="room-map-enemy-context" onContextMenu={event => event.preventDefault()} style={{ left: enemyContext.x, top: enemyContext.y }}><button type="button" onClick={() => {
-        const token = projected.tokens.get(enemyContext.tokenId)
-        const binding = token?.binding
-        if (binding?.kind === 'enemy') setAiming({ sourceId: token!.id, enemyId: binding.enemyId, targetId: null, advantage: 'normal' })
-        setEnemyContext(null)
-      }}>攻击</button></div>}
+      {contextMenu && (
+        <div
+          ref={contextMenuRef}
+          className={`room-map-context-menu ${contextMenu.kind === 'enemy' ? 'room-map-enemy-context' : 'room-map-player-context'} ${contextMenu.closing ? 'is-closing' : ''}`}
+          onContextMenu={event => event.preventDefault()}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+        >
+          {contextMenu.kind === 'enemy' ? (
+            <button type="button" onClick={() => {
+              const token = projected.tokens.get(contextMenu.tokenId)
+              const binding = token?.binding
+              if (binding?.kind === 'enemy') setAiming({ sourceId: token!.id, enemyId: binding.enemyId, targetId: null, advantage: 'normal' })
+              dismissContextMenu()
+            }}>攻击</button>
+          ) : (() => {
+            const character = characters.find(c => c.name === contextMenu.characterName)
+            const sourceToken = projected.tokens.get(contextMenu.tokenId)
+            const equipped = (characterActions[contextMenu.characterName] ?? []).filter(a => a.equipped)
+            const grouped = new Map<string, ActionScript[]>()
+            for (const act of equipped) {
+              const key = act.groupName?.trim() || ''
+              const list = grouped.get(key)
+              if (list) list.push(act)
+              else grouped.set(key, [act])
+            }
+            const startAction = (action: ActionScript) => {
+              dismissContextMenu()
+              if (!character || !sourceToken) return
+              const selectBlock = action.body.find((b): b is Extract<ActionBlock, { kind: 'select_targets' }> => b.kind === 'select_targets')
+              if (selectBlock && selectBlock.mode !== 'self') {
+                let preselected: string[] = []
+                if (selectBlock.mode === 'area_around_self') {
+                  const rIdx = RANGE_TO_INDEX[selectBlock.range] ?? 0
+                  const radius = rIdx > 0 ? MAP_RANGES[rIdx - 1].radius : 3
+                  preselected = [...projected.tokens.values()]
+                    .filter(t => t.id !== sourceToken.id && tokenTouchesRange(sourceToken, radius, t))
+                    .filter(t => selectBlock.faction === 'any' || (selectBlock.faction === 'enemy' ? t.binding?.kind === 'enemy' : t.binding?.kind === 'character'))
+                    .slice(0, selectBlock.maxCount ?? 12)
+                    .map(t => t.id)
+                }
+                setActionAiming({
+                  sourceId: sourceToken.id,
+                  characterName: character.name,
+                  action,
+                  selectBlock,
+                  targetIds: preselected,
+                })
+                return
+              }
+              if (onExecuteAction) {
+                setAttackBusy(true)
+                void onExecuteAction(character, sourceToken, action, []).finally(() => setAttackBusy(false))
+              }
+            }
+            return (
+              <>
+                <div className="room-map-context-menu__head">{contextMenu.characterName} · 装配区行动</div>
+                {equipped.length === 0 ? (
+                  <div className="room-map-context-menu__empty">装配区暂无行动</div>
+                ) : (
+                  [...grouped.entries()].map(([groupName, items]) => (
+                    <div key={groupName || '__default__'}>
+                      {groupName && <div className="room-map-context-menu__group">{groupName}</div>}
+                      {items.map(action => {
+                        const range = actionPrimaryRange(action)
+                        const cost = actionCostBadge(action)
+                        return (
+                          <button key={action.id} type="button" onClick={() => startAction(action)}>
+                            <span>{action.name}</span>
+                            <span className="room-map-context-menu__meta">
+                              {range && <span className="room-map-context-menu__pill">{RANGE_LABELS[range]}</span>}
+                              {cost && <span className="room-map-context-menu__pill">{cost}</span>}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ))
+                )}
+                {character && onOpenActionEditor && (
+                  <button
+                    type="button"
+                    className="room-map-context-menu__footer"
+                    onClick={() => { dismissContextMenu(); onOpenActionEditor(character) }}
+                  >
+                    {equipped.length === 0 ? '⚙ 打开行动编辑器…' : '⚙ 编辑行动…'}
+                  </button>
+                )}
+              </>
+            )
+          })()}
+        </div>
+      )}
+      {actionAiming && (
+        <div className="room-map-aim-bar" role="group" aria-label="行动目标选择">
+          <strong>
+            {actionAiming.characterName} · {actionAiming.action.name} → {actionAiming.targetIds.length > 0 ? actionAiming.targetIds.map(id => projected.tokens.get(id)?.name ?? id).join('、') : '点击地图 Token 选择目标'}
+          </strong>
+          {actionOutOfRange && <span className="room-map-aim-warning">部分目标超出建议射程（仍可执行）</span>}
+          <button
+            type="button"
+            className="room-map-aim-confirm"
+            disabled={!connected || attackBusy || actionAiming.targetIds.length === 0}
+            onClick={() => {
+              const character = characters.find(c => c.name === actionAiming.characterName)
+              const sourceToken = projected.tokens.get(actionAiming.sourceId)
+              const targets = actionAiming.targetIds.map(id => projected.tokens.get(id)).filter((t): t is MapToken => Boolean(t))
+              if (!character || !sourceToken || !onExecuteAction) return
+              setAttackBusy(true)
+              const act = actionAiming.action
+              setActionAiming(null)
+              void onExecuteAction(character, sourceToken, act, targets).finally(() => setAttackBusy(false))
+            }}
+          >
+            {attackBusy ? '执行中…' : '确认执行'}
+          </button>
+          <button type="button" onClick={() => setActionAiming(null)}>取消 (Esc)</button>
+        </div>
+      )}
       {aiming && <div className="room-map-aim-bar" role="group" aria-label="地图攻击">
         <strong>{enemyHand.find(card => card.instanceId === aiming.enemyId)?.name ?? '怪物'} → {targetCharacter(aimingTarget)?.name ?? '选择角色 Token'}</strong>
         {(['normal', 'advantage', 'disadvantage'] as const).map((mode, index) => <button key={mode} type="button" className={aiming.advantage === mode ? 'is-active' : ''} onClick={() => setAiming(current => current ? { ...current, advantage: mode } : null)}>{['常', '优', '劣'][index]}</button>)}
@@ -1193,9 +1496,16 @@ export default function MapPanel({
             save={patch => submit({ type: 'map.token.update', id: selected.id, patch })}
             remove={() => submit({ type: 'map.token.delete', id: selected.id })}
             bindingEnabled={automation.enabled && automation.mapCombatBinding}
+            actionEditorEnabled={automation.enabled && automation.actionEditor}
             isGm={isGm}
             canUnbind={isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName}
             enemyHand={enemyHand}
+            tokenStatuses={(() => {
+              const key = tokenActorKey(selected)
+              return key ? statuses.filter(s => s.actorKey === key) : []
+            })()}
+            onApplyStatus={onApplyStatus}
+            onRemoveStatus={onRemoveStatus}
           />
         </div>
       )}

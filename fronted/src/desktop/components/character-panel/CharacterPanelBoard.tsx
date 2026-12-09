@@ -1,12 +1,12 @@
 import { lazy, Suspense, useState } from 'react'
-import type { CharacterSummary, TrackResource } from '@dhgc/shared/desktop'
+import type { ActionScript, ActorStatus, CharacterSummary, TrackResource } from '@dhgc/shared/desktop'
 import CharacterSummaryCard from './CharacterSummaryCard'
 import NotesLoadingDialog from './NotesLoadingDialog'
 import { charactersOnPage, pageCount } from './pagination'
 
 const CharacterNotesDialog = lazy(() => import('./CharacterNotesDialog'))
 
-export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, memberNames = {}, onBindOwner }: {
+export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onActions, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, memberNames = {}, onBindOwner, actionEditorEnabled = false, characterActions = {}, statuses = [], onApplyStatus, onRemoveStatus }: {
   roomId: string
   characters: CharacterSummary[]
   page: number
@@ -18,6 +18,7 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
   onHope: (character: CharacterSummary, delta: 1 | -1) => void
   onMark: (character: CharacterSummary, resource: TrackResource, index: number, marked: boolean) => void
   onDetail: (character: CharacterSummary) => void
+  onActions?: (character: CharacterSummary) => void
   onDelete: (character: CharacterSummary) => void
   onAddIndicator: (character: CharacterSummary, name: string, value: number) => void
   onAdjustIndicator: (character: CharacterSummary, id: string, delta: 1 | -1) => void
@@ -28,6 +29,11 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
   isGm?: boolean
   memberNames?: Record<string, string>
   onBindOwner?: (character: CharacterSummary, playerId: string | null) => void
+  actionEditorEnabled?: boolean
+  characterActions?: Record<string, ActionScript[]>
+  statuses?: ActorStatus[]
+  onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
+  onRemoveStatus?: (status: ActorStatus) => void
 }) {
   const [deleteTarget, setDeleteTarget] = useState<CharacterSummary | null>(null)
   const [notesTarget, setNotesTarget] = useState<CharacterSummary | null>(null)
@@ -62,12 +68,18 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
             onHope={delta => onHope(character, delta)}
             onMark={(resource, index, marked) => onMark(character, resource, index, marked)}
             onDetail={() => onDetail(character)}
+            onActions={onActions ? () => onActions(character) : undefined}
             onNotes={() => setNotesTarget(character)}
             onDelete={() => setDeleteTarget(character)}
             onAddIndicator={(name, value) => onAddIndicator(character, name, value)}
             onAdjustIndicator={(id, delta) => onAdjustIndicator(character, id, delta)}
             onQuickRollStat={onQuickRollStat}
             binding={binding}
+            actionEditorEnabled={actionEditorEnabled}
+            equippedActionCount={(characterActions[character.name] ?? []).filter(action => action.equipped).length}
+            statuses={statuses.filter(status => status.actorKey === `pc:${character.name}`)}
+            onApplyStatus={onApplyStatus}
+            onRemoveStatus={onRemoveStatus}
           />
         )
       })}

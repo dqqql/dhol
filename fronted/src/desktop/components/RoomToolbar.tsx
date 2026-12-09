@@ -48,7 +48,7 @@ export default function RoomToolbar({
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [membersOpen])
-  const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll) + Number(automation.mapCombatBinding) + Number(automation.damagePromptOnHit)
+  const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll) + Number(automation.mapCombatBinding) + Number(automation.damagePromptOnHit) + Number(automation.actionEditor)
   async function share() {
     const link = buildRoomLink(window.location.href, inviteCode)
     setShareLink(link)

@@ -1,5 +1,14 @@
 import type { ReactNode } from 'react'
-import { professionFromSheet, type CharacterResources, type CharacterSheetJson } from '@dhgc/shared/desktop'
+import { professionFromSheet, summaryFromSheet, type CharacterAttribute, type CharacterResources, type CharacterSheetJson } from '@dhgc/shared/desktop'
+
+const SPELLCAST_LABELS: Record<CharacterAttribute, string> = {
+  agility: '敏捷',
+  strength: '力量',
+  finesse: '灵巧',
+  instinct: '本能',
+  presence: '风度',
+  knowledge: '知识',
+}
 
 type SheetRecord = Record<string, unknown>
 
@@ -316,7 +325,7 @@ function GoldInteractive({ gold: savedGold, initialGold, onChange, disabled }: {
 }
 
 // ===== MAIN COMPONENT =====
-export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources, onGoldChange, disabled = false }: { sheet: CharacterSheetJson; resources: CharacterResources; onGoldChange?: (index: number, marked: boolean) => void; disabled?: boolean }) {
+export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources, spellcastTrait: explicitSpellcastTrait, onGoldChange, disabled = false }: { sheet: CharacterSheetJson; resources: CharacterResources; spellcastTrait?: CharacterAttribute | null; onGoldChange?: (index: number, marked: boolean) => void; disabled?: boolean }) {
   const view = originalSheet.desktopView
   const sheet = view ? {
     ...originalSheet,
@@ -335,8 +344,12 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
   const community = scalar(sheet.communityRef && typeof sheet.communityRef === 'object' && 'name' in sheet.communityRef ? sheet.communityRef.name : sheet.community)
   const levelNum = scalar(sheet.level) ?? '1'
 
-  // 2. Proficiency & Experience
+  // 2. Proficiency, Spellcast Trait & Experience
   const profArray: boolean[] = Array.isArray(sheet.proficiency) ? sheet.proficiency.map(Boolean) : []
+  const resolvedSpellcast = explicitSpellcastTrait !== undefined
+    ? explicitSpellcastTrait
+    : (() => { try { return summaryFromSheet(originalSheet, resources, 1, 0).spellcastTrait ?? null } catch { return null } })()
+  const spellcastLabel = resolvedSpellcast ? SPELLCAST_LABELS[resolvedSpellcast] : '—'
   const experiences = list(sheet.experience)
   const expValues = list(sheet.experienceValues)
 
@@ -406,6 +419,10 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
                     )
                   })}
                 </div>
+              </div>
+              <div className="sheet-prof-row">
+                <span className="sheet-prof-title">施法属性</span>
+                <span className="sheet-spellcast-val">{spellcastLabel}</span>
               </div>
               <table className="sheet-exp-table">
                 <thead>

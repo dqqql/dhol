@@ -49,8 +49,9 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const toggle = (checked: boolean, onClick: () => void, label: string, disabled = false) => <button type="button" className={`automation-switch ${checked ? 'is-on' : ''}`} role="switch" aria-checked={checked} aria-label={label} disabled={!ready || disabled} onClick={onClick}><span /></button>
   const allSectionOptions = automation.enabled && OPTIONS.every(option => automation[option.key])
   const allMapOptions = automation.enabled && MAP_OPTIONS.every(option => automation[option.key]) && automation.playerTokenStatus.enabled && automation.enemyTokenStatus.enabled
-  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled
-  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions ? 2 : 1
+  const allActionOptions = automation.enabled && automation.actionEditor
+  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled && !automation.actionEditor
+  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
   const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation); if (patch) onChange(patch) }
   const sideLabels: Record<TokenStatusSide, string> = { top: '上', bottom: '下', left: '左', right: '右' }
@@ -123,6 +124,22 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
         {automation.enabled && automation.playerTokenStatus.enabled && resourceRows('playerTokenStatus')}
         <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>敌人 Token 旁边展示状态</strong></div>{toggle(automation.enemyTokenStatus.enabled, () => onChange({ enemyTokenStatus: { enabled: !automation.enemyTokenStatus.enabled } }), '敌人 Token 旁边展示状态', !automation.enabled)}</div>
         {automation.enabled && automation.enemyTokenStatus.enabled && resourceRows('enemyTokenStatus')}
+      </section>
+      <section className="automation-section" aria-labelledby="automation-action-title">
+        <div className="automation-section__head">
+          <h3 id="automation-action-title">03 / 行动编辑器</h3>
+          {toggle(allActionOptions, () => onChange(allActionOptions
+            ? { actionEditor: false }
+            : { enabled: true, actionEditor: true }), '启用行动编辑器全部选项')}
+        </div>
+        {!automation.enabled && <p className="automation-hint">需先开启总开关</p>}
+        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}>
+          <div>
+            <strong>启用行动编辑器</strong>
+            <p>开启后角色卡底部新增「行动」入口，可通过积木编辑器配置领域卡与自定义行动，并在地图右键已绑定角色 Token 使用装配区行动。</p>
+          </div>
+          {toggle(automation.actionEditor, () => onChange({ actionEditor: !automation.actionEditor }), '启用行动编辑器', !automation.enabled)}
+        </div>
       </section>
     </div>
   </dialog>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -20,6 +20,10 @@ import AimingArrowOverlay, { type Point2D } from './combat/AimingArrowOverlay'
 import { applyCriticalDamage, formatSignedModifier, parseDamageFormula, parseEvasionValue } from './combat/damage-formula'
 import { damageSeverity } from './combat/damage-severity'
 import CombatDamageModal from './combat/CombatDamageModal'
+import ActionEditorDialog from './actions/ActionEditorDialog'
+import ActionChoiceModal from './actions/ActionChoiceModal'
+import ReactionRollModal from './actions/ReactionRollModal'
+import { runActionScript, type ActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -79,10 +83,16 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const [combatToast, setCombatToast] = useState<CombatToastData | null>(null)
   const toastRef = useRef<HTMLDivElement>(null)
   const [damagePrompt, setDamagePrompt] = useState<CombatDamagePrompt | null>(null)
+  const [actionEditorName, setActionEditorName] = useState<string | null>(null)
+  const [actionChoice, setActionChoice] = useState<{ title: string; options: Array<{ id: string; label: string }>; resolve: (id: string) => void; reject: (err: Error) => void } | null>(null)
+  const [reactionPrompt, setReactionPrompt] = useState<ActionInteractionPrompt | null>(null)
+  const [awaitingInteractionId, setAwaitingInteractionId] = useState<string | null>(null)
 
   useEffect(() => sync.subscribeEvent(event => {
     if (event.type === 'combat.damagePrompted' && event.prompt.targetPlayerId === session.playerId) setDamagePrompt(event.prompt)
     if (event.type === 'combat.damageResolved') setDamagePrompt(current => current?.id === event.promptId ? null : current)
+    if (event.type === 'action.interactionPrompted' && event.interaction.targetPlayerId === session.playerId) setReactionPrompt(event.interaction)
+    if (event.type === 'action.interactionResolved') setReactionPrompt(current => current?.id === event.interactionId ? null : current)
   }), [sync, session.playerId])
 
   useEffect(() => {
@@ -698,18 +708,174 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     }
   }
 
+  function handleUndoActionResources(entries: ResourceUndoEntry[]) {
+    if (!room || !entries.length) return
+    for (const entry of entries) {
+      if (entry.name === 'room' && entry.resource === 'fear') {
+        const delta = entry.delta > 0 ? 1 : -1
+        for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'room.adjustFear', delta })
+        continue
+      }
+      const character = room.characters.find(c => c.name === entry.name)
+      if (!character) continue
+      if (entry.resource === 'hope') {
+        const delta = entry.delta > 0 ? 1 : -1
+        for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'character.adjustHope', name: character.name, generation: character.generation, delta })
+      } else if ((entry.resource === 'hp' || entry.resource === 'stress' || entry.resource === 'armor') && typeof entry.index === 'number') {
+        submit({ type: 'character.setMark', name: character.name, generation: character.generation, resource: entry.resource, index: entry.index, marked: entry.delta > 0 })
+      } else if (entry.resource.startsWith('indicator:')) {
+        const indName = entry.resource.slice('indicator:'.length)
+        const indicator = character.resources.indicators?.find(i => i.name === indName)
+        if (indicator) {
+          const delta = entry.delta > 0 ? 1 : -1
+          for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id: indicator.id, delta })
+        }
+      }
+    }
+    setCombatToast(null)
+  }
+
+  async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[]) {
+    const currentRoom = sync.getState().room
+    if (!currentRoom || !ready) return
+    const targets: ActionTarget[] = targetTokens.map(token => {
+      const binding = token.binding
+      if (binding?.kind === 'character') {
+        const c = currentRoom.characters.find(item => item.name === binding.characterName)
+        return {
+          name: c?.name ?? token.name,
+          actor: { kind: 'character', name: c?.name ?? binding.characterName, generation: c?.generation, tokenId: token.id },
+          defense: Number(c?.evasion) || 12,
+          thresholdMajor: Number(c?.minorThreshold) || 7,
+          thresholdSevere: Number(c?.majorThreshold) || 14,
+        }
+      }
+      if (binding?.kind === 'enemy') {
+        const e = enemyHand.find(item => item.instanceId === binding.enemyId)
+        return {
+          name: e?.name ?? binding.enemyName,
+          actor: { kind: 'enemy', instanceId: binding.enemyId, enemyName: e?.name ?? binding.enemyName, tokenId: token.id },
+          defense: e?.difficulty ?? 12,
+          thresholdMajor: e?.majorThreshold ?? 7,
+          thresholdSevere: e?.severeThreshold ?? 14,
+        }
+      }
+      return { name: token.name, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
+    })
+
+    const choose = (title: string, options: Array<{ id: string; label: string }>) =>
+      new Promise<string>((resolve, reject) => {
+        setActionChoice({ title, options, resolve, reject })
+      })
+
+    const awaitInteraction = (interactionId: string) =>
+      new Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>(resolve => {
+        setAwaitingInteractionId(interactionId)
+        let settled = false
+        const finish = (res: { outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }) => {
+          if (settled) return
+          settled = true
+          stop()
+          window.clearTimeout(timer)
+          setAwaitingInteractionId(curr => (curr === interactionId ? null : curr))
+          resolve(res)
+        }
+        const stop = sync.subscribeEvent(event => {
+          if (event.type === 'action.interactionResolved' && event.interactionId === interactionId) {
+            finish({ outcome: event.outcome, rollTotal: event.rollTotal })
+          }
+        })
+        const timer = window.setTimeout(() => finish({ outcome: 'ignore' }), 20_000)
+      })
+
+    try {
+      const result = await runActionScript({
+        mode: 'live',
+        script: action,
+        actor: { kind: 'character', name: character.name, generation: character.generation, tokenId: sourceToken.id },
+        room: currentRoom,
+        sync,
+        targets,
+        choose,
+        awaitInteraction,
+      })
+      const summary = result.trace.map(step => step.text).filter(Boolean).join(' · ') || '已执行'
+      addRoomLog(`${character.name} 使用「${action.name}」：${summary}`, '行动')
+      showToast({
+        id: crypto.randomUUID(),
+        enemyName: character.name,
+        targetName: targets.map(t => t.name).join('、') || action.name,
+        hitFormula: action.name,
+        hitTotal: 0,
+        evasion: null,
+        outcome: result.aborted ? 'miss' : 'hit',
+        actionSummary: result.aborted ? `行动中止：${summary}` : summary,
+        undoEntries: result.undo.length > 0 ? result.undo : undefined,
+      })
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === 'ACTION_CANCELLED') return
+      sync.ui.setNotice(cause instanceof Error ? cause.message : '行动执行失败')
+    }
+  }
+
+  async function handleReactionRoll(prompt: ActionInteractionPrompt) {
+    const targetChar = room?.characters.find(c => c.name === prompt.targetCharacterName)
+    const modifier = Number(targetChar?.attributes[prompt.trait]) || 0
+    const prevIds = new Set((sync.getState().room?.dice ?? []).map(item => item.id))
+    const reqId = sync.submit({
+      type: 'dice.roll',
+      payload: {
+        mode: 'dual',
+        reaction: true,
+        source_character_name: prompt.targetCharacterName,
+        modifier_mode: 'normal',
+        repeat: 1,
+        modifier,
+        dice: [],
+      },
+    })
+    try {
+      const record = await waitForServerDiceRecord(reqId, prevIds)
+      const total = record.results[0]?.total ?? 0
+      const outcome = total >= prompt.difficulty ? 'success' : 'fail'
+      submit({ type: 'action.resolveInteraction', interactionId: prompt.id, outcome, rollTotal: total })
+      setReactionPrompt(null)
+    } catch {
+      submit({ type: 'action.resolveInteraction', interactionId: prompt.id, outcome: 'ignore' })
+      setReactionPrompt(null)
+    }
+  }
+
   const toastContent = combatToast && <>
     <div className="combat-toast__body">
       <div className="combat-toast__title">
-        {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
-        {combatToast.outcome === 'crit' && ' · 自然20暴击！'}
-        {combatToast.outcome === 'hit' && ' · 命中！'}
-        {combatToast.outcome === 'miss' && ' · 未命中'}
-        {combatToast.outcome === 'unverified' && ' · 目标未填闪避'}
+        {combatToast.actionSummary ? (
+          <>
+            {combatToast.enemyName} · <b>{combatToast.hitFormula}</b>
+            {combatToast.targetName && combatToast.targetName !== combatToast.hitFormula ? ` ➔ ${combatToast.targetName}` : ''}
+          </>
+        ) : (
+          <>
+            {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
+            {combatToast.outcome === 'crit' && ' · 自然20暴击！'}
+            {combatToast.outcome === 'hit' && ' · 命中！'}
+            {combatToast.outcome === 'miss' && ' · 未命中'}
+            {combatToast.outcome === 'unverified' && ' · 目标未填闪避'}
+          </>
+        )}
       </div>
-      <div className="combat-toast__line">命中：{combatToast.hitFormula}{combatToast.evasion !== null ? ` vs 闪避 ${combatToast.evasion}` : ''}</div>
-      {combatToast.damageDetail && <div className="combat-toast__line">伤害：{combatToast.damageDetail}</div>}
+      {combatToast.actionSummary ? (
+        <div className="combat-toast__line">{combatToast.actionSummary}</div>
+      ) : (
+        <>
+          <div className="combat-toast__line">命中：{combatToast.hitFormula}{combatToast.evasion !== null ? ` vs 闪避 ${combatToast.evasion}` : ''}</div>
+          {combatToast.damageDetail && <div className="combat-toast__line">伤害：{combatToast.damageDetail}</div>}
+        </>
+      )}
     </div>
+    {combatToast.undoEntries && combatToast.undoEntries.length > 0 && (
+      <button type="button" className="combat-toast__close" onClick={() => handleUndoActionResources(combatToast.undoEntries!)}>撤销资源</button>
+    )}
     <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
   </>
 
@@ -819,16 +985,22 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
             onHope={handleHopeChange}
             onMark={mark}
             onDetail={character => void openDetail(character)}
+            onActions={character => setActionEditorName(character.name)}
             onDelete={remove}
             onAddIndicator={(character, name, value) => submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id: crypto.randomUUID(), indicatorName: name, value })}
             onAdjustIndicator={(character, id, delta) => submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id, delta })}
             onQuickRollStat={quickRollStat}
-            bindingEnabled={automation.enabled && (automation.mapCombatBinding || automation.damagePromptOnHit)}
+            bindingEnabled={automation.enabled && (automation.mapCombatBinding || automation.damagePromptOnHit || automation.actionEditor)}
             bindings={room.characterBindings}
             playerId={session.playerId}
             isGm={isGm}
             memberNames={memberNames}
             onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
+            actionEditorEnabled={automation.enabled && automation.actionEditor}
+            characterActions={room.characterActions}
+            statuses={room.statuses}
+            onApplyStatus={(status: Omit<ActorStatus, 'createdAt'>) => submit({ type: 'status.apply', status })}
+            onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
           />
 
           {/* 模块三：掷骰 (对称三栏：房间记录 + 掷骰操作 + 掷骰记录) */}
@@ -896,7 +1068,76 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       </>
     )}
 
-    {mapOpen && room?.map && <MapPanel map={room.map} sync={sync} pending={sync.pending()} connected={ready} onClose={() => setMapOpen(false)} automation={automation} isGm={isGm} myBoundCharacterName={myBoundCharacterName} enemyHand={enemyHand} characters={room.characters} onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)} combatToast={combatToast && <div className={`combat-toast is-${combatToast.outcome}`} role="status" aria-live="polite">{toastContent}</div>} />}
+    {mapOpen && room?.map && <MapPanel
+      map={room.map}
+      sync={sync}
+      pending={sync.pending()}
+      connected={ready}
+      onClose={() => setMapOpen(false)}
+      automation={automation}
+      isGm={isGm}
+      myBoundCharacterName={myBoundCharacterName}
+      enemyHand={enemyHand}
+      characters={room.characters}
+      characterActions={room.characterActions}
+      statuses={room.statuses}
+      onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)}
+      onExecuteAction={handleExecutePlayerAction}
+      onOpenActionEditor={character => setActionEditorName(character.name)}
+      onApplyStatus={(status: Omit<ActorStatus, 'createdAt'>) => submit({ type: 'status.apply', status })}
+      onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
+      combatToast={combatToast && <div className={`combat-toast is-${combatToast.outcome}`} role="status" aria-live="polite">{toastContent}</div>}
+    />}
+    {awaitingInteractionId && isGm && (
+      <div className="notice" role="status" style={{ position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 1200 }}>
+        <span>正在等待目标完成反应掷骰（20 秒超时）…</span>
+        <button type="button" onClick={() => submit({ type: 'action.resolveInteraction', interactionId: awaitingInteractionId, outcome: 'ignore' })}>GM 跳过</button>
+      </div>
+    )}
+    {actionChoice && (
+      <ActionChoiceModal
+        title={actionChoice.title}
+        options={actionChoice.options}
+        onSelect={id => {
+          const resolve = actionChoice.resolve
+          setActionChoice(null)
+          resolve(id)
+        }}
+        onCancel={() => {
+          const reject = actionChoice.reject
+          setActionChoice(null)
+          reject(new Error('ACTION_CANCELLED'))
+        }}
+      />
+    )}
+    {reactionPrompt && (
+      <ReactionRollModal
+        key={reactionPrompt.id}
+        prompt={reactionPrompt}
+        ready={ready}
+        mapOpen={mapOpen}
+        onRoll={() => handleReactionRoll(reactionPrompt)}
+        onIgnore={() => {
+          submit({ type: 'action.resolveInteraction', interactionId: reactionPrompt.id, outcome: 'ignore' })
+          setReactionPrompt(null)
+        }}
+      />
+    )}
+    {actionEditorName && room && (() => {
+      const targetChar = room.characters.find(c => c.name === actionEditorName)
+      if (!targetChar) return null
+      return (
+        <ActionEditorDialog
+          key={`${targetChar.name}:${targetChar.generation}`}
+          character={targetChar}
+          initialActions={room.characterActions?.[targetChar.name] ?? []}
+          room={room}
+          ready={ready}
+          onSave={actions => submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })}
+          onClose={() => setActionEditorName(null)}
+        />
+      )
+    })()}
     {damagePrompt && room?.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration) && <CombatDamageModal key={damagePrompt.id} prompt={damagePrompt} resources={room.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)!.resources} ready={ready} mapOpen={mapOpen} onResolve={(action, hpMarks, armorMarks) => {
       try {
         sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
@@ -924,6 +1165,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     {detail && detailState && (
       <CharacterDetailDialog
         name={detail.character.name}
+        spellcastTrait={liveDetail?.spellcastTrait ?? detail.character.spellcastTrait}
         state={detailState}
         ready={ready}
         onClose={closeDetail}

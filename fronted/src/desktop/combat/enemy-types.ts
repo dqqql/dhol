@@ -1,4 +1,5 @@
 import type { DiceModifierMode } from '@dhgc/shared/desktop'
+import type { ResourceUndoEntry } from '../actions/action-runner'
 
 export interface EnemyTemplate {
   id: string
@@ -42,6 +43,8 @@ export interface CombatToastData {
   damageFormula?: string
   damageTotal?: number
   damageDetail?: string
+  actionSummary?: string
+  undoEntries?: ResourceUndoEntry[]
 }
 
 export interface LightAbsorbFlight {
