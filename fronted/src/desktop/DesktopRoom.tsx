@@ -30,11 +30,11 @@ import {
 } from './combat/enemy-storage'
 import type { AttackRollAdvantage, CombatToastData, EnemyHandCard, EnemyTemplate, LightAbsorbFlight } from './combat/enemy-types'
 import { clearRoomBrowserState, loadLegacyCountdowns } from './room-browser-state'
-import { clearRoomOwnerKey, getRoomOwnerKey, saveRoomHistoryItem } from './room-history'
+import { clearRoomOwnerKey, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomHistoryItem, saveRoomOwnerKey } from './room-history'
 import './components/character-panel/character-panel.css'
 import './combat/combat.css'
 
-export default function DesktopRoom({ session, onLeave }: { session: DesktopSession; onLeave: () => void }) {
+export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { session: DesktopSession; onLeave: () => void; onSessionRefresh?: (next: DesktopSession) => void }) {
   const sync = useMemo(() => new RoomSync({
     roomId: session.roomId,
     actorId: session.playerId,
@@ -47,6 +47,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const dicePanelRef = useRef<HTMLElement>(null)
   const quickRollSequence = useRef(0)
   const legacyClocksQueued = useRef(false)
+  const ownerRecoveryAttempt = useRef<string | null>(null)
   const [diceTab, setDiceTab] = useState<DicePanelTab>('dual')
   const [reactionMode, setReactionMode] = useState(false)
   const [automationOpen, setAutomationOpen] = useState(false)
@@ -54,7 +55,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const ownerKey = getRoomOwnerKey(session.roomId)
+  const ownerKey = getRoomOwnerKey(session.roomId) ?? getRoomOwnerKeyByCode(session.inviteCode)
 
   // 本地轻量化战斗系统状态
   const combatTriggerRef = useRef<HTMLButtonElement>(null)
@@ -135,6 +136,32 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const ready = state.connection === 'ready'
   const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
   const isGm = Boolean(room && room.members[0]?.id === session.playerId)
+  const recoveryRoomId = room?.roomId
+  const recoveryInviteCode = room?.inviteCode
+  const recoveryCreatorId = room?.members[0]?.id
+  useEffect(() => {
+    if (!recoveryRoomId || !recoveryInviteCode || !recoveryCreatorId || isGm || !ownerKey || !onSessionRefresh) return
+    const attempt = `${recoveryRoomId}:${session.playerId}`
+    if (ownerRecoveryAttempt.current === attempt) return
+    ownerRecoveryAttempt.current = attempt
+    let active = true
+    void (async () => {
+      try {
+        const response = await fetch(`${apiBase()}/api/v2/rooms/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Room-Owner-Key': ownerKey },
+          body: JSON.stringify({ inviteCode: recoveryInviteCode, nickname: session.nickname }),
+        })
+        if (!response.ok) return
+        const data = await response.json() as { session: DesktopSession }
+        if (active && data.session?.playerId === recoveryCreatorId) {
+          saveRoomOwnerKey(recoveryRoomId, ownerKey, recoveryInviteCode)
+          onSessionRefresh(data.session)
+        }
+      } catch { /* keep the current session if recovery is unavailable */ }
+    })()
+    return () => { active = false }
+  }, [recoveryRoomId, recoveryInviteCode, recoveryCreatorId, isGm, ownerKey, onSessionRefresh, session.playerId, session.nickname])
   const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
   const memberNames = useMemo(() => Object.fromEntries((room?.members ?? []).map(member => [member.id, member.nickname])), [room?.members])
   useEffect(() => {
@@ -273,7 +300,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
 
   function leaveDeletedRoom() {
     try { clearRoomBrowserState(localStorage, session.roomId) } catch { /* storage may be unavailable */ }
-    clearRoomOwnerKey(session.roomId)
+    clearRoomOwnerKey(session.roomId, session.inviteCode)
     onLeave()
   }
 

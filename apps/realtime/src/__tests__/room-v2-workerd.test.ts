@@ -84,6 +84,48 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 }
 
 describe('Room V2 workerd integration', () => {
+  it('restores the creator identity only for a verified owner key and restores GM commands', async () => {
+    const created = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms', {
+      method: 'POST', body: JSON.stringify({ nickname: '甲', room_name: '重返房间' }),
+    }), env)
+    expect(created?.status).toBe(200)
+    const original = await created!.json() as { ownerKey: string; session: { playerId: string; inviteCode: string }; room: { roomId: string } }
+    const join = async (ownerKey?: string) => {
+      const response = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms/join', {
+        method: 'POST', headers: ownerKey ? { 'X-Room-Owner-Key': ownerKey } : {},
+        body: JSON.stringify({ inviteCode: original.session.inviteCode, nickname: '改名后的甲' }),
+      }), env)
+      expect(response?.status).toBe(200)
+      return response!.json() as Promise<{ session: { playerId: string; nickname: string }; room: { members: Array<{ id: string }> } }>
+    }
+    const unverified = await join()
+    const wrong = await join('b'.repeat(64))
+    expect(unverified.session.playerId).not.toBe(original.session.playerId)
+    expect(wrong.session.playerId).not.toBe(original.session.playerId)
+    const verified = await join(original.ownerKey)
+    expect(verified.session.playerId).toBe(original.session.playerId)
+    expect(verified.room.members[0].id).toBe(original.session.playerId)
+
+    const stub = env.ROOMS_V2.getByName(original.session.inviteCode)
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      expect(db.meta()?.players[0].nickname).toBe('改名后的甲')
+      const sheet = { ruleSetId: 'daggerheart' as const, name: '阿岚', hope: 2, hp: [false], stress: [false], armorBoxes: [false], cards: [] }
+      const resources = { hope: 2, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
+      db.saveCharacter(sheet.name, 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+      const commands = new RoomV2Commands(db, () => undefined)
+      const target = 'target-player'
+      await commands.mutate(target, '乙', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'claim-rejoin', name: sheet.name, generation: 1, playerId: target })
+      await commands.mutate(verified.session.playerId, verified.session.nickname, { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable-rejoin', patch: { enabled: true, damagePromptOnHit: true } })
+      const prompt = { id: 'rejoin-prompt', targetCharacterName: sheet.name, targetCharacterGeneration: 1, targetPlayerId: target, attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 9, damageDetail: '9', severity: 'major' as const, suggestedHp: 2 as const }
+      await expect(commands.mutate(unverified.session.playerId, unverified.session.nickname, { type: 'character.bindOwner', protocolVersion: 2, requestId: 'denied-unbind', name: sheet.name, generation: 1, playerId: null })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+      await expect(commands.mutate(unverified.session.playerId, unverified.session.nickname, { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'denied-prompt', prompt })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+      await commands.mutate(verified.session.playerId, verified.session.nickname, { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'allowed-prompt', prompt })
+      expect(db.damagePrompt(prompt.id)).not.toBeNull()
+      await commands.mutate(verified.session.playerId, verified.session.nickname, { type: 'character.bindOwner', protocolVersion: 2, requestId: 'allowed-unbind', name: sheet.name, generation: 1, playerId: null })
+      expect(db.snapshot(verified.session.playerId, [])?.room.characterBindings).toEqual({})
+    })
+  })
   it('migrates legacy metadata and persists default-off automation with atomic settings changes', async () => {
     const { stub } = await createRoom('WRKAUT')
     await runInDurableObject(stub, async (_, state) => {

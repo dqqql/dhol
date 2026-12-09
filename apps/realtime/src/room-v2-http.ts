@@ -77,7 +77,8 @@ async function join(request: Request, env: RoomV2Env): Promise<Response> {
   const inviteCode = text(input.invite_code ?? input.inviteCode, 6).toUpperCase()
   const nickname = text(input.nickname, 24)
   if (!/^[A-Z0-9]{6}$/.test(inviteCode) || !nickname) return response({ code: 'VALIDATION_ERROR' }, 400)
-  const result = await stub(env, inviteCode).fetch(internal('/internal/v2/join', { method: 'POST', body: JSON.stringify({ playerId: crypto.randomUUID(), nickname }) }))
+  const ownerKey = request.headers.get('X-Room-Owner-Key') ?? ''
+  const result = await stub(env, inviteCode).fetch(internal('/internal/v2/join', { method: 'POST', body: JSON.stringify({ playerId: crypto.randomUUID(), nickname, ...(/^[a-f0-9]{64}$/.test(ownerKey) ? { ownerKey } : {}) }) }))
   if (!result.ok) return result
   const payload = await result.json() as { room: RoomV2Model; player: { id: string; nickname: string } }
   return sessionResponse(request, env, payload.room, payload.player)

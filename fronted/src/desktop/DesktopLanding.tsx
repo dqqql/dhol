@@ -1,9 +1,9 @@
 import LandingAnnouncements from './LandingAnnouncements'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { apiBase, type DesktopSession } from './desktop-api'
-import { getSavedNickname, saveSavedNickname, getRoomHistory, removeRoomHistoryItem, saveRoomHistoryItem, saveRoomOwnerKey, type HistoryRoomItem } from './room-history'
+import { getSavedNickname, saveSavedNickname, getRoomHistory, removeRoomHistoryItem, saveRoomHistoryItem, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomOwnerKey, type HistoryRoomItem } from './room-history'
 
-interface SessionResponse { session: DesktopSession; room: { roomId: string; name?: string }; ownerKey?: string; code?: string }
+interface SessionResponse { session: DesktopSession; room: { roomId: string; inviteCode: string; name?: string; members?: Array<{ id: string }> }; ownerKey?: string; code?: string }
 const errors: Record<string, string> = {
   ROOM_NOT_FOUND: '找不到这个房间。',
   ROOM_EXPIRED: '房间已过期。',
@@ -70,19 +70,36 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
     setBusy(true)
     setError('')
     try {
-      const response = await fetch(`${apiBase()}${path}`, {
+      const joining = path === '/api/v2/rooms/join'
+      const joinBody = body as { invite_code?: string; inviteCode?: string }
+      const savedCodeKey = joining ? getRoomOwnerKeyByCode((joinBody.invite_code ?? joinBody.inviteCode ?? '').trim().toUpperCase()) : null
+      const send = (ownerKey?: string) => fetch(`${apiBase()}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(ownerKey ? { 'X-Room-Owner-Key': ownerKey } : {}) },
         body: JSON.stringify(body)
       })
-      const result = await response.json() as SessionResponse
+      const response = await send(savedCodeKey ?? undefined)
+      let result = await response.json() as SessionResponse
       if (!response.ok) throw new Error(errors[result.code ?? ''] ?? '无法进入房间，请检查输入后重试。')
+
+      if (joining && !savedCodeKey && result.room?.roomId && result.session.playerId !== result.room.members?.[0]?.id) {
+        const legacyKey = getRoomOwnerKey(result.room.roomId)
+        if (legacyKey) {
+          const restored = await send(legacyKey)
+          const restoredResult = await restored.json() as SessionResponse
+          if (!restored.ok) throw new Error(errors[restoredResult.code ?? ''] ?? '无法进入房间，请检查输入后重试。')
+          if (restoredResult.session.playerId === restoredResult.room.members?.[0]?.id) {
+            saveRoomOwnerKey(restoredResult.room.roomId, legacyKey, restoredResult.session.inviteCode)
+            result = restoredResult
+          }
+        }
+      }
 
       const currentNickname = nickname.trim() || result.session.nickname
       const targetName = (result.room as { name?: string })?.name || roomName.trim() || '未命名房间'
       saveSavedNickname(currentNickname)
       saveRoomHistoryItem(currentNickname, result.session.inviteCode, targetName)
-      if (result.ownerKey) saveRoomOwnerKey(result.session.roomId, result.ownerKey)
+      if (result.ownerKey) saveRoomOwnerKey(result.session.roomId, result.ownerKey, result.session.inviteCode)
 
       onEnter(result.session)
     } catch (cause) {
