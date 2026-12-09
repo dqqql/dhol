@@ -73,13 +73,18 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       return json({ room: this.snapshot('', [])!.room, player: input.meta.players[0] })
     }
     if (url.pathname === '/internal/v2/join' && request.method === 'POST') {
-      const input = await request.json() as { playerId: string; nickname: string }
+      const input = await request.json() as { playerId: string; nickname: string; ownerKey?: string }
       const meta = this.db.meta()
       if (!meta) return json({ code: 'ROOM_NOT_FOUND' }, 404)
       // Keep only the creator in persisted room metadata. Previous joins remain valid
       // through their signed sessions, while repeat joins no longer grow the room record.
-      if (meta.players.length > 1) this.db.updateMeta({ ...meta, players: meta.players.slice(0, 1) })
-      return json({ room: this.snapshot('', [])!.room, player: { id: input.playerId, nickname: input.nickname } })
+      const isOwner = Boolean(meta.ownerKeyHash && input.ownerKey && /^[a-f0-9]{64}$/.test(input.ownerKey) &&
+        await roomOwnerKeyHash(input.ownerKey) === meta.ownerKeyHash && meta.players[0])
+      const player = isOwner ? { id: meta.players[0].id, nickname: input.nickname } : { id: input.playerId, nickname: input.nickname }
+      if (meta.players.length > 1 || (isOwner && meta.players[0].nickname !== input.nickname)) {
+        this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]] })
+      }
+      return json({ room: this.snapshot('', [])!.room, player })
     }
     if (url.pathname === '/internal/v2/replace' && request.method === 'POST') {
       const meta = this.db.meta()

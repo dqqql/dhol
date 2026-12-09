@@ -6,6 +6,7 @@ import {
   removeRoomHistoryItem,
   saveSavedNickname,
   getRoomOwnerKey,
+  getRoomOwnerKeyByCode,
   saveRoomOwnerKey,
   clearRoomOwnerKey,
 } from '../desktop/room-history'
@@ -42,13 +43,24 @@ describe('room history & nickname persistence', () => {
   it('keeps the room owner key separate from public history and clears it after deletion', () => {
     const storage = new MemoryStorage()
     const key = 'a'.repeat(64)
-    saveRoomOwnerKey('room-1', key, storage)
+    saveRoomOwnerKey('room-1', key, ' abc123 ', storage)
     saveRoomHistoryItem('甲', 'ABC123', '测试', storage)
     expect(getRoomOwnerKey('room-1', storage)).toBe(key)
+    expect(getRoomOwnerKeyByCode('ABC123', storage)).toBe(key)
+    expect(getRoomOwnerKeyByCode(' abc123 ', storage)).toBe(key)
     expect(getRoomOwnerKey('room-2', storage)).toBeNull()
     expect(JSON.stringify(getRoomHistory('甲', storage))).not.toContain(key)
-    clearRoomOwnerKey('room-1', storage)
+    clearRoomOwnerKey('room-1', 'abc123', storage)
     expect(getRoomOwnerKey('room-1', storage)).toBeNull()
+    expect(getRoomOwnerKeyByCode('ABC123', storage)).toBeNull()
+  })
+  it('does not store or return invalid owner keys', () => {
+    const storage = new MemoryStorage()
+    saveRoomOwnerKey('room-1', 'invalid', 'ABC123', storage)
+    expect(getRoomOwnerKey('room-1', storage)).toBeNull()
+    expect(getRoomOwnerKeyByCode('ABC123', storage)).toBeNull()
+    storage.setItem('dhol:desktop:v2:owner-code:ABC123', 'invalid')
+    expect(getRoomOwnerKeyByCode('ABC123', storage)).toBeNull()
   })
   it('saves and reads nickname from storage', () => {
     const storage = new MemoryStorage()

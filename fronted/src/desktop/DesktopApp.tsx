@@ -36,6 +36,6 @@ export default function DesktopApp() {
     setSession(null)
   }
   return session
-    ? <DesktopRoom key={`${session.roomId}:${session.playerId}`} session={session} onLeave={leave} />
+    ? <DesktopRoom key={`${session.roomId}:${session.playerId}`} session={session} onLeave={leave} onSessionRefresh={enter} />
     : <DesktopLanding onEnter={enter} initialInviteCode={targetRoom ?? ''} />
 }
