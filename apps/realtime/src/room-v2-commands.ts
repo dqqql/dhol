@@ -1,4 +1,4 @@
-import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, fitMapToken, characterNameKey, isAutomationEnabledForRoom, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -221,7 +221,10 @@ export class RoomV2Commands {
         return { event: { type: 'character.resourcesChanged', requestId, seq, name: command.name, generation: command.generation, resources }, write: () => this.db.saveResources(command.name, resources) }
       }
       const meta = this.db.metaRow()!
+      const metaObj = JSON.parse(meta.room_json) as { inviteCode?: string; players?: Array<{ id: string }> }
+      const gateOpen = isAutomationEnabledForRoom(metaObj.inviteCode)
       if (command.type === 'character.bindOwner') {
+        if (!gateOpen) throw new CommandFailure('INVALID_COMMAND', '当前房间未开启自动化灰度功能')
         const header = this.db.characterHeader(command.name)
         if (!header || header.generation !== command.generation) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，旧修改未应用')
         const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
@@ -231,7 +234,7 @@ export class RoomV2Commands {
           if (currentOwner === actor) return { event: null, write: () => undefined }
         } else {
           if (!currentOwner) return { event: null, write: () => undefined }
-          const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
+          const creator = metaObj.players?.[0]?.id
           if (currentOwner !== actor && creator !== actor) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
         }
         const next = { ...bindings }
@@ -240,7 +243,8 @@ export class RoomV2Commands {
         return { event: { type: 'character.ownerChanged', requestId, seq, name: header.name, playerId: command.playerId, bindings: next }, write: () => this.db.saveCharacterBindings?.(next) }
       }
       if (command.type === 'combat.sendDamagePrompt') {
-        const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
+        if (!gateOpen) throw new CommandFailure('INVALID_COMMAND', '当前房间未开启自动化灰度功能')
+        const creator = metaObj.players?.[0]?.id
         const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
         const header = this.db.characterHeader(command.prompt.targetCharacterName)
         const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
@@ -249,6 +253,7 @@ export class RoomV2Commands {
         return { event: { type: 'combat.damagePrompted', requestId, seq, prompt }, write: () => this.db.saveDamagePrompt?.(prompt) }
       }
       if (command.type === 'combat.resolveDamagePrompt') {
+        if (!gateOpen) throw new CommandFailure('INVALID_COMMAND', '当前房间未开启自动化灰度功能')
         const stored = this.db.damagePrompt?.(command.promptId)
         if (!stored || stored.resolved || stored.prompt.targetPlayerId !== actor || stored.prompt.targetCharacterName !== command.characterName || stored.prompt.targetCharacterGeneration !== command.generation) throw new CommandFailure('INVALID_COMMAND', '伤害提醒已失效')
         if (command.action === 'ignore') {
@@ -271,6 +276,7 @@ export class RoomV2Commands {
         return { event: { type: 'combat.damageResolved', requestId, seq, promptId: command.promptId, characterName: header.name, generation: header.generation, action: command.action, hpMarked: hp.marked, armorMarked: armor.marked, resources }, write: () => { this.db.saveResources(header.name, resources); this.db.resolveDamagePrompt?.(command.promptId) } }
       }
       if (command.type === 'room.updateAutomation') {
+        if (!gateOpen) throw new CommandFailure('INVALID_COMMAND', '当前房间未开启自动化灰度功能')
         const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
         const automation = mergeRoomAutomation(previous, command.patch)
         if (JSON.stringify(previous) === JSON.stringify(automation)) return { event: null, write: () => undefined }
@@ -312,7 +318,7 @@ export class RoomV2Commands {
         ...(rolled.request.source_character_name ? { source_character_name: rolled.request.source_character_name } : {}),
       }
       const event: Extract<RoomEvent, { type: 'dice.rolled' }> = { type: 'dice.rolled', requestId, seq, roll }
-      const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
+      const automation = gateOpen ? normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null) : DEFAULT_ROOM_AUTOMATION
       let saveHope: (() => void) | undefined
       if (automation.enabled && roll.mode === 'dual' && !roll.reaction) {
         const outcome = roll.results[0]?.outcome

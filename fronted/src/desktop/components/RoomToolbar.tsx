@@ -9,7 +9,7 @@ export default function RoomToolbar({
   activeCount,
   xCardNode,
   automation = DEFAULT_ROOM_AUTOMATION,
-  onAutomation = () => undefined,
+  onAutomation,
   onExport,
   onLeave,
   onDelete,
@@ -61,7 +61,9 @@ export default function RoomToolbar({
     </div>
     <div className="room-toolbar__actions">
       {xCardNode}
-      <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>
+      {onAutomation && (
+        <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>
+      )}
       <div className="room-share">
         <button type="button" className="button button--ghost" aria-expanded={Boolean(shareLink)} onClick={() => void share()}>分享链接</button>
         {shareLink && <div className="room-share__popover" role="group" aria-label="房间分享链接">

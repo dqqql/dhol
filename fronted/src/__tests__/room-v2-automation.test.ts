@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { normalizeRoomAutomation, type CharacterResources, type CombatDamagePrompt, type DiceRollRecord } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, isAutomationEnabledForRoom, normalizeRoomAutomation, type CharacterResources, type CombatDamagePrompt, type DiceRollRecord } from '@dhgc/shared/desktop'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import { applyRoomEvent } from '../desktop/state/room-store'
 import DicePanel from '../desktop/components/DicePanel'
@@ -25,8 +25,33 @@ describe('room automation event projection', () => {
     const automated: DiceRollRecord = { ...record, id: 'automated', reaction: false, automation_effects: [{ type: 'fear', delta: 1, value: 2 }] }
     const automatedHtml = renderToStaticMarkup(createElement(DicePanel, { ...props, dice: [automated], reactionMode: false }))
     expect(automatedHtml).not.toContain('自动 +1 恐惧')
-    expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onExport: () => undefined, onLeave: () => undefined }))).toContain('automation-entry__count">2</span>')
+    expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onAutomation: () => undefined, onExport: () => undefined, onLeave: () => undefined }))).toContain('automation-entry__count">2</span>')
+    expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onExport: () => undefined, onLeave: () => undefined }))).not.toContain('自动化')
     expect(renderToStaticMarkup(createElement(DicePanel, { ...props, automation: normalizeRoomAutomation(), reactionMode: false }))).not.toContain('反应掷骰 · 已开启')
+  })
+
+  it('hides automation entry and features outside beta room BDG666', () => {
+    expect(isAutomationEnabledForRoom('ABC123')).toBe(false)
+    expect(isAutomationEnabledForRoom('BDG666')).toBe(true)
+    const gatedOff = isAutomationEnabledForRoom('ABC123')
+      ? normalizeRoomAutomation({ enabled: true, reactionRollToggle: true })
+      : DEFAULT_ROOM_AUTOMATION
+    expect(gatedOff).toEqual(DEFAULT_ROOM_AUTOMATION)
+    expect(renderToStaticMarkup(createElement(RoomToolbar, {
+      roomName: '普通房间',
+      inviteCode: 'ABC123',
+      status: 'ready',
+      automation: gatedOff,
+      onAutomation: undefined,
+      onExport: () => undefined,
+      onLeave: () => undefined,
+    }))).not.toContain('automation-entry')
+    const diceHtml = renderToStaticMarkup(createElement(DicePanel, {
+      dice: [], ready: true, pending: false, activeTab: 'dual',
+      onActiveTabChange: () => undefined, onRoll: () => undefined, onClear: () => undefined,
+      automation: gatedOff, reactionMode: false,
+    }))
+    expect(diceHtml).not.toContain('反应掷骰')
   })
   it('renders the three preset positions and the section-wide switch', () => {
     const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))

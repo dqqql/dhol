@@ -50,6 +50,11 @@ export const TOKEN_STATUS_SIDES: readonly TokenStatusSide[] = ['top', 'bottom', 
 export interface TokenResourceSlotConfig { enabled: boolean; side: TokenStatusSide }
 export interface PlayerTokenStatusConfig { enabled: boolean; hope: TokenResourceSlotConfig; armor: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; hp: TokenResourceSlotConfig }
 export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; visibleToPlayers: boolean }
+export const AUTOMATION_BETA_INVITE_CODE = 'BDG666' as const
+export function isAutomationEnabledForRoom(inviteCode?: string | null): boolean {
+  return inviteCode?.trim().toUpperCase() === AUTOMATION_BETA_INVITE_CODE
+}
+
 export interface RoomAutomationSettings {
   enabled: boolean
   reactionRollToggle: boolean

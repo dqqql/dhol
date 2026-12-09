@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
-import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
+import { AUTOMATION_BETA_INVITE_CODE, DEFAULT_ROOM_AUTOMATION, isAutomationEnabledForRoom, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
 
 describe('v2 protocol', () => {
   it('validates owner binding and damage prompt commands', () => {
@@ -73,5 +73,15 @@ describe('v2 protocol', () => {
       { ...base, type: 'clock.adjust', delta: 2 },
       { ...base, type: 'clock.reset', id: '../bad' },
     ]) expect(() => parseMutationCommand(command)).toThrow('INVALID_COMMAND')
+  })
+
+  it('gates automation strictly to the BDG666 beta invite code', () => {
+    expect(AUTOMATION_BETA_INVITE_CODE).toBe('BDG666')
+    expect(isAutomationEnabledForRoom('BDG666')).toBe(true)
+    expect(isAutomationEnabledForRoom(' bdg666 ')).toBe(true)
+    expect(isAutomationEnabledForRoom('ABC123')).toBe(false)
+    expect(isAutomationEnabledForRoom('')).toBe(false)
+    expect(isAutomationEnabledForRoom(null)).toBe(false)
+    expect(isAutomationEnabledForRoom(undefined)).toBe(false)
   })
 })

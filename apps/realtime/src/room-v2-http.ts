@@ -1,4 +1,4 @@
-import { normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateCharacterDelivery, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomV2Model } from '@dhgc/shared/desktop'
+import { AUTOMATION_BETA_INVITE_CODE, isAutomationEnabledForRoom, normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateCharacterDelivery, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomV2Model } from '@dhgc/shared/desktop'
 import { roomV2RateLimited } from './character-ingest'
 import { signRoomV2Session } from './room-v2-session'
 import { newRoomOwnerKey, roomOwnerKeyHash } from './room-owner-key'
@@ -52,8 +52,9 @@ async function create(request: Request, env: RoomV2Env): Promise<Response> {
   const name = text(input.room_name ?? input.name, 60) || 'Untitled Room'
   const nickname = text(input.nickname, 24)
   if (!nickname || input.room_type !== undefined) return response({ code: 'VALIDATION_ERROR' }, 400)
+  const betaInvite = isAutomationEnabledForRoom(name)
   for (let attempt = 0; attempt < 8; attempt++) {
-    const inviteCode = code()
+    const inviteCode = betaInvite ? AUTOMATION_BETA_INVITE_CODE : code()
     const player = { id: crypto.randomUUID(), nickname }
     const ownerKey = newRoomOwnerKey()
     const meta: StoredMeta = {
@@ -62,7 +63,10 @@ async function create(request: Request, env: RoomV2Env): Promise<Response> {
       ownerKeyHash: await roomOwnerKeyHash(ownerKey),
     }
     const result = await stub(env, inviteCode).fetch(internal('/internal/v2/create', { method: 'POST', body: JSON.stringify(meta) }))
-    if (result.status === 409) continue
+    if (result.status === 409) {
+      if (betaInvite) return response({ code: 'ROOM_EXISTS', message: '测试房间 BDG666 已存在，请直接用邀请码 BDG666 加入' }, 409)
+      continue
+    }
     if (!result.ok) return result
     const payload = await result.json() as { room: RoomV2Model; player: { id: string; nickname: string } }
     return sessionResponse(request, env, payload.room, payload.player, ownerKey)

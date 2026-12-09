@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, isAutomationEnabledForRoom, normalizeRoomAutomation, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -133,10 +133,17 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
   const ui = useSyncExternalStore(sync.ui.subscribe, sync.ui.getState)
   const room = state.room
   const ready = state.connection === 'ready'
-  const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
+  const automationGateOpen = isAutomationEnabledForRoom(room?.inviteCode)
+  const automation = useMemo(
+    () => automationGateOpen ? normalizeRoomAutomation(room?.automation) : DEFAULT_ROOM_AUTOMATION,
+    [automationGateOpen, room?.automation],
+  )
   const isGm = Boolean(room && room.members[0]?.id === session.playerId)
   const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
   const memberNames = useMemo(() => Object.fromEntries((room?.members ?? []).map(member => [member.id, member.nickname])), [room?.members])
+  useEffect(() => {
+    if (!automationGateOpen) setAutomationOpen(false)
+  }, [automationGateOpen])
   useEffect(() => {
     if (!automation.enabled || !automation.reactionRollToggle) setReactionMode(false)
   }, [automation.enabled, automation.reactionRollToggle])
@@ -709,7 +716,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
         activeCount={room?.members.filter(m => m.online).length}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
         automation={automation}
-        onAutomation={() => setAutomationOpen(true)}
+        onAutomation={automationGateOpen ? () => setAutomationOpen(true) : undefined}
         onExport={() => sync.ui.setDialog('backup')}
         onLeave={onLeave}
         onDelete={room?.members[0]?.nickname === session.nickname && (ownerKey || room.members[0]?.id === session.playerId) ? () => { setDeleteError(''); setDeleteOpen(true) } : undefined}
@@ -869,7 +876,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     )}
 
     {mapOpen && room?.map && <MapPanel map={room.map} sync={sync} pending={sync.pending()} connected={ready} onClose={() => setMapOpen(false)} automation={automation} isGm={isGm} myBoundCharacterName={myBoundCharacterName} enemyHand={enemyHand} characters={room.characters} onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)} />}
-    {damagePrompt && room?.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration) && <CombatDamageModal key={damagePrompt.id} prompt={damagePrompt} resources={room.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)!.resources} ready={ready} mapOpen={mapOpen} onResolve={(action, hpMarks, armorMarks) => {
+    {automationGateOpen && damagePrompt && room?.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration) && <CombatDamageModal key={damagePrompt.id} prompt={damagePrompt} resources={room.characters.find(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)!.resources} ready={ready} mapOpen={mapOpen} onResolve={(action, hpMarks, armorMarks) => {
       try {
         sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
         setDamagePrompt(null)
@@ -907,7 +914,7 @@ export default function DesktopRoom({ session, onLeave }: { session: DesktopSess
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
-    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
+    {automationGateOpen && automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">
