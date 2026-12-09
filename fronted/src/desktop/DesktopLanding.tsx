@@ -7,7 +7,6 @@ interface SessionResponse { session: DesktopSession; room: { roomId: string; nam
 const errors: Record<string, string> = {
   ROOM_NOT_FOUND: '找不到这个房间。',
   ROOM_EXPIRED: '房间已过期。',
-  ROOM_EXISTS: '测试房间 BDG666 已存在，请直接用邀请码 BDG666 加入。',
   RATE_LIMITED: '操作太频繁，请稍后重试。',
   INVALID_BACKUP: '备份文件无效或不是新版房间备份。'
 }

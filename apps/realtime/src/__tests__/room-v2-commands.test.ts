@@ -3,7 +3,7 @@ import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-
 import { roomActionText } from '../room-v2-log'
 import type { CombatDamagePrompt, RoomEvent } from '@dhgc/shared/desktop'
 
-function fixture(randomInt?: (max: number) => number, inviteCode = 'BDG666') {
+function fixture(randomInt?: (max: number) => number) {
   let seq = 0
   let fear = 3
   let automation_json: string | null = null
@@ -16,7 +16,7 @@ function fixture(randomInt?: (max: number) => number, inviteCode = 'BDG666') {
   const events: RoomEvent[] = []
   const db: CommandStorage = {
     receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-    metaRow: () => ({ room_json: JSON.stringify({ inviteCode, players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }), seq, fear, xcard_json: null, automation_json, character_bindings_json: JSON.stringify(bindings) }),
+    metaRow: () => ({ room_json: JSON.stringify({ inviteCode: 'ABC123', players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }), seq, fear, xcard_json: null, automation_json, character_bindings_json: JSON.stringify(bindings) }),
     characterHeader: () => null, resources: () => null, nextPosition: () => 0,
     transaction: callback => { if (failNext) { failNext = false; throw new Error('disk failed') } return callback() },
     advance: (next, nextFear, _xCard, automation) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation) },
@@ -32,7 +32,7 @@ function fixture(randomInt?: (max: number) => number, inviteCode = 'BDG666') {
     clocks: () => [...clocks.values()], clock: id => clocks.get(id) ?? null,
     saveClock: clock => { clocks.set(clock.id, clock) }, deleteClock: id => { clocks.delete(id) },
   }
-  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, setAutomationJson: (value: string | null) => { automation_json = value }, state: () => ({ seq, fear, bindings, automation_json, receipts: receipts.size }) }
+  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, bindings, automation_json, receipts: receipts.size }) }
 }
 
 describe('Room V2 command commits', () => {
@@ -54,32 +54,6 @@ describe('Room V2 command commits', () => {
     expect(room.state().bindings).toEqual({})
   })
 
-  it('rejects automation mutations and skips automatic Fear/Hope outside room BDG666', async () => {
-    let die = 0
-    const room = fixture(() => die++ % 2 === 0 ? 0 : 11, 'ABC123')
-    let resources = { hope: 1, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
-    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
-    room.db.resources = name => name === '阿岚' ? resources : null
-    room.db.saveResources = (_name, next) => { resources = next }
-
-    await expect(room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'gate-auto', patch: { enabled: true } })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-    await expect(room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'gate-bind', name: '阿岚', generation: 1, playerId: 'player-a' })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'gate-send', prompt: { id: 'p1', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major', suggestedHp: 2 } })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-    await expect(room.commands.mutate('player-a', '甲', { type: 'combat.resolveDamagePrompt', protocolVersion: 2, requestId: 'gate-resolve', promptId: 'p1', characterName: '阿岚', generation: 1, action: 'ignore', hpMarks: 0, armorMarks: 0 })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-
-    room.setAutomationJson(JSON.stringify({ enabled: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true }))
-    const rollFear = await room.commands.mutate('a', '甲', { type: 'dice.roll', protocolVersion: 2, requestId: 'roll-fear', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [], source_character_name: '阿岚' } })
-    expect(rollFear.event?.type === 'dice.rolled' && rollFear.event.fear).toBeUndefined()
-    expect(rollFear.event?.type === 'dice.rolled' && rollFear.event.roll.automation_effects).toBeUndefined()
-    expect(room.state().fear).toBe(3)
-
-    // Hope die 12, Fear die 1
-    die = 1
-    const rollHope = await room.commands.mutate('a', '甲', { type: 'dice.roll', protocolVersion: 2, requestId: 'roll-hope', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [], source_character_name: '阿岚' } })
-    expect(rollHope.event?.type === 'dice.rolled' && rollHope.event.characterResources).toBeUndefined()
-    expect(resources.hope).toBe(1)
-  })
-
   it('treats unbinding an unclaimed character as a no-op without an event', async () => {
     const room = fixture()
     room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
@@ -88,32 +62,6 @@ describe('Room V2 command commits', () => {
     expect(result.event).toBeNull()
     expect(room.state().seq).toBe(0)
     expect(room.state().bindings).toEqual({})
-  })
-
-  it('rejects automation mutations and skips automatic Fear/Hope outside room BDG666', async () => {
-    let die = 0
-    const room = fixture(() => die++ % 2 === 0 ? 0 : 11, 'ABC123')
-    let resources = { hope: 1, hopeMax: 3, hp: [false], stress: [false], armor: [false] }
-    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
-    room.db.resources = name => name === '阿岚' ? resources : null
-    room.db.saveResources = (_name, next) => { resources = next }
-
-    await expect(room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'gate-auto', patch: { enabled: true } })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-    await expect(room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'gate-bind', name: '阿岚', generation: 1, playerId: 'player-a' })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'gate-send', prompt: { id: 'p1', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major', suggestedHp: 2 } })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-    await expect(room.commands.mutate('player-a', '甲', { type: 'combat.resolveDamagePrompt', protocolVersion: 2, requestId: 'gate-resolve', promptId: 'p1', characterName: '阿岚', generation: 1, action: 'ignore', hpMarks: 0, armorMarks: 0 })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: '当前房间未开启自动化灰度功能' })
-
-    room.setAutomationJson(JSON.stringify({ enabled: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true }))
-    const rollFear = await room.commands.mutate('a', '甲', { type: 'dice.roll', protocolVersion: 2, requestId: 'roll-fear', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [], source_character_name: '阿岚' } })
-    expect(rollFear.event?.type === 'dice.rolled' && rollFear.event.fear).toBeUndefined()
-    expect(rollFear.event?.type === 'dice.rolled' && rollFear.event.roll.automation_effects).toBeUndefined()
-    expect(room.state().fear).toBe(3)
-
-    // Hope die 12, Fear die 1
-    die = 1
-    const rollHope = await room.commands.mutate('a', '甲', { type: 'dice.roll', protocolVersion: 2, requestId: 'roll-hope', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [], source_character_name: '阿岚' } })
-    expect(rollHope.event?.type === 'dice.rolled' && rollHope.event.characterResources).toBeUndefined()
-    expect(resources.hope).toBe(1)
   })
 
   it('resolves damage prompts once with atomic HP and Armor marks or ignore', async () => {
