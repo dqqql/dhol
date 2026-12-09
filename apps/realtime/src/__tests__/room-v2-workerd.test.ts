@@ -21,8 +21,8 @@ function meta(inviteCode: string): StoredMeta {
   }
 }
 
-async function createRoom(stubName: string, inviteCode = stubName) {
-  const stub = env.ROOMS_V2.getByName(stubName)
+async function createRoom(inviteCode: string) {
+  const stub = env.ROOMS_V2.getByName(inviteCode)
   const room = meta(inviteCode)
   const response = await stub.fetch(new Request('https://room-v2.internal/internal/v2/create', { method: 'POST', body: JSON.stringify(room) }))
   expect(response.status).toBe(200)
@@ -85,7 +85,7 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 
 describe('Room V2 workerd integration', () => {
   it('migrates legacy metadata and persists default-off automation with atomic settings changes', async () => {
-    const { stub } = await createRoom('WRKAUT', 'BDG666')
+    const { stub } = await createRoom('WRKAUT')
     await runInDurableObject(stub, async (_, state) => {
       const sql = state.storage.sql
       const previous = sql.exec<{ room_json: string; seq: number; fear: number; xcard_json: string | null }>('SELECT room_json, seq, fear, xcard_json FROM panel_v2_meta WHERE id = 1').one()
@@ -104,7 +104,7 @@ describe('Room V2 workerd integration', () => {
     })
   })
   it('persists owner bindings and rolls back damage marks with an uncommitted receipt', async () => {
-    const { stub } = await createRoom('WRKPH2', 'BDG666')
+    const { stub } = await createRoom('WRKPH2')
     await runInDurableObject(stub, async (_, state) => {
       const db = new RoomV2Storage(state.storage)
       const sheet = { ruleSetId: 'daggerheart' as const, name: '阿岚', hope: 2, hp: [false, false, false], stress: [false], armorBoxes: [false], cards: [] }
@@ -147,7 +147,7 @@ describe('Room V2 workerd integration', () => {
     })
   })
   it('clears stale character bindings when restoring a backup', async () => {
-    const { stub } = await createRoom('WRKRSTB', 'BDG666')
+    const { stub } = await createRoom('WRKRSTB')
     await runInDurableObject(stub, async (_, state) => {
       const db = new RoomV2Storage(state.storage)
       const commands = new RoomV2Commands(db, () => undefined)
@@ -163,7 +163,7 @@ describe('Room V2 workerd integration', () => {
     })
   })
   it('commits automatic Fear and Hope with rolls in SQLite and skips reaction retries', async () => {
-    const { stub } = await createRoom('WRKAU2', 'BDG666')
+    const { stub } = await createRoom('WRKAU2')
     await runInDurableObject(stub, async (_, state) => {
       const db = new RoomV2Storage(state.storage)
       const sheet = { ruleSetId: 'daggerheart' as const, name: '阿岚', hope: 2, hp: [false], stress: [false], armorBoxes: [false], cards: [] }
@@ -678,32 +678,5 @@ describe('Room V2 workerd integration', () => {
       method: 'DELETE', headers: { Authorization: `Bearer ${joinPayload.session.token}`, 'X-Room-Owner-Key': payload.ownerKey },
     }), env)
     expect(removed?.status).toBe(200)
-  })
-
-  it('assigns invite code BDG666 when creating room BDG666 and rejects duplicate creation', async () => {
-    const created = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nickname: '甲', room_name: 'BDG666' }),
-    }), env)
-    expect(created?.status).toBe(200)
-    const payload = await created!.json() as { session: { inviteCode: string }; room: { inviteCode: string } }
-    expect(payload.session.inviteCode).toBe('BDG666')
-    expect(payload.room.inviteCode).toBe('BDG666')
-
-    const duplicate = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nickname: '乙', room_name: ' bdg666 ' }),
-    }), env)
-    expect(duplicate?.status).toBe(409)
-    expect(await duplicate?.json()).toMatchObject({ code: 'ROOM_EXISTS' })
-  })
-
-  it('blocks automation commands in non-BDG666 rooms', async () => {
-    const { stub } = await createRoom('WRKGATE')
-    await runInDurableObject(stub, async (_, state) => {
-      const db = new RoomV2Storage(state.storage)
-      const commands = new RoomV2Commands(db, () => undefined)
-      await expect(commands.mutate('player-a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'gate', patch: { enabled: true } })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
-    })
   })
 })
