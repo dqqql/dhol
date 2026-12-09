@@ -135,12 +135,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const room = state.room
   const ready = state.connection === 'ready'
   const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
-  const isGm = Boolean(room && room.members[0]?.id === session.playerId)
+  const currentGmId = room?.gmId ?? room?.members[0]?.id ?? null
+  const isGm = Boolean(currentGmId && currentGmId === session.playerId)
+  useEffect(() => { if (!isGm) setAutomationOpen(false) }, [isGm])
   const recoveryRoomId = room?.roomId
   const recoveryInviteCode = room?.inviteCode
   const recoveryCreatorId = room?.members[0]?.id
   useEffect(() => {
-    if (!recoveryRoomId || !recoveryInviteCode || !recoveryCreatorId || isGm || !ownerKey || !onSessionRefresh) return
+    if (!recoveryRoomId || !recoveryInviteCode || !recoveryCreatorId || isGm || !ownerKey || !onSessionRefresh || (room?.gmId && room.gmId !== recoveryCreatorId)) return
     const attempt = `${recoveryRoomId}:${session.playerId}`
     if (ownerRecoveryAttempt.current === attempt) return
     ownerRecoveryAttempt.current = attempt
@@ -161,7 +163,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       } catch { /* keep the current session if recovery is unavailable */ }
     })()
     return () => { active = false }
-  }, [recoveryRoomId, recoveryInviteCode, recoveryCreatorId, isGm, ownerKey, onSessionRefresh, session.playerId, session.nickname])
+  }, [recoveryRoomId, recoveryInviteCode, recoveryCreatorId, room?.gmId, isGm, ownerKey, onSessionRefresh, session.playerId, session.nickname])
   const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
   const memberNames = useMemo(() => Object.fromEntries((room?.members ?? []).map(member => [member.id, member.nickname])), [room?.members])
   useEffect(() => {
@@ -729,12 +731,16 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         inviteCode={session.inviteCode}
         status={state.connection}
         activeCount={room?.members.filter(m => m.online).length}
+        members={room?.members ?? []}
+        currentPlayerId={session.playerId}
+        gmId={currentGmId}
+        onSetGm={targetPlayerId => submit({ type: 'room.setGm', targetPlayerId })}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
         automation={automation}
-        onAutomation={() => setAutomationOpen(true)}
+        onAutomation={isGm ? () => setAutomationOpen(true) : undefined}
         onExport={() => sync.ui.setDialog('backup')}
         onLeave={onLeave}
-        onDelete={room?.members[0]?.nickname === session.nickname && (ownerKey || room.members[0]?.id === session.playerId) ? () => { setDeleteError(''); setDeleteOpen(true) } : undefined}
+        onDelete={isGm || (room?.members[0]?.nickname === session.nickname && Boolean(ownerKey)) ? () => { setDeleteError(''); setDeleteOpen(true) } : undefined}
       />
     </div>
 

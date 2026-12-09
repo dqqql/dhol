@@ -22,6 +22,7 @@ export function roomActionText(command: MutationCommand, event: RoomEvent, delet
     }
     case 'room.fearChanged': return `恐惧点 → ${event.fear.value}`
     case 'room.automationChanged': return `更新自动化设置${event.automation.enabled ? '（已启用）' : '（已暂停）'}`
+    case 'room.gmChanged': return 'GM 权限已更新'
     case 'xcard.changed': return event.xCard.active ? 'X卡已激活（战局暂停）' : 'X卡已解除'
     case 'clock.changed': return `${command.type === 'clock.create' ? '新建' : command.type === 'clock.reset' ? '重置' : '调整'}倒计时【${event.clock.name}】${event.clock.value}/${event.clock.max}${event.clock.value === event.clock.max ? '，已满格触发！' : ''}`
     case 'clock.deleted': return `已删除倒计时【${deletedClockName ?? event.id}】`

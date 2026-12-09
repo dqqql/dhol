@@ -33,6 +33,7 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
 export type RoomCommand = MutationEnvelope & (
   | { type: 'room.adjustFear'; delta: 1 | -1 }
   | { type: 'room.updateAutomation'; patch: RoomAutomationPatch }
+  | { type: 'room.setGm'; targetPlayerId: string }
   | { type: 'character.bindOwner'; name: string; generation: number; playerId: string | null }
   | { type: 'combat.sendDamagePrompt'; prompt: Omit<CombatDamagePrompt, 'createdAt'> }
   | { type: 'combat.resolveDamagePrompt'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarks: number; armorMarks: number }
@@ -65,6 +66,7 @@ export type RoomEvent = EventBase & (
   | { type: 'combat.damageResolved'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarked: number; armorMarked: number; resources?: CharacterResources }
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
+  | { type: 'room.gmChanged'; gmId: string }
   | { type: 'dice.rolled'; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources } }
   | { type: 'dice.historyCleared' }
   | { type: 'room.logAppended'; entry: RoomLogEntry }
@@ -106,6 +108,9 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       break
     case 'room.clearLog':
       return { type: command.type, protocolVersion: 2, requestId: command.requestId }
+    case 'room.setGm':
+      if (typeof command.targetPlayerId === 'string' && /^[\w-]{1,128}$/.test(command.targetPlayerId)) return { type: command.type, protocolVersion: 2, requestId: command.requestId, targetPlayerId: command.targetPlayerId }
+      break
     case 'room.updateAutomation': {
       const patch = command.patch
       const keys = ['enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll', 'mapCombatBinding', 'damagePromptOnHit']

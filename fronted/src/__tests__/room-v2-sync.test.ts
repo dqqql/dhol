@@ -19,6 +19,15 @@ function harness(roomId = 'room-fixture') {
 }
 
 describe('Room V2 sync', () => {
+  it('projects a GM transfer and confirms the authoritative event', () => {
+    const { sync } = harness()
+    const requestId = sync.submit({ type: 'room.setGm', targetPlayerId: 'player-b' })
+    expect(sync.getState().room?.gmId).toBe('player-b')
+    sync.receive({ type: 'room.gmChanged', seq: 1, requestId, gmId: 'player-b' })
+    expect(sync.getConfirmed()?.gmId).toBe('player-b')
+    expect(sync.pending()).toHaveLength(0)
+    sync.destroy()
+  })
   it('projects automation changes immediately and accepts the confirmed event', () => {
     const { sync } = harness()
     const requestId = sync.submit({ type: 'room.updateAutomation', patch: { enabled: true, autoFearOnFearRoll: true } })

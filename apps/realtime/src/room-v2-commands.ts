@@ -1,5 +1,5 @@
 import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
-import { RoomV2Storage } from './room-v2-storage'
+import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
 import type { MapChange, MapOperation, MutationEnvelope } from '@dhgc/shared/desktop'
@@ -11,12 +11,13 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterBindings' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt'>>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterBindings' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') }
 
 export interface RoomV2CommandOptions {
+  onlineMembers?: () => Map<string, string>
   now?: () => number
   randomInt?: (max: number) => number
   hash?: (value: unknown) => Promise<string>
@@ -221,6 +222,20 @@ export class RoomV2Commands {
         return { event: { type: 'character.resourcesChanged', requestId, seq, name: command.name, generation: command.generation, resources }, write: () => this.db.saveResources(command.name, resources) }
       }
       const meta = this.db.metaRow()!
+      const currentGmId = () => effectiveGmId(JSON.parse(meta.room_json) as StoredMeta)
+      if (command.type === 'room.setGm') {
+        const roomMeta = JSON.parse(meta.room_json) as StoredMeta
+        const gmId = effectiveGmId(roomMeta)
+        const online = this.options.onlineMembers?.()
+        if (online && !online.has(command.targetPlayerId)) throw new CommandFailure('INVALID_COMMAND', '目标成员当前不在线')
+        const isCurrentGm = Boolean(gmId && actor === gmId)
+        const gmOnline = Boolean(gmId && (online ? online.has(gmId) : true))
+        if (!isCurrentGm && (gmOnline || command.targetPlayerId !== actor)) throw new CommandFailure('INVALID_COMMAND', '仅当前 GM 可转交权限')
+        if (command.targetPlayerId === gmId) return { event: null, write: () => undefined }
+        if (!this.db.updateMeta) throw new CommandFailure('PERSISTENCE_FAILED', 'GM 设置无法保存')
+        const nextMeta = { ...roomMeta, gmId: command.targetPlayerId, gmNickname: online?.get(command.targetPlayerId) ?? (command.targetPlayerId === actor ? nickname : roomMeta.gmNickname) }
+        return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId }, write: () => this.db.updateMeta!(nextMeta) }
+      }
       if (command.type === 'character.bindOwner') {
         const header = this.db.characterHeader(command.name)
         if (!header || header.generation !== command.generation) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，旧修改未应用')
@@ -231,8 +246,7 @@ export class RoomV2Commands {
           if (currentOwner === actor) return { event: null, write: () => undefined }
         } else {
           if (!currentOwner) return { event: null, write: () => undefined }
-          const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
-          if (currentOwner !== actor && creator !== actor) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
+          if (currentOwner !== actor && actor !== currentGmId()) throw new CommandFailure('INVALID_COMMAND', '无权解绑该角色')
         }
         const next = { ...bindings }
         if (command.playerId === null) delete next[header.name]
@@ -240,11 +254,10 @@ export class RoomV2Commands {
         return { event: { type: 'character.ownerChanged', requestId, seq, name: header.name, playerId: command.playerId, bindings: next }, write: () => this.db.saveCharacterBindings?.(next) }
       }
       if (command.type === 'combat.sendDamagePrompt') {
-        const creator = (JSON.parse(meta.room_json) as { players?: Array<{ id: string }> }).players?.[0]?.id
         const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
         const header = this.db.characterHeader(command.prompt.targetCharacterName)
         const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
-        if (actor !== creator || !automation.enabled || !automation.damagePromptOnHit || !header || header.generation !== command.prompt.targetCharacterGeneration || bindings[header.name] !== command.prompt.targetPlayerId || this.db.damagePrompt?.(command.prompt.id)) throw new CommandFailure('INVALID_COMMAND', '伤害提醒不可发送')
+        if (!currentGmId() || actor !== currentGmId() || !automation.enabled || !automation.damagePromptOnHit || !header || header.generation !== command.prompt.targetCharacterGeneration || bindings[header.name] !== command.prompt.targetPlayerId || this.db.damagePrompt?.(command.prompt.id)) throw new CommandFailure('INVALID_COMMAND', '伤害提醒不可发送')
         const prompt = { ...command.prompt, createdAt: new Date().toISOString() }
         return { event: { type: 'combat.damagePrompted', requestId, seq, prompt }, write: () => this.db.saveDamagePrompt?.(prompt) }
       }
@@ -271,6 +284,7 @@ export class RoomV2Commands {
         return { event: { type: 'combat.damageResolved', requestId, seq, promptId: command.promptId, characterName: header.name, generation: header.generation, action: command.action, hpMarked: hp.marked, armorMarked: armor.marked, resources }, write: () => { this.db.saveResources(header.name, resources); this.db.resolveDamagePrompt?.(command.promptId) } }
       }
       if (command.type === 'room.updateAutomation') {
+        if (!currentGmId() || actor !== currentGmId()) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可修改自动化设置')
         const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
         const automation = mergeRoomAutomation(previous, command.patch)
         if (JSON.stringify(previous) === JSON.stringify(automation)) return { event: null, write: () => undefined }

@@ -243,7 +243,33 @@ input, select, textarea {
 .member-count-badge {
   font-size: 13px;
   color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 6px 9px;
+  cursor: pointer;
 }
+.member-count-badge:hover, .member-count-badge:focus-visible { color: var(--ink); border-color: var(--ink); }
+.room-members { position: relative; }
+.room-members-popover {
+  position: absolute; top: calc(100% + 8px); left: 0; min-width: 240px; z-index: 400;
+  border: 2px solid var(--border); border-radius: 0; background: var(--surface);
+  box-shadow: 6px 6px 0 var(--border); padding: 8px;
+  color: var(--ink); font-family: inherit;
+}
+.room-members-popover__header { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; padding: 6px 4px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.room-members-popover__header span { color: var(--ink-muted); font: 700 11px var(--font-mono); white-space: nowrap; }
+.room-members-popover__row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 4px; font-size: 13px; }
+.room-members-popover__dot { flex: none; width: 8px; height: 8px; background: #94A3B8; }
+.room-members-popover__dot[data-online="true"] { background: #16A34A; }
+.room-members-popover__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.room-members-popover__name small { color: var(--ink-muted); }
+.room-members-popover__gm { background: #111; color: #fff; padding: 2px 5px; font: 800 10px var(--font-mono); }
+.room-members-popover__action { flex: none; border: 1px solid var(--border); border-radius: 0; background: var(--surface); color: var(--ink); padding: 4px 6px; font: 700 11px var(--font-mono); cursor: pointer; }
+.room-members-popover__action:hover { background: var(--ink); color: #fff; }
+.room-members-popover__action--claim { background: var(--blue); border-color: var(--blue); color: #fff; }
+.room-members-popover__hint { margin: 6px 4px 3px; color: var(--ink-muted); font-size: 11px; line-height: 1.4; }
 
 .btn-xcard {
   color: var(--red);

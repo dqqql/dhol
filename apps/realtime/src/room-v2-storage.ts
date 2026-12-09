@@ -10,7 +10,11 @@ export interface StoredMeta {
   players: { id: string; nickname: string }[]
   protocolVersion: 2
   ownerKeyHash?: string
+  gmId?: string | null
+  gmNickname?: string
 }
+
+export function effectiveGmId(meta: StoredMeta): string | null { return meta.gmId ?? meta.players[0]?.id ?? null }
 
 type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null; automation_json?: string | null; character_bindings_json?: string | null }
 type CharacterRow = { name: string; generation: number; position: number; source_json: string; summary_json: string }
@@ -84,7 +88,7 @@ export class RoomV2Storage {
   create(meta: StoredMeta): boolean {
     if (this.deleted) this.initialize()
     if (this.metaRow()) return false
-    this.storage.sql.exec('INSERT INTO panel_v2_meta (id, room_json, seq, fear, xcard_json) VALUES (1, ?, 0, 0, NULL)', JSON.stringify(meta))
+    this.storage.sql.exec('INSERT INTO panel_v2_meta (id, room_json, seq, fear, xcard_json) VALUES (1, ?, 0, 0, NULL)', JSON.stringify({ ...meta, gmId: effectiveGmId(meta) }))
     return true
   }
 
@@ -322,7 +326,7 @@ export class RoomV2Storage {
       return {
         room: {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
-          expiresAt: meta.expiresAt, seq: row.seq,
+          expiresAt: meta.expiresAt, seq: row.seq, gmId: effectiveGmId(meta),
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
           characters, characterBindings, fear: { value: row.fear, max: 12 }, automation: normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) as RoomAutomationSettings : null), clocks: this.clocks(), dice, roomLog: this.roomLog(),
           ...(includeMap ? { map: this.roomMap() } : {}),
