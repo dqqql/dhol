@@ -11,6 +11,7 @@ describe('action runner', () => {
     const state=room()
     const result=await runActionScript({mode:'dry_run',script:PLAYER_ACTION_PRESETS[1],actor:{kind:'character',name:'Hero'},room:state,mockTarget:target,roll:()=>6})
     expect(result.trace.some(step=>step.kind==='deal_damage')).toBe(true)
+    expect(result.trace.map(step => step.text).join('\n')).not.toMatch(/\b(hit|miss|critical|physical|magic|hope|fear|knockback|pull|if_else|remove_status|adjust_clock)\b/)
     expect(result.undo).toContainEqual({name:'Hero',resource:'hope',delta:1})
     expect(state.characters[0].resources.hope).toBe(3)
   })
@@ -32,7 +33,7 @@ describe('action runner', () => {
     const state=room()
     const next=applyRoomEvent(state,{type:'room.batched',seq:2,requestId:'batch',events:[
       {type:'character.actionsChanged',seq:2,requestId:'actions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS},
-      {type:'status.changed',seq:2,requestId:'status',statuses:[{id:'vuln',actorKey:'pc:Hero',statusId:'vulnerable',label:'易伤',polarity:'debuff',stacks:1,visibility:'public',expiresOn:'manual'}]},
+      {type:'status.changed',seq:2,requestId:'status',statuses:[{id:'vuln',actorKey:'pc:Hero',statusId:'vulnerable',label:'脆弱',polarity:'debuff',stacks:1,visibility:'public',expiresOn:'manual'}]},
     ]})
     expect(next.seq).toBe(2)
     expect(next.characterActions?.Hero).toHaveLength(6)
@@ -43,6 +44,7 @@ describe('action runner', () => {
     const script={...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token' as const,id:'move',target:'targets' as const,direction:'knockback' as const,cells:2}]}
     const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{name:'Golem',actor:{kind:'enemy',instanceId:'golem',tokenId:'enemy'},defense:10,thresholdMajor:5,thresholdSevere:10}]})
     expect(result.trace[0].kind).toBe('move_token')
+    expect(result.trace[0].text).toBe('击退 2 格')
     expect(state.map.tokens[1].x).toBe(12)
   })
 })

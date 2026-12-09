@@ -45,12 +45,16 @@ export const RANGE_OPTIONS: Array<{ value: ActionRange; label: string }> = [
   { value: 'very_close', label: '邻近 (3格)' },
   { value: 'close', label: '近距离 (6格)' },
   { value: 'far', label: '远距离 (12格)' },
-  { value: 'very_far', label: '极远 (24格)' },
 ]
 
-export const RANGE_LABELS: Record<ActionRange, string> = Object.fromEntries(
-  RANGE_OPTIONS.map(o => [o.value, o.label.split(' ')[0]])
-) as Record<ActionRange, string>
+export const RANGE_LABELS: Record<ActionRange, string> = {
+  self: '自身',
+  melee: '近战',
+  very_close: '邻近',
+  close: '近距离',
+  far: '远距离',
+  very_far: '极远',
+}
 
 export const TRAIT_OPTIONS: Array<{ value: CharacterAttribute; label: string }> = [
   { value: 'agility', label: '敏捷' },
@@ -62,8 +66,8 @@ export const TRAIT_OPTIONS: Array<{ value: CharacterAttribute; label: string }> 
 ]
 
 export const ROLL_TRAIT_OPTIONS: Array<{ value: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; label: string }> = [
-  { value: 'primary_weapon', label: '主武器属性' },
-  { value: 'secondary_weapon', label: '副武器属性' },
+  { value: 'primary_weapon', label: '主手武器' },
+  { value: 'secondary_weapon', label: '副手武器' },
   { value: 'spellcast', label: '施法属性' },
   ...TRAIT_OPTIONS,
 ]
@@ -85,8 +89,8 @@ export const EXPIRY_OPTIONS: Array<{ value: StatusExpiry; label: string }> = [
 ]
 
 export const POLARITY_OPTIONS: Array<{ value: StatusPolarity; label: string }> = [
-  { value: 'debuff', label: '负面 (Debuff)' },
-  { value: 'buff', label: '增益 (Buff)' },
+  { value: 'debuff', label: '负面' },
+  { value: 'buff', label: '增益' },
   { value: 'neutral', label: '中性' },
 ]
 

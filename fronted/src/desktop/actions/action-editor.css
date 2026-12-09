@@ -39,15 +39,6 @@
   gap: 10px;
   min-width: 0;
 }
-.ae-header__badge {
-  padding: 2px 7px;
-  background: var(--ink, #0A0A0A);
-  color: #FFFFFF;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-}
 .ae-header h2 {
   margin: 0;
   font-size: 17px;
@@ -85,7 +76,7 @@
   font-weight: 800;
   cursor: pointer;
 }
-.ae-btn:hover:not(:disabled) { background: var(--surface-subtle, #ECECE7); }
+.ae-btn:hover:not(:disabled) { background: var(--surface-subtle, #ECECE7); color: var(--ink, #0A0A0A); }
 .ae-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .ae-btn--primary { background: var(--ink, #0A0A0A); color: #FFFFFF; }
 .ae-btn--primary:hover:not(:disabled) { background: var(--blue, #004BD6); border-color: var(--blue, #004BD6); color: #FFFFFF; }
@@ -101,7 +92,44 @@
   font-weight: 800;
   cursor: pointer;
 }
+.ae-btn-sm:hover:not(:disabled) { background: var(--surface-subtle, #ECECE7); color: var(--ink, #0A0A0A); }
+.ae-btn-sm:disabled { opacity: 0.4; cursor: not-allowed; }
 .ae-btn-sm.is-danger { color: var(--red, #E6332A); border-color: var(--red, #E6332A); }
+.ae-btn-sm.is-danger:hover:not(:disabled) { background: var(--red, #E6332A); border-color: var(--red, #E6332A); color: #FFFFFF; }
+
+.ae-segmented {
+  display: inline-flex;
+  height: 30px;
+}
+.ae-segmented button {
+  height: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--border, #111111);
+  border-radius: 0;
+  background: var(--surface, #FFFFFF);
+  color: var(--ink, #0A0A0A);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ae-segmented button + button { border-left: 0; }
+.ae-segmented button:hover:not(:disabled):not(.is-active) {
+  background: var(--blue-subtle, #EDF3FD);
+  color: var(--blue, #004BD6);
+}
+.ae-segmented button.is-active {
+  background: var(--blue, #004BD6);
+  border-color: var(--blue, #004BD6);
+  color: #FFFFFF;
+}
+.ae-segmented button.is-active:hover:not(:disabled) {
+  background: #003CB0;
+  border-color: #003CB0;
+  color: #FFFFFF;
+}
+.ae-segmented button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* Mobile tab switcher (< 1100px) */
 .ae-mobile-tabs {
@@ -124,7 +152,9 @@
   cursor: pointer;
 }
 .ae-mobile-tabs button:last-child { border-right: 0; }
+.ae-mobile-tabs button:hover:not(:disabled):not(.is-active) { background: var(--surface-subtle, #ECECE7); color: var(--ink, #0A0A0A); }
 .ae-mobile-tabs button.is-active { background: var(--ink, #0A0A0A); color: #FFFFFF; }
+.ae-mobile-tabs button.is-active:hover:not(:disabled) { background: var(--ink, #0A0A0A); color: #FFFFFF; }
 
 /* 3-column body */
 .ae-body {
@@ -237,12 +267,21 @@
   padding: 8px 10px 6px;
   border: 0;
   background: transparent;
+  color: var(--ink, #0A0A0A);
   text-align: left;
   font: inherit;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.ae-action-item__main:hover:not(:disabled) {
+  background: var(--blue-subtle, #EDF3FD);
+  color: var(--ink, #0A0A0A);
+}
+.ae-action-item.is-selected .ae-action-item__main:hover:not(:disabled) {
+  background: #E2ECFC;
+  color: var(--ink, #0A0A0A);
 }
 .ae-action-item__name {
   font-size: 13px;
@@ -254,6 +293,7 @@
   padding: 1px 5px;
   border: 1px solid var(--border, #111111);
   background: var(--surface-subtle, #ECECE7);
+  color: var(--ink, #0A0A0A);
   font-size: 10px;
   font-weight: 800;
 }
@@ -500,12 +540,13 @@
   border: 1px dashed var(--border, #111111);
   border-radius: 0;
   background: var(--surface, #FFFFFF);
+  color: var(--ink, #0A0A0A);
   font: inherit;
   font-size: 11px;
   font-weight: 800;
   cursor: pointer;
 }
-.ae-inline-add__btn:hover { background: var(--ink, #0A0A0A); color: #FFFFFF; border-style: solid; }
+.ae-inline-add__btn:hover:not(:disabled) { background: var(--ink, #0A0A0A); color: #FFFFFF; border-style: solid; }
 .ae-inline-picker {
   display: flex;
   flex-wrap: wrap;
@@ -680,10 +721,15 @@
   border: 1px solid var(--border, #111111);
   border-radius: 0;
   background: var(--surface, #FFFFFF);
+  color: var(--ink, #0A0A0A);
   font: inherit;
   font-size: 12px;
   font-weight: 800;
   cursor: pointer;
+}
+.ae-runtime-modal__head button:hover:not(:disabled) {
+  background: var(--surface-subtle, #ECECE7);
+  color: var(--ink, #0A0A0A);
 }
 .ae-runtime-modal__options {
   padding: 14px 16px;

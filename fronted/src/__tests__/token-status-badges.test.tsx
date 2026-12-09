@@ -20,19 +20,19 @@ function status(overrides: Partial<ActorStatus> & { id: string; statusId: string
 describe('TokenStatusBadges', () => {
   it('renders up to 3 micro-stamps with polarity colors, stacks, and +N overflow', () => {
     const statuses: ActorStatus[] = [
-      status({ id: 's1', statusId: 'vulnerable', label: '易伤', polarity: 'debuff', stacks: 2 }),
+      status({ id: 's1', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 2 }),
       status({ id: 's2', statusId: 'restrained', label: '束缚', polarity: 'debuff' }),
-      status({ id: 's3', statusId: 'hidden', label: '隐匿', polarity: 'buff' }),
-      status({ id: 's4', statusId: 'resistance_phy', label: '物理抗性', polarity: 'buff' }),
+      status({ id: 's3', statusId: 'hidden', label: '隐匿', polarity: 'neutral' }),
+      status({ id: 's4', statusId: 'custom_shield', label: '护盾', polarity: 'buff' }),
       status({ id: 's5', statusId: 'custom_burn', label: '灼烧', polarity: 'debuff' }),
     ]
     const svg = renderToStaticMarkup(createElement(TokenStatusBadges, { token, statuses }))
     expect(svg.match(/data-status-badge="/g)).toHaveLength(3)
     expect(svg).toContain('fill="#E6332A"')
-    expect(svg).toContain('>易<')
+    expect(svg).toContain('>脆<')
     expect(svg).toContain('fill="#E5A000"')
     expect(svg).toContain('>束<')
-    expect(svg).toContain('fill="#004BD6"')
+    expect(svg).toContain('fill="#334155"')
     expect(svg).toContain('>隐<')
     expect(svg).toContain('>2<')
     expect(svg).toContain('data-status-overflow="2"')

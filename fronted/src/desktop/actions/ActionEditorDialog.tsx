@@ -42,13 +42,30 @@ import './action-editor.css'
 const MAX_EQUIPPED = 6
 const MAX_ACTIONS = 24
 
+const MOCK_TARGET_STATUS_OPTIONS: Array<{ statusId: 'vulnerable' | 'hidden'; label: string }> = [
+  { statusId: 'vulnerable', label: '脆弱（打他优势）' },
+  { statusId: 'hidden', label: '隐匿（打他劣势）' },
+]
+
+function extractWeaponFormula(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const cleaned = raw.replace(/^(?:敏捷|力量|灵巧|本能|风度|知识)\s*[：:]\s*/, '').trim()
+  if (!cleaned) return null
+  const match = /(\d*d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\s*([+-])\s*(\d{1,3}))?/i.exec(cleaned)
+  if (!match) return cleaned
+  const diceOrNum = match[1].toLowerCase().startsWith('d') ? `1${match[1].toLowerCase()}` : match[1].toLowerCase()
+  return match[2] && match[3] ? `${diceOrNum}${match[2]}${match[3]}` : diceOrNum
+}
+
 function BlockListEditor({
   blocks,
   depth,
+  character,
   onChange,
 }: {
   blocks: ActionBlock[]
   depth: number
+  character: CharacterSummary
   onChange: (next: ActionBlock[]) => void
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null)
@@ -124,7 +141,7 @@ function BlockListEditor({
               </div>
             </div>
             <div className="ae-block__body">
-              <BlockFields block={block} depth={depth} onChange={updated => updateAt(index, updated)} />
+              <BlockFields block={block} depth={depth} character={character} onChange={updated => updateAt(index, updated)} />
             </div>
           </div>
         )
@@ -278,10 +295,12 @@ function ConditionEditor({
 function BlockFields({
   block,
   depth,
+  character,
   onChange,
 }: {
   block: ActionBlock
   depth: number
+  character: CharacterSummary
   onChange: (next: ActionBlock) => void
 }) {
   switch (block.kind) {
@@ -389,7 +408,7 @@ function BlockFields({
                 onChange({ ...block, difficulty: v === 'target_defense' ? 'target_defense' : v === 'none' ? undefined : 12 })
               }}
             >
-              <option value="target_defense">目标闪避/难度</option>
+              <option value="target_defense">目标难度</option>
               <option value="fixed">固定数值</option>
               <option value="none">无难度</option>
             </select>
@@ -437,7 +456,20 @@ function BlockFields({
               <span>武器引用</span>
               <select
                 value={block.useWeapon ?? ''}
-                onChange={e => onChange({ ...block, useWeapon: (e.target.value || null) as 'primary' | 'secondary' | null })}
+                onChange={e => {
+                  const nextWeapon = (e.target.value || null) as 'primary' | 'secondary' | null
+                  const weaponFormula =
+                    nextWeapon === 'primary'
+                      ? extractWeaponFormula(character.primaryWeaponDamage)
+                      : nextWeapon === 'secondary'
+                        ? extractWeaponFormula(character.secondaryWeaponDamage)
+                        : null
+                  onChange({
+                    ...block,
+                    useWeapon: nextWeapon,
+                    formula: weaponFormula ?? block.formula,
+                  })
+                }}
               >
                 <option value="">自定义公式</option>
                 <option value="primary">主手武器</option>
@@ -453,13 +485,6 @@ function BlockFields({
               <select value={block.damageType} onChange={e => onChange({ ...block, damageType: e.target.value as 'physical' | 'magic' })}>
                 <option value="physical">物理</option>
                 <option value="magic">魔法</option>
-              </select>
-            </label>
-            <label className="ae-field">
-              <span>结算模式</span>
-              <select value={block.mode ?? 'normal_threshold'} onChange={e => onChange({ ...block, mode: e.target.value as 'normal_threshold' | 'direct_hp_marks' })}>
-                <option value="normal_threshold">常规阈值结算</option>
-                <option value="direct_hp_marks">直接扣除生命格</option>
               </select>
             </label>
           </div>
@@ -616,12 +641,12 @@ function BlockFields({
         <div className="ae-cblock">
           <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
           <div className="ae-cblock__branch">
-            <div className="ae-cblock__label">满足条件时执行 (Then)</div>
-            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
+            <div className="ae-cblock__label">满足条件时执行</div>
+            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} character={character} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
           </div>
           <div className="ae-cblock__branch">
-            <div className="ae-cblock__label">否则执行 (Else，可选)</div>
-            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
+            <div className="ae-cblock__label">否则执行（可选）</div>
+            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} character={character} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
           </div>
         </div>
       )
@@ -669,6 +694,7 @@ function BlockFields({
               <BlockListEditor
                 blocks={opt.blocks}
                 depth={depth + 1}
+                character={character}
                 onChange={optBlocks => {
                   const next = [...block.options]
                   next[idx] = { ...opt, blocks: optBlocks }
@@ -947,10 +973,6 @@ export default function ActionEditorDialog({
     }
   }
 
-  const mockToggleOptions = BUILTIN_STATUS_PRESETS.filter(p =>
-    ['vulnerable', 'hidden', 'resistance_phy', 'resistance_mag'].includes(p.statusId)
-  )
-
   return (
     <dialog
       ref={dialogRef}
@@ -960,7 +982,6 @@ export default function ActionEditorDialog({
     >
       <header className="ae-header">
         <div className="ae-header__title">
-          <span className="ae-header__badge">ACTION EDITOR</span>
           <h2 id="ae-dialog-title">{character.name} · 行动编辑器</h2>
         </div>
         <div className="ae-header__actions">
@@ -1103,16 +1124,6 @@ export default function ActionEditorDialog({
                   />
                 </label>
                 <label className="ae-field">
-                  <span>分组名称 (可选)</span>
-                  <input
-                    aria-label="分组名称"
-                    maxLength={32}
-                    placeholder="如 艾娃之书"
-                    value={selectedAction.groupName ?? ''}
-                    onChange={e => updateSelected(a => ({ ...a, groupName: e.target.value.trim() ? e.target.value : undefined }))}
-                  />
-                </label>
-                <label className="ae-field">
                   <span>射程</span>
                   <select
                     aria-label="行动射程"
@@ -1123,17 +1134,29 @@ export default function ActionEditorDialog({
                     {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                 </label>
-                <label className="ae-field">
+                <div className="ae-field">
                   <span>分区</span>
-                  <button
-                    type="button"
-                    className={`ae-btn ${selectedAction.equipped ? 'ae-btn--equipped' : ''}`}
-                    disabled={!selectedAction.equipped && equippedActions.length >= MAX_EQUIPPED}
-                    onClick={() => toggleEquip(selectedAction.id, !selectedAction.equipped)}
-                  >
-                    {selectedAction.equipped ? '已装配 · 移回草稿' : '草稿 · 移入装配区'}
-                  </button>
-                </label>
+                  <div className="ae-segmented" role="group" aria-label="行动分区">
+                    <button
+                      type="button"
+                      aria-pressed={!selectedAction.equipped}
+                      className={!selectedAction.equipped ? 'is-active' : ''}
+                      onClick={() => toggleEquip(selectedAction.id, false)}
+                    >
+                      草稿区
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={selectedAction.equipped}
+                      className={selectedAction.equipped ? 'is-active' : ''}
+                      disabled={!selectedAction.equipped && equippedActions.length >= MAX_EQUIPPED}
+                      title={!selectedAction.equipped && equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '移入装配区'}
+                      onClick={() => toggleEquip(selectedAction.id, true)}
+                    >
+                      装配区
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="ae-palette" aria-label="积木面板">
@@ -1157,6 +1180,7 @@ export default function ActionEditorDialog({
                 <BlockListEditor
                   blocks={selectedAction.body}
                   depth={0}
+                  character={character}
                   onChange={body => updateSelected(a => ({ ...a, body }))}
                 />
               </div>
@@ -1195,7 +1219,7 @@ export default function ActionEditorDialog({
 
           <div className="ae-card">
             <div className="ae-card__head">
-              <h3>模拟试跑 (Dry-Run)</h3>
+              <h3>模拟试跑</h3>
             </div>
             <div className="ae-card__body ae-dryrun">
               <div className="ae-dryrun__inputs">
@@ -1204,18 +1228,18 @@ export default function ActionEditorDialog({
                   <input type="number" min={0} max={99} value={mockDefense} onChange={e => setMockDefense(Number(e.target.value) || 0)} />
                 </label>
                 <label className="ae-field ae-field--num">
-                  <span>重伤阈值</span>
+                  <span>重度阈值</span>
                   <input type="number" min={1} max={99} value={mockMajor} onChange={e => setMockMajor(Number(e.target.value) || 1)} />
                 </label>
                 <label className="ae-field ae-field--num">
-                  <span>致命阈值</span>
+                  <span>严重阈值</span>
                   <input type="number" min={1} max={99} value={mockSevere} onChange={e => setMockSevere(Number(e.target.value) || 1)} />
                 </label>
               </div>
               <div className="ae-dryrun__statuses">
                 <span className="ae-dryrun__label">模拟目标状态：</span>
                 <div className="ae-check-row">
-                  {mockToggleOptions.map(p => (
+                  {MOCK_TARGET_STATUS_OPTIONS.map(p => (
                     <label key={p.statusId} className="ae-check">
                       <input
                         type="checkbox"

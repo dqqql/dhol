@@ -1,15 +1,64 @@
 import { describe, expect, it } from 'vitest'
-import { PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript } from '../action-dsl'
+import { BUILTIN_STATUS_PRESETS, PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
 import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
-  it('validates all presets and renders every step', () => {
+  it('validates all presets and renders every step in Chinese without raw identifiers', () => {
     expect(PLAYER_ACTION_PRESETS).toHaveLength(6)
+    expect(BUILTIN_STATUS_PRESETS).toHaveLength(3)
+    expect(BUILTIN_STATUS_PRESETS.map(p => [p.statusId, p.label, p.polarity])).toEqual([
+      ['vulnerable', '脆弱', 'debuff'],
+      ['restrained', '束缚', 'debuff'],
+      ['hidden', '隐匿', 'neutral'],
+    ])
+    const forbiddenIds = /\b(primary_weapon|secondary_weapon|spellcast|target_defense|last_roll_total|hit|miss|critical|hope|fear|vulnerable|restrained|hidden|physical|magic|knockback|pull|melee|very_close|close|far|very_far|gte_half|gte|lte|debuff|buff|neutral|heal|mark|create|tick|reset)\b/
     for (const preset of PLAYER_ACTION_PRESETS) {
       expect(validateActionScript(preset)).toBe(preset)
-      expect(renderActionSummaryZh(preset).length).toBeGreaterThan(0)
+      const lines = renderActionSummaryZh(preset)
+      expect(lines.length).toBeGreaterThan(0)
+      for (const line of lines) {
+        expect(line).not.toMatch(forbiddenIds)
+      }
     }
+    const comprehensive: ActionScript = {
+      schemaVersion: 1,
+      id: 'all_blocks',
+      name: '全积木测试',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'pay_resource', id: 'b1', actor: 'self', resource: 'meta_currency', amount: 1 },
+        { kind: 'select_targets', id: 'b2', mode: 'self', faction: 'ally', range: 'self' },
+        { kind: 'roll_action_check', id: 'b3', trait: 'secondary_weapon', advantage: 'advantage', difficulty: 'target_defense' },
+        { kind: 'request_reaction_roll', id: 'b4', trait: 'agility', difficulty: 'last_roll_total' },
+        { kind: 'deal_damage', id: 'b5', formula: '2d6', damageType: 'magic', halfDamage: true },
+        { kind: 'modify_resource', id: 'b6', target: 'targets', resource: 'stress', mode: 'mark', amount: 1 },
+        { kind: 'apply_status', id: 'b7', target: 'targets', statusId: 'hidden', label: '隐匿', polarity: 'neutral', expiresOn: 'on_next_roll' },
+        { kind: 'remove_status', id: 'b8', target: 'targets', clearPolarity: 'debuff' },
+        { kind: 'move_token', id: 'b9', target: 'targets', direction: 'knockback', cells: 3 },
+        { kind: 'adjust_clock', id: 'b10', clockName: '仪式', mode: 'tick', delta: 1 },
+        {
+          kind: 'if_else',
+          id: 'b11',
+          condition: { kind: 'hp_check', target: 'self', op: 'gte_half' },
+          thenBlocks: [{ kind: 'broadcast_log', id: 'b12', text: '测试日志' }],
+          elseBlocks: [{
+            kind: 'if_else',
+            id: 'b13',
+            condition: { kind: 'resource_check', target: 'room', resource: 'fear', op: 'lte', value: 3 },
+            thenBlocks: [{ kind: 'remove_status', id: 'b14', target: 'self', statusId: 'vulnerable' }],
+          }],
+        },
+      ],
+    }
+    const allLines = renderActionSummaryZh(validateActionScript(comprehensive))
+    expect(allLines.join('\n')).not.toMatch(forbiddenIds)
+    expect(allLines.join('\n')).toContain('副手武器')
+    expect(allLines.join('\n')).toContain('目标难度')
+    expect(allLines.join('\n')).toContain('上次检定总值')
+    expect(allLines.join('\n')).toContain('移除全部负面状态')
   })
   it('rejects invalid dice formulas and excessive nesting', () => {
     const preset = PLAYER_ACTION_PRESETS[0]

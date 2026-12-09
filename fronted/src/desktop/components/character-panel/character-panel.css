@@ -493,7 +493,8 @@
 }
 .character-status-preset--buff { border-left-color: #004BD6; }
 .character-status-preset--debuff { border-left-color: #E6332A; }
-.character-status-preset:hover { background: var(--surface-subtle); }
+.character-status-preset--neutral { border-left-color: #475569; }
+.character-status-preset:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
 .character-status-custom {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

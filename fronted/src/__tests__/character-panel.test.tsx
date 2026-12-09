@@ -65,10 +65,10 @@ describe('character panel pagination', () => {
     expect(offHtml).toContain('完整信息')
     expect(offHtml).toContain('笔记')
 
-    const onHtml = renderToStaticMarkup(<CharacterSummaryCard character={item} ready onHope={() => undefined} onMark={() => undefined} onDetail={() => undefined} onActions={() => undefined} onNotes={() => undefined} onDelete={() => undefined} onAddIndicator={() => undefined} onAdjustIndicator={() => undefined} onQuickRollStat={() => undefined} actionEditorEnabled={true} equippedActionCount={3} statuses={[{ id: 's1', actorKey: 'pc:阿岚', statusId: 'vulnerable', label: '易伤', polarity: 'debuff', stacks: 2, visibility: 'public', expiresOn: 'manual' }]} />)
+    const onHtml = renderToStaticMarkup(<CharacterSummaryCard character={item} ready onHope={() => undefined} onMark={() => undefined} onDetail={() => undefined} onActions={() => undefined} onNotes={() => undefined} onDelete={() => undefined} onAddIndicator={() => undefined} onAdjustIndicator={() => undefined} onQuickRollStat={() => undefined} actionEditorEnabled={true} equippedActionCount={3} statuses={[{ id: 's1', actorKey: 'pc:阿岚', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 2, visibility: 'public', expiresOn: 'manual' }]} />)
     expect(onHtml).toContain('character-card__footer--3col')
     expect(onHtml).toContain('btn-actions')
     expect(onHtml).toContain('btn-actions__count">3</span>')
-    expect(onHtml).toContain('易伤 ×2')
+    expect(onHtml).toContain('脆弱 ×2')
   })
 })

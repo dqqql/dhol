@@ -1,4 +1,22 @@
-import { toActorKey, validateActionScript, type ActionBlock, type ActionCondition, type ActionScript, type ActorRef, type ActorStatus, type RoomV2Model } from '@dhgc/shared/desktop'
+import {
+  ACTION_BLOCK_ZH,
+  ACTION_DAMAGE_TYPE_ZH,
+  ACTION_MODE_ZH,
+  ACTION_OUTCOME_ZH,
+  ACTION_POLARITY_ZH,
+  ACTION_RESOURCE_ZH,
+  ACTION_STATUS_ZH,
+  ACTION_TRAIT_ZH,
+  termZh,
+  toActorKey,
+  validateActionScript,
+  type ActionBlock,
+  type ActionCondition,
+  type ActionScript,
+  type ActorRef,
+  type ActorStatus,
+  type RoomV2Model,
+} from '@dhgc/shared/desktop'
 import type { RoomSync } from '../state/room-sync'
 
 export const MAX_STEPS = 120
@@ -70,17 +88,19 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     const value = c.target === 'room' ? room.fear.value : c.resource === 'hope' ? actor?.resources.hope ?? 0 : actor?.resources.indicators?.find(item => item.name === c.indicatorName)?.value ?? 0
     return c.op === 'gte' ? value >= c.value : value <= c.value
   }
+  const resourceLabel = (resource: string, indicatorName?: string) =>
+    resource === 'indicator' ? (indicatorName || ACTION_RESOURCE_ZH.indicator) : termZh(ACTION_RESOURCE_ZH, resource)
   const execute = async (blocks: ActionBlock[]): Promise<void> => {
     for (const block of blocks) {
       if (++steps > MAX_STEPS) throw new Error('ACTION_STEP_LIMIT')
       if (aborted) break
-      const step: DryRunStep = {blockId:block.id,kind:block.kind,text:block.kind}
+      const step: DryRunStep = {blockId:block.id,kind:block.kind,text:termZh(ACTION_BLOCK_ZH, block.kind)}
       trace.push(step)
       switch (block.kind) {
         case 'pay_resource': {
           const current = block.actor === 'room' ? room.fear.value : block.resource === 'hope' ? actor?.resources.hope ?? 0 : block.resource === 'indicator' ? actor?.resources.indicators?.find(item => item.name === block.indicatorName)?.value ?? 0 : block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor' ? actor?.resources[block.resource].filter(value => !value).length ?? 0 : 0
-          if (current < block.amount) { step.text = '资源不足'; if (block.onInsufficient === 'abort') aborted = true; break }
-          step.text = `支付 ${block.amount} ${block.resource}`
+          if (current < block.amount) { step.text = block.onInsufficient === 'abort' ? '资源不足，已中止' : '资源不足'; if (block.onInsufficient === 'abort') aborted = true; break }
+          step.text = `支付 ${block.amount} 点${resourceLabel(block.resource, block.indicatorName)}`
           if (block.actor === 'room' && block.resource === 'fear') { for(let n=0;n<block.amount;n++) submit({type:'room.adjustFear',delta:-1}); room.fear.value -= block.amount; undo.push({name:'room',resource:'fear',delta:block.amount}) }
           else if (actor && block.resource === 'hope') { for(let n=0;n<block.amount;n++) submit({type:'character.adjustHope',name:actor.name,generation:actor.generation,delta:-1}); actor.resources.hope -= block.amount; undo.push({name:actor.name,resource:'hope',delta:block.amount}) }
           else if (actor && (block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor')) applyTrack(actor.name,block.resource,block.amount,true)
@@ -96,7 +116,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const total=a+b+bonus+traitBonus+(block.modifier ?? 0)
           const difficulty=block.difficulty === 'target_defense' ? targets[0]?.defense ?? 0 : block.difficulty ?? 0
           lastRoll={total,outcome:a===b?'critical':total>=difficulty?'hit':'miss',critical:a===b,hopeOrFear:a===b?'critical':a>b?'hope':'fear'}
-          step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${lastRoll.outcome}`
+          step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
           const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+(block.modifier ?? 0),dice:[{sides:12,count:2}]}})
           if (requestId && options.sync?.subscribeEvent) {
             const result = await new Promise<{total:number;critical:boolean;outcome?:string}>((resolve,reject) => {
@@ -107,14 +127,14 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               const timer=setTimeout(() => { stop(); reject(new Error('ACTION_ROLL_TIMEOUT')) },15000)
             })
             lastRoll={total:result.total,critical:result.critical,outcome:result.critical?'critical':result.total>=difficulty?'hit':'miss',hopeOrFear:result.outcome??'fear'}
-            step.total=lastRoll.total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${lastRoll.total}，${lastRoll.outcome}`
+            step.total=lastRoll.total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${lastRoll.total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
           }
           break
         }
         case 'request_reaction_roll': {
           const target=targets[0], playerId=target ? room.characterBindings?.[target.name] : undefined
           if (target && playerId) { const id=crypto.randomUUID(); submit({type:'action.sendInteraction',interaction:{id,kind:'reaction_roll',targetPlayerId:playerId,targetCharacterName:target.name,trait:block.trait,difficulty:block.difficulty === 'last_roll_total' ? lastRoll.total : block.difficulty,actionName:script.name,attackerName:actorName,runId:script.id}}); if(options.mode==='live' && options.awaitInteraction) { const response=await options.awaitInteraction(id); lastRoll={...lastRoll,outcome:response.outcome==='success'?'reaction_success':'reaction_fail',total:response.rollTotal??0} } }
-          step.text='请求反应掷骰'; break
+          step.text=`请求${termZh(ACTION_TRAIT_ZH, block.trait)}反应掷骰`; break
         }
         case 'deal_damage': {
           const f=parseFormula(block.useWeapon === 'primary' ? actor?.primaryWeaponDamage ?? block.formula : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage ?? block.formula : block.formula)
@@ -123,7 +143,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           if (lastRoll.critical && f.sides) total+=f.sides
           if (block.halfDamage) total=Math.floor(total/2)
           if (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === (block.damageType === 'physical' ? 'resistance_physical' : 'resistance_magic'))))) total=Math.floor(total/2)
-          step.total=total; step.text=`造成 ${total} 点${block.damageType}伤害`
+          step.total=total; step.text=`造成 ${total} 点${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
           for (const target of targets) if (block.mode === 'direct_hp_marks') applyTrack(target.name,'hp',Math.max(0,total),true)
           else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:block.formula,severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
           break
@@ -136,12 +156,21 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<block.amount;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*block.amount; undo.push({name:'room',resource:'fear',delta:-delta*block.amount}) }
             else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===name); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<block.amount;n++) submit({type:'character.adjustIndicator',name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*block.amount; undo.push({name,resource:`indicator:${indicator.name}`,delta:-delta*block.amount}) } }
           }
-          step.text=`调整${block.resource} ${block.amount}`; break
+          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${block.amount}`; break
         }
-        case 'apply_status': for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const status: ActorStatus={id:crypto.randomUUID(),actorKey:target.actor?toActorKey(target.actor):`pc:${target.name}`,statusId:block.statusId,label:block.label,polarity:block.polarity,stacks:block.stacks??1,visibility:block.visibility??'public',expiresOn:block.expiresOn,effects:block.effects}; statuses.push(status); submit({type:'status.apply',status}) } step.text=`施加${block.label}`; break
-        case 'remove_status': for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const actorKey=target.actor?toActorKey(target.actor):`pc:${target.name}` as const; submit({type:'status.remove',actorKey,statusId:block.statusId,clearPolarity:block.clearPolarity,stacks:block.stacks}); for(let i=statuses.length-1;i>=0;i--) if(statuses[i].actorKey===actorKey && (block.statusId===undefined||statuses[i].statusId===block.statusId) && (block.clearPolarity===undefined||statuses[i].polarity===block.clearPolarity)) statuses.splice(i,1) } break
-        case 'if_else': await execute(condition(block.condition)?block.thenBlocks:block.elseBlocks??[]); break
-        case 'prompt_choice': { flush(); const chosen=await options.choose?.(block.title,block.options.map(({id,label})=>({id,label}))) ?? block.options[0].id; const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); await execute(option.blocks); step.text=`选择${option.label}`; break }
+        case 'apply_status': for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const status: ActorStatus={id:crypto.randomUUID(),actorKey:target.actor?toActorKey(target.actor):`pc:${target.name}`,statusId:block.statusId,label:block.label,polarity:block.polarity,stacks:block.stacks??1,visibility:block.visibility??'public',expiresOn:block.expiresOn,effects:block.effects}; statuses.push(status); submit({type:'status.apply',status}) } step.text=`施加${block.label}状态`; break
+        case 'remove_status': {
+          for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const actorKey=target.actor?toActorKey(target.actor):`pc:${target.name}` as const; submit({type:'status.remove',actorKey,statusId:block.statusId,clearPolarity:block.clearPolarity,stacks:block.stacks}); for(let i=statuses.length-1;i>=0;i--) if(statuses[i].actorKey===actorKey && (block.statusId===undefined||statuses[i].statusId===block.statusId) && (block.clearPolarity===undefined||statuses[i].polarity===block.clearPolarity)) statuses.splice(i,1) }
+          const what = block.statusId ? termZh(ACTION_STATUS_ZH, block.statusId) : block.clearPolarity ? `全部${termZh(ACTION_POLARITY_ZH, block.clearPolarity)}` : ''
+          step.text=`移除${what}状态`; break
+        }
+        case 'if_else': {
+          const passed = condition(block.condition)
+          step.text = `条件判断：${passed ? '满足' : '不满足'}`
+          await execute(passed ? block.thenBlocks : block.elseBlocks ?? [])
+          break
+        }
+        case 'prompt_choice': { flush(); const chosen=await options.choose?.(block.title,block.options.map(({id,label})=>({id,label}))) ?? block.options[0].id; const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
         case 'move_token': {
           const source=room.map?.tokens.find(token=>token.id===options.actor.tokenId)
           const moving=block.target==='self'?[{actor:options.actor}]:targets
@@ -155,10 +184,10 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             submit({type:'map.token.update',id:token.id,patch:{x,y}})
             token.x=x; token.y=y
           }
-          step.text=`${block.direction} ${block.cells} 格`; break
+          step.text=`${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`; break
         }
-        case 'adjust_clock': { const clock=room.clocks.find(item=>item.name===block.clockName); if(block.mode==='create'&&!clock) submit({type:'clock.create',id:crypto.randomUUID(),name:block.clockName,max:block.max??4}); else if(clock&&block.mode==='reset') submit({type:'clock.reset',id:clock.id}); else if(clock) for(let n=0;n<Math.abs(block.delta??1);n++) submit({type:'clock.adjust',id:clock.id,delta:(block.delta??1)>0?1:-1}); break }
-        case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.text; break
+        case 'adjust_clock': { const clock=room.clocks.find(item=>item.name===block.clockName); if(block.mode==='create'&&!clock) submit({type:'clock.create',id:crypto.randomUUID(),name:block.clockName,max:block.max??4}); else if(clock&&block.mode==='reset') submit({type:'clock.reset',id:clock.id}); else if(clock) for(let n=0;n<Math.abs(block.delta??1);n++) submit({type:'clock.adjust',id:clock.id,delta:(block.delta??1)>0?1:-1}); step.text=`${termZh(ACTION_MODE_ZH, block.mode)}倒计时「${block.clockName}」`; break }
+        case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.title?`${block.title}：${block.text}`:block.text; break
       }
     }
   }

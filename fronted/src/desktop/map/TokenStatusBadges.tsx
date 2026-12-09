@@ -11,11 +11,9 @@ export interface BadgeVisual {
 }
 
 const PRESET_VISUALS: Record<string, { glyph: string; fill: string; textColor: string }> = {
-  vulnerable: { glyph: '易', fill: '#E6332A', textColor: '#FFFFFF' },
+  vulnerable: { glyph: '脆', fill: '#E6332A', textColor: '#FFFFFF' },
   restrained: { glyph: '束', fill: '#E5A000', textColor: '#111111' },
-  hidden: { glyph: '隐', fill: '#004BD6', textColor: '#FFFFFF' },
-  resistance_phy: { glyph: '盾', fill: '#004BD6', textColor: '#FFFFFF' },
-  resistance_mag: { glyph: '盾', fill: '#004BD6', textColor: '#FFFFFF' },
+  hidden: { glyph: '隐', fill: '#334155', textColor: '#FFFFFF' },
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

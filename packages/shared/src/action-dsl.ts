@@ -1,4 +1,17 @@
 import type { CharacterAttribute } from './character-panel'
+import {
+  ACTION_ADVANTAGE_ZH,
+  ACTION_DAMAGE_TYPE_ZH,
+  ACTION_DIFFICULTY_ZH,
+  ACTION_MODE_ZH,
+  ACTION_OUTCOME_ZH,
+  ACTION_POLARITY_ZH,
+  ACTION_RANGE_ZH,
+  ACTION_RESOURCE_ZH,
+  ACTION_STATUS_ZH,
+  ACTION_TRAIT_ZH,
+  termZh,
+} from './action-terms-zh'
 
 export type ActorRef = { kind: 'character'; name: string; generation?: number; tokenId?: string } | { kind: 'enemy'; instanceId: string; enemyName?: string; tokenId?: string }
 export type ActorKey = `pc:${string}` | `enemy:${string}`
@@ -9,11 +22,9 @@ export type StatusEffectKind = 'grant_advantage_against' | 'impose_disadvantage_
 export interface StatusEffect { kind: StatusEffectKind; value?: number }
 export interface ActorStatus { id: string; actorKey: ActorKey; statusId: string; label: string; polarity: StatusPolarity; stacks: number; visibility: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[]; createdAt?: string }
 export const BUILTIN_STATUS_PRESETS = [
-  { statusId: 'vulnerable', label: '易伤', polarity: 'debuff', effects: [{ kind: 'grant_advantage_against' }] },
+  { statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', effects: [{ kind: 'grant_advantage_against' }] },
   { statusId: 'restrained', label: '束缚', polarity: 'debuff', effects: [{ kind: 'prevent_movement' }] },
-  { statusId: 'hidden', label: '隐匿', polarity: 'buff', effects: [{ kind: 'impose_disadvantage_against' }] },
-  { statusId: 'resistance_phy', label: '物理抗性', polarity: 'buff', effects: [{ kind: 'resistance_physical' }] },
-  { statusId: 'resistance_mag', label: '魔法抗性', polarity: 'buff', effects: [{ kind: 'resistance_magic' }] },
+  { statusId: 'hidden', label: '隐匿', polarity: 'neutral', effects: [{ kind: 'impose_disadvantage_against' }] },
 ] as const
 export type ActionRange = 'self' | 'melee' | 'very_close' | 'close' | 'far' | 'very_far'
 export type ActionResourceKind = 'hope' | 'fear' | 'meta_currency' | 'stress' | 'armor' | 'hp' | 'indicator'
@@ -103,20 +114,66 @@ export function validateActionPackJson(input: unknown): ActionScript[] {
 }
 export function renderActionSummaryZh(script: ActionScript): string[] {
   const lines: string[] = []
+  const resourceName = (resource: ActionResourceKind, indicatorName?: string) =>
+    resource === 'indicator' ? (indicatorName || ACTION_RESOURCE_ZH.indicator) : termZh(ACTION_RESOURCE_ZH, resource)
   const walk = (items: ActionBlock[], prefix = ''): void => { for (const b of items) {
     const text = (() => { switch (b.kind) {
-      case 'pay_resource': return `支付${b.amount}点${b.resource}`
-      case 'select_targets': return `选择${b.mode === 'area_around_self' ? '自身周围' : b.mode === 'single' ? '一名' : '多名'}${b.faction === 'enemy' ? '敌方' : b.faction === 'ally' ? '友方' : '任意'}目标（${b.range}）`
-      case 'roll_action_check': return `进行${b.trait}动作检定${b.difficulty === undefined ? '' : `，难度${b.difficulty}`}`
-      case 'request_reaction_roll': return `请目标进行${b.trait}反应掷骰，难度${b.difficulty}`
-      case 'deal_damage': return `造成${b.formula}${b.damageType === 'physical' ? '物理' : '魔法'}伤害${b.halfDamage ? '（减半）' : ''}`
-      case 'modify_resource': return `${b.target === 'self' ? '自身' : '目标'}${b.mode === 'heal' ? '恢复' : b.mode === 'mark' ? '标记' : b.mode === 'add' ? '增加' : '减少'}${b.amount}点${b.resource}`
-      case 'apply_status': return `施加${b.label}状态`
-      case 'remove_status': return `移除${b.statusId ?? b.clearPolarity}状态`
-      case 'move_token': return `${b.direction === 'knockback' ? '击退' : '拉近'}${b.cells}格`
-      case 'adjust_clock': return `${b.mode === 'create' ? '创建' : b.mode === 'tick' ? '推进' : '重置'}倒计时「${b.clockName}」`
+      case 'pay_resource': return `支付${b.amount}点${resourceName(b.resource, b.indicatorName)}`
+      case 'select_targets': {
+        const rangeLabel = termZh(ACTION_RANGE_ZH, b.range)
+        if (b.mode === 'self') return `选择自身（${rangeLabel}）`
+        const modeLabel = b.mode === 'area_around_self' ? '自身周围' : b.mode === 'single' ? '一名' : '多名'
+        const factionLabel = b.faction === 'enemy' ? '敌方' : b.faction === 'ally' ? '友方' : '任意'
+        return `选择${modeLabel}${factionLabel}目标（${rangeLabel}）`
+      }
+      case 'roll_action_check': {
+        const traitLabel = termZh(ACTION_TRAIT_ZH, b.trait)
+        const advLabel = b.advantage !== 'auto' ? `（${termZh(ACTION_ADVANTAGE_ZH, b.advantage)}）` : ''
+        const diffLabel = b.difficulty === undefined
+          ? ''
+          : `，难度${typeof b.difficulty === 'number' ? b.difficulty : termZh(ACTION_DIFFICULTY_ZH, b.difficulty)}`
+        return `进行${traitLabel}动作检定${advLabel}${diffLabel}`
+      }
+      case 'request_reaction_roll': {
+        const traitLabel = termZh(ACTION_TRAIT_ZH, b.trait)
+        const diffLabel = typeof b.difficulty === 'number' ? b.difficulty : termZh(ACTION_DIFFICULTY_ZH, b.difficulty)
+        return `请目标进行${traitLabel}反应掷骰，难度${diffLabel}`
+      }
+      case 'deal_damage': return `造成${b.formula}${termZh(ACTION_DAMAGE_TYPE_ZH, b.damageType)}伤害${b.halfDamage ? '（减半）' : ''}`
+      case 'modify_resource': return `${b.target === 'self' ? '自身' : '目标'}${termZh(ACTION_MODE_ZH, b.mode)}${b.amount}点${resourceName(b.resource, b.indicatorName)}`
+      case 'apply_status': {
+        const label = b.statusId === 'vulnerable' && b.label === '易伤'
+          ? ACTION_STATUS_ZH.vulnerable
+          : (b.label || termZh(ACTION_STATUS_ZH, b.statusId))
+        return `施加${label}状态`
+      }
+      case 'remove_status': {
+        const what = b.statusId
+          ? termZh(ACTION_STATUS_ZH, b.statusId)
+          : b.clearPolarity
+            ? `全部${termZh(ACTION_POLARITY_ZH, b.clearPolarity)}`
+            : ''
+        return `移除${what}状态`
+      }
+      case 'move_token': return `${termZh(ACTION_MODE_ZH, b.direction)}${b.cells}格`
+      case 'adjust_clock': return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」`
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
-      case 'if_else': return `如果${b.condition.kind === 'last_roll' ? `上次掷骰为${b.condition.outcome}` : b.condition.kind === 'has_status' ? `具有${b.condition.statusId}状态` : b.condition.kind === 'hp_check' ? `生命满足${b.condition.op}` : `资源满足${b.condition.op} ${b.condition.value}`}`
+      case 'if_else': {
+        const c = b.condition
+        if (c.kind === 'last_roll') return `如果上次掷骰为${termZh(ACTION_OUTCOME_ZH, c.outcome)}`
+        if (c.kind === 'has_status') {
+          const who = c.target === 'self' ? '自身' : '目标'
+          return `如果${who}${c.negated ? '不具有' : '具有'}${termZh(ACTION_STATUS_ZH, c.statusId)}状态`
+        }
+        if (c.kind === 'hp_check') {
+          const who = c.target === 'self' ? '自身' : '目标'
+          const opText = c.op === 'full' ? '已满' : c.op === 'gte_half' ? '不少于一半' : `不少于 ${c.value ?? 0}`
+          return `如果${who}生命${opText}`
+        }
+        const who = c.target === 'room' ? '房间' : '自身'
+        const opText = c.op === 'gte' ? '不少于' : '不超过'
+        return `如果${who}${resourceName(c.resource, c.indicatorName)}${opText} ${c.value}`
+      }
       case 'prompt_choice': return `选择：${b.title}`
     } })()
     lines.push(prefix + text)
@@ -132,6 +189,6 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = [
   preset('whirlwind','旋风斩 (Whirlwind)',[{kind:'pay_resource',id:'cost',actor:'self',resource:'hope',amount:1,onInsufficient:'abort'},{kind:'select_targets',id:'targets',mode:'area_around_self',faction:'enemy',range:'very_close'},{kind:'roll_action_check',id:'roll',trait:'primary_weapon',advantage:'auto',difficulty:'target_defense'},{kind:'if_else',id:'hit',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[{kind:'deal_damage',id:'damage',formula:'1d8',useWeapon:'primary',scaleByProficiency:true,damageType:'physical',halfDamage:true}]}]),
   preset('mending_touch','愈合之触 (Mending Touch)',[{kind:'pay_resource',id:'cost',actor:'self',resource:'hope',amount:1,onInsufficient:'abort'},{kind:'select_targets',id:'target',mode:'single',faction:'ally',range:'melee'},{kind:'prompt_choice',id:'choice',title:'选择愈合效果',options:[{id:'hp',label:'恢复 1 生命',blocks:[{kind:'modify_resource',id:'heal1',target:'targets',resource:'hp',mode:'heal',amount:1}]},{id:'stress',label:'清除 1 压力',blocks:[{kind:'modify_resource',id:'stress1',target:'targets',resource:'stress',mode:'heal',amount:1}]},{id:'roleplay',label:'扮演互动恢复 2 生命',blocks:[{kind:'modify_resource',id:'heal2',target:'targets',resource:'hp',mode:'heal',amount:2}]}]}]),
   preset('frost_arrow','艾娃之书 · 冰霜箭',[{kind:'select_targets',id:'target',mode:'single',faction:'enemy',range:'far'},{kind:'roll_action_check',id:'roll',trait:'spellcast',advantage:'auto',difficulty:'target_defense'},{kind:'if_else',id:'hit',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[{kind:'deal_damage',id:'damage',formula:'2d6',damageType:'magic'},{kind:'apply_status',id:'freeze',target:'targets',statusId:'restrained',label:'束缚',polarity:'debuff',expiresOn:'manual',effects:[{kind:'prevent_movement'}]}]}],{groupName:'艾娃之书'}),
-  preset('armor_break','精准破甲 / 易伤打击',[{kind:'select_targets',id:'target',mode:'single',faction:'enemy',range:'melee'},{kind:'if_else',id:'check',condition:{kind:'has_status',target:'target',statusId:'vulnerable'},thenBlocks:[{kind:'deal_damage',id:'bonus',formula:'1d8+2',damageType:'physical'}],elseBlocks:[{kind:'apply_status',id:'vulnerable',target:'targets',statusId:'vulnerable',label:'易伤',polarity:'debuff',expiresOn:'on_hp_cleared',effects:[{kind:'grant_advantage_against'}]}]}]),
+  preset('armor_break','精准破甲 / 脆弱打击',[{kind:'select_targets',id:'target',mode:'single',faction:'enemy',range:'melee'},{kind:'if_else',id:'check',condition:{kind:'has_status',target:'target',statusId:'vulnerable'},thenBlocks:[{kind:'deal_damage',id:'bonus',formula:'1d8+2',damageType:'physical'}],elseBlocks:[{kind:'apply_status',id:'vulnerable',target:'targets',statusId:'vulnerable',label:'脆弱',polarity:'debuff',expiresOn:'on_hp_cleared',effects:[{kind:'grant_advantage_against'}]}]}]),
   preset('narrative','纯叙事领域卡',[{kind:'broadcast_log',id:'narrative',text:'描述领域卡效果，由 GM 裁定。'}]),
 ]
