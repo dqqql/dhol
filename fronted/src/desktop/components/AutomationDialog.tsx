@@ -1,5 +1,26 @@
 import { useEffect, useRef } from 'react'
-import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type RoomAutomationPatch, type RoomAutomationSettings, type TokenStatusSide } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterSummary, type MapToken, type RoomAutomationPatch, type RoomAutomationSettings, type TokenStatusSide } from '@dhgc/shared/desktop'
+import TokenIcon from '../map/token-icons'
+import TokenStatusBars from '../map/TokenStatusBars'
+
+const previewCharacter = { name: '守护者', resources: { hope: 4, hopeMax: 6, armor: [true, true, false, false, false], stress: [true, true, false, false, false, false], hp: [true, true, false, false, false, false] } } as CharacterSummary
+const playerPreviewToken: MapToken = { id: 'preview-player', image: 'guardian', name: '守护者', labelColor: '#243B53', x: 0, y: 0, binding: { kind: 'character', characterName: '守护者' } }
+const enemyPreviewToken: MapToken = { id: 'preview-enemy', image: 'dragon', name: '怪物', labelColor: '#7F1D1D', x: 0, y: 0, binding: { kind: 'enemy', enemyId: 'preview-enemy', enemyName: '怪物' }, enemyStatus: { hpMax: 6, hpMarked: 2, stressMax: 4, stressMarked: 2 } }
+
+function StatusPreview({ kind, automation }: { kind: 'playerTokenStatus' | 'enemyTokenStatus'; automation: RoomAutomationSettings }) {
+  const isEnemy = kind === 'enemyTokenStatus'
+  const token = isEnemy ? enemyPreviewToken : playerPreviewToken
+  return <div className={`automation-preview-box ${isEnemy ? 'automation-preview-box--enemy' : ''}`}>
+    <svg viewBox="-0.95 -0.95 2.9 3.05" role="img" aria-label={`${isEnemy ? '敌人' : '玩家'} Token 状态栏预览`}>
+      <rect x="-0.95" y="-0.95" width="2.9" height="3.05" fill="#FFFFFF" />
+      {[-1, 0, 1, 2].map(position => <g key={position} stroke="#E5E5DF" strokeWidth="0.012"><line x1={position} y1="-0.95" x2={position} y2="2.1" /><line x1="-0.95" y1={position} x2="1.95" y2={position} /></g>)}
+      <TokenIcon image={token.image} x={0.06} y={0.06} size={0.88} />
+      <TokenStatusBars token={token} automation={{ ...automation, enabled: true }} isGm characters={isEnemy ? [] : [previewCharacter]} enemyHand={[]} geometry={{ centerX: 0.5, centerY: 0.5, size: 0.88, labelY: 0.76 }} />
+      <rect x="0.02" y="0.76" width="0.96" height="0.31" fill={token.labelColor} stroke="#111111" strokeWidth="0.02" />
+      <text x="0.5" y="0.98" fill="#FFFFFF" textAnchor="middle" fontSize="0.23" fontWeight="800">{token.name}</text>
+    </svg>
+  </div>
+}
 
 const OPTIONS: Array<{ key: 'reactionRollToggle' | 'autoFearOnFearRoll' | 'autoHopeOnHopeRoll'; title: string; description: string }> = [
   { key: 'reactionRollToggle', title: '开启反应掷骰按钮', description: '在二元骰面板显示「反应掷骰」可选开关；反应掷骰不产生希望/恐惧点，也不会触发自动结算。' },
@@ -34,8 +55,9 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const resourceRows = (kind: 'playerTokenStatus' | 'enemyTokenStatus') => {
     const keys = kind === 'playerTokenStatus' ? ['hope', 'armor', 'stress', 'hp'] as const : ['hp', 'stress'] as const
     const names = { hope: '希望', armor: '护甲', stress: '压力', hp: '血量' }
-    const colors = { hope: '#E5A000', armor: '#004BD6', stress: '#7C3AED', hp: '#E6332A' }
+    const colors = { hope: '#004BD6', armor: '#94A3B8', stress: '#E5A000', hp: '#E6332A' }
     return <div className="automation-subpanel">
+      <div className="automation-subpanel__controls">
       {keys.map(resource => {
         const config = kind === 'playerTokenStatus' ? automation.playerTokenStatus[resource] : automation.enemyTokenStatus[resource as 'hp' | 'stress']
         return <div className="automation-resource-row" key={resource}>
@@ -44,6 +66,8 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <div className="automation-side-selector" role="group" aria-label={`${names[resource]}位置`}>{TOKEN_STATUS_SIDES.map(side => <button key={side} type="button" className={config.side === side ? 'is-active' : ''} aria-pressed={config.side === side} disabled={!ready || !automation.enabled || !config.enabled} onClick={() => onChange({ [kind]: { [resource]: { side } } })}>{sideLabels[side]}</button>)}</div>
         </div>
       })}
+      </div>
+      <StatusPreview kind={kind} automation={automation} />
       {kind === 'enemyTokenStatus' && <div className="automation-resource-row automation-resource-row--visibility"><span><strong>向玩家展示</strong><small>开启后玩家端也可看到敌人血量与压力槽</small></span>{toggle(automation.enemyTokenStatus.visibleToPlayers, () => onChange({ enemyTokenStatus: { visibleToPlayers: !automation.enemyTokenStatus.visibleToPlayers } }), '向玩家展示敌人状态', !automation.enabled)}</div>}
     </div>
   }

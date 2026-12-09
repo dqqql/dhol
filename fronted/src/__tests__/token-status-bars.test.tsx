@@ -1,7 +1,9 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { normalizeRoomAutomation, type MapToken } from '@dhgc/shared/desktop'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
-import { tokenStatusBars } from '../desktop/map/TokenStatusBars'
+import TokenStatusBars, { tokenStatusBars } from '../desktop/map/TokenStatusBars'
 
 const token: MapToken = { id: 't', image: 'dragon', name: 'Token', labelColor: '#111111', x: 1, y: 1 }
 const room = createRoomV2Fixture()
@@ -19,8 +21,9 @@ describe('token status geometry', () => {
     const settings = normalizeRoomAutomation({ enabled: true, playerTokenStatus: { enabled: true, hope: { side: 'top' }, armor: { side: 'top' }, stress: { side: 'top' }, hp: { side: 'top' } } })
     const bars = tokenStatusBars({ ...token, binding: { kind: 'character', characterName: character.name } }, settings, false, [character], [])
     const y = bars.map(bar => Number(bar.polygons[0].split(' ')[0].split(',')[1]))
-    expect(y[0] - y[1]).toBeCloseTo(0.155)
-    expect(y[1] - y[2]).toBeCloseTo(0.155)
+    expect(y[0]).toBeCloseTo(0.5 - 0.44 - 0.225)
+    expect(y[0] - y[1]).toBeCloseTo(0.17)
+    expect(y[1] - y[2]).toBeCloseTo(0.17)
   })
   it('gates enemy bars for players and prefers live GM marks', () => {
     const enemyToken = { ...token, binding: { kind: 'enemy' as const, enemyId: 'e', enemyName: 'Enemy' }, enemyStatus: { hpMarked: 1, hpMax: 5, stressMarked: 1, stressMax: 3 } }
@@ -43,5 +46,12 @@ describe('token status geometry', () => {
       const vertices = points(polygon)
       expect(vertices[1][0] - vertices[0][0]).toBeGreaterThan(0)
     }
+  })
+  it('renders the four resource colors and dark outlines', () => {
+    const character = { ...room.characters[0], resources: { hope: 1, hopeMax: 2, hp: [false, true], armor: [false, true], stress: [true, false] } }
+    const settings = normalizeRoomAutomation({ enabled: true, playerTokenStatus: { enabled: true } })
+    const markup = renderToStaticMarkup(createElement(TokenStatusBars, { token: { ...token, binding: { kind: 'character', characterName: character.name } }, automation: settings, isGm: false, characters: [character], enemyHand: [] }))
+    for (const color of ['#E6332A', '#FDEEEC', '#004BD6', '#EDF3FD', '#E5A000', '#FFF8E6', '#94A3B8', '#F1F5F9']) expect(markup).toContain(`fill="${color}"`)
+    expect(markup).toContain('stroke="#111111"')
   })
 })

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import type { RoomSync } from '../state/room-sync'
@@ -185,6 +185,23 @@ function TokenEditor({
   const [name, setName] = useState(token.name)
   const [color, setColor] = useState(token.labelColor)
   const [bindingMenuOpen, setBindingMenuOpen] = useState(false)
+  const [colorPopoverOpen, setColorPopoverOpen] = useState(false)
+  const colorPopoverRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!colorPopoverOpen) return
+    const dismiss = (event: PointerEvent) => {
+      if (!colorPopoverRef.current?.contains(event.target as Node)) setColorPopoverOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setColorPopoverOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [colorPopoverOpen])
   const handleColorPreset = (c: string) => {
     setColor(c)
     save({ labelColor: c })
@@ -227,32 +244,36 @@ function TokenEditor({
           ))}
         </div>
       </div>
-      <div className="room-map-editor-colors">
-        <span className="room-map-field-label">名牌底色</span>
-        <div className="room-map-color-swatches" role="group" aria-label="快捷名牌底色">
-          {LABEL_COLORS.map(c => (
-            <button
-              key={c}
-              type="button"
-              className={`room-map-color-swatch ${color.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}`}
-              style={{ backgroundColor: c }}
-              title={c}
-              aria-label={`名牌底色 ${c}`}
-              onClick={() => handleColorPreset(c)}
-            />
-          ))}
-          <label className="room-map-color-picker-label" title="自定义名牌底色">
-            <input
-              aria-label="名牌底色"
-              type="color"
-              value={color}
-              onChange={event => setColor(event.target.value)}
-            />
-          </label>
-        </div>
+      <div className="room-map-editor-colors" ref={colorPopoverRef}>
+        <button type="button" className="room-map-color-trigger room-map-btn-sm" aria-expanded={colorPopoverOpen} aria-controls="room-map-color-popover" onClick={() => setColorPopoverOpen(open => !open)}>
+          <span className="room-map-color-preview" style={{ backgroundColor: color }} />名牌底色
+        </button>
+        {colorPopoverOpen && <div id="room-map-color-popover" className="room-map-color-popover" role="group" aria-label="名牌底色">
+          <div className="room-map-color-swatches" role="group" aria-label="快捷名牌底色">
+            {LABEL_COLORS.map(c => (
+              <button
+                key={c}
+                type="button"
+                className={`room-map-color-swatch ${color.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}`}
+                style={{ backgroundColor: c }}
+                title={c}
+                aria-label={`名牌底色 ${c}`}
+                onClick={() => { handleColorPreset(c); setColorPopoverOpen(false) }}
+              />
+            ))}
+            <label className="room-map-color-picker-label" title="自定义名牌底色">
+              <input
+                aria-label="名牌底色"
+                type="color"
+                value={color}
+                onChange={event => setColor(event.target.value)}
+              />
+            </label>
+          </div>
+        </div>}
       </div>
       <div className="room-map-editor-actions">
-        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill">已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
+        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill"><span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
         <RangeControl value={rangeIndex} onChange={onRangeChange} />
         <button type="submit" className="button--primary room-map-btn-sm" disabled={!hasChanges}>
           保存
@@ -336,6 +357,7 @@ export default function MapPanel({
   enemyHand,
   characters,
   onMapAttack,
+  combatToast,
 }: {
   map: RoomMap
   sync: RoomSync
@@ -348,6 +370,7 @@ export default function MapPanel({
   enemyHand: EnemyHandCard[]
   characters: CharacterSummary[]
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
+  combatToast?: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [minimized, setMinimized] = useState(false)
@@ -886,7 +909,7 @@ export default function MapPanel({
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
                     {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
-                    {isAttackTarget && <rect x=".02" y=".02" width={footprint - .04} height={footprint - .04} fill="none" stroke={aiming?.targetId === token.id ? '#E6332A' : '#16A34A'} strokeWidth=".1" strokeDasharray=".2 .1" pointerEvents="none" />}
+                    {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id ? '#E6332A' : '#004BD6'} strokeWidth={aiming?.targetId === token.id ? '0.085' : '0.065'} pointerEvents="none" />}
                     {inRange && activeRange && (
                       <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}
                         fill="none" stroke={activeRange.color} strokeWidth="0.065" pointerEvents="none" />
@@ -926,12 +949,13 @@ export default function MapPanel({
   )
 
   if (minimized) return <MiniMap mapWidth={miniBounds.width} mapHeight={miniBounds.height} from={transitionFrom}
-    onExpand={rect => { setTransitionFrom(rect); setMinimized(false) }} onClose={onClose}>{mapBoard}</MiniMap>
+    onExpand={rect => { setTransitionFrom(rect); setMinimized(false) }} onClose={onClose}>{mapBoard}{combatToast}</MiniMap>
 
   return (
     <dialog
       ref={dialog}
       className="room-map-dialog"
+      onContextMenu={event => { if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) event.preventDefault() }}
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
@@ -939,6 +963,7 @@ export default function MapPanel({
         void closeMap()
       }}
     >
+      {combatToast}
       <header className="room-map-header">
         <div className="room-map-header-left">
           <h2 id="room-map-heading">房间地图</h2>
@@ -1131,7 +1156,7 @@ export default function MapPanel({
         {mapBoard}
       </div>
 
-      {enemyContext && <div ref={enemyContextRef} className="room-map-enemy-context" style={{ left: enemyContext.x, top: enemyContext.y }}><button type="button" onClick={() => {
+      {enemyContext && <div ref={enemyContextRef} className="room-map-enemy-context" onContextMenu={event => event.preventDefault()} style={{ left: enemyContext.x, top: enemyContext.y }}><button type="button" onClick={() => {
         const token = projected.tokens.get(enemyContext.tokenId)
         const binding = token?.binding
         if (binding?.kind === 'enemy') setAiming({ sourceId: token!.id, enemyId: binding.enemyId, targetId: null, advantage: 'normal' })
