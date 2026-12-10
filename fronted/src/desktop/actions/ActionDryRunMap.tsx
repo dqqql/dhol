@@ -1,7 +1,14 @@
 import { memo, useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { ActionScript, ActorStatus } from '@dhgc/shared/desktop'
+import type { ActorStatus } from '@dhgc/shared/desktop'
 import { statusBadgeVisual, type BadgeVisual } from '../map/TokenStatusBadges'
-import { computeDryRunPreview, DRY_RUN_GRID_SIZE, type SimToken } from './action-editor-helpers'
+import {
+  computeDryRunPreview,
+  DRY_RUN_GRID_SIZE,
+  MAX_SIM_FACTION_COUNT,
+  simTokenActorKey,
+  type DryRunPreviewConfig,
+  type SimToken,
+} from './action-editor-helpers'
 
 const DRAG_THRESHOLD_PX = 4
 
@@ -31,12 +38,6 @@ const DryRunGridCells = memo(function DryRunGridCells() {
   )
 })
 
-function actorKeyForSimToken(token: SimToken): string {
-  if (token.binding?.kind === 'character') return `pc:${token.binding.characterName}`
-  if (token.binding?.kind === 'enemy') return `enemy:${token.binding.enemyId}`
-  return `enemy:${token.id}`
-}
-
 function clampGridCoord(value: number): number {
   return Math.max(0, Math.min(DRY_RUN_GRID_SIZE - 1, value))
 }
@@ -60,20 +61,26 @@ interface DragVisual {
 }
 
 const ActionDryRunMap = memo(function ActionDryRunMap({
-  action,
+  previewConfig,
   tokens,
   primaryTargetId,
   statuses,
   onSelectToken,
   onMoveToken,
+  onAddEnemy,
+  onAddAlly,
+  onRemoveToken,
   onReset,
 }: {
-  action: ActionScript | null
+  previewConfig: DryRunPreviewConfig | null
   tokens: SimToken[]
   primaryTargetId: string
   statuses: ActorStatus[]
   onSelectToken: (tokenId: string) => void
   onMoveToken: (tokenId: string, x: number, y: number) => void
+  onAddEnemy: () => void
+  onAddAlly: () => void
+  onRemoveToken: (tokenId: string) => void
   onReset: () => void
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
@@ -81,14 +88,28 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
   const [dragVisual, setDragVisual] = useState<DragVisual | null>(null)
 
   const preview = useMemo(
-    () => computeDryRunPreview(action, tokens, primaryTargetId),
-    [action, tokens, primaryTargetId]
+    () => computeDryRunPreview(previewConfig, tokens, primaryTargetId),
+    [previewConfig, tokens, primaryTargetId]
   )
+
+  const { enemyCount, allyCount, selectedRemovableId } = useMemo(() => {
+    let enemies = 0
+    let allies = 0
+    let removableId: string | null = null
+    for (const token of tokens) {
+      if (token.role === 'enemy') enemies++
+      else if (token.role === 'ally') allies++
+      if (token.id === primaryTargetId && token.role !== 'caster') removableId = token.id
+    }
+    return { enemyCount: enemies, allyCount: allies, selectedRemovableId: removableId }
+  }, [tokens, primaryTargetId])
+
+  const boardFull = tokens.length >= DRY_RUN_GRID_SIZE * DRY_RUN_GRID_SIZE
 
   const badgesByTokenId = useMemo(() => {
     const map = new Map<string, BadgeVisual[]>()
     for (const token of tokens) {
-      const key = actorKeyForSimToken(token)
+      const key = simTokenActorKey(token)
       const list = statuses.filter(s => s.actorKey === key).slice(0, 3).map(statusBadgeVisual)
       if (list.length > 0) map.set(token.id, list)
     }
@@ -174,11 +195,40 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
   }, [dragVisual, tokens])
 
   return (
-    <div className="ae-minimap" aria-label="战术小地图预览">
+    <div className="ae-minimap" aria-label="战术演练沙盘">
       <div className="ae-minimap__head">
-        <span>战术预览 (7×7)</span>
+        <span>演练沙盘 (7×7)</span>
+      </div>
+      <div className="ae-minimap__toolbar" role="toolbar" aria-label="沙盘单位操作">
+        <button
+          type="button"
+          className="ae-btn-sm"
+          disabled={enemyCount >= MAX_SIM_FACTION_COUNT || boardFull}
+          title={enemyCount >= MAX_SIM_FACTION_COUNT ? `敌方最多 ${MAX_SIM_FACTION_COUNT} 个` : '在最近空位添加敌人'}
+          onClick={onAddEnemy}
+        >
+          + 敌人
+        </button>
+        <button
+          type="button"
+          className="ae-btn-sm"
+          disabled={allyCount >= MAX_SIM_FACTION_COUNT || boardFull}
+          title={allyCount >= MAX_SIM_FACTION_COUNT ? `友方最多 ${MAX_SIM_FACTION_COUNT} 个` : '在最近空位添加盟友'}
+          onClick={onAddAlly}
+        >
+          + 盟友
+        </button>
+        <button
+          type="button"
+          className={`ae-btn-sm ${selectedRemovableId ? 'is-danger' : ''}`}
+          disabled={!selectedRemovableId}
+          title={selectedRemovableId ? '移除当前选中的单位' : '请先点击选中要移除的非施法者单位'}
+          onClick={() => { if (selectedRemovableId) onRemoveToken(selectedRemovableId) }}
+        >
+          移除选中
+        </button>
         <button type="button" className="ae-btn-sm" onClick={onReset}>
-          重置位置
+          重置站位
         </button>
       </div>
       <div className="ae-minimap__board-wrap">
@@ -188,6 +238,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
           viewBox={`0 0 ${DRY_RUN_GRID_SIZE} ${DRY_RUN_GRID_SIZE}`}
           role="img"
           aria-label="模拟运行 7×7 战术网格"
+          onContextMenu={e => e.preventDefault()}
           onPointerMove={handleSvgPointerMove}
           onPointerUp={e => finishDrag(e, false)}
           onPointerCancel={e => finishDrag(e, true)}
@@ -260,6 +311,11 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
                   transition: isDragging ? 'none' : 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
                 onPointerDown={e => handleTokenPointerDown(token, e)}
+                onContextMenu={e => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  if (token.role !== 'caster') onRemoveToken(token.id)
+                }}
               >
                 <title>{token.name}</title>
                 {isSelected && (
@@ -330,7 +386,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
         <span><i style={{ background: '#004BD6' }} />施法者</span>
         <span><i style={{ background: '#E6332A' }} />敌人</span>
         <span><i style={{ background: '#15803D' }} />友方</span>
-        <span className="ae-minimap__hint">点击角色选中目标，拖动可自由调整站位</span>
+        <span className="ae-minimap__hint">切换行动保留沙盘；点击选中，拖动移位，右键移除</span>
       </div>
     </div>
   )

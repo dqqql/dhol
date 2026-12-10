@@ -285,7 +285,7 @@ describe('ActionEditorDialog', () => {
     expect(container.querySelector('[data-sim-token="sim-enemy-1"] [data-sim-badge="束"]')).toBeTruthy()
 
     // Reset minimap restores positions and clears simulated badges
-    const resetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '重置位置')!
+    const resetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '重置站位')!
     await act(async () => { resetBtn.click() })
     expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-cell')).toBe('4,3')
     expect(container.querySelector('[data-sim-token="sim-enemy-1"] [data-sim-badge="束"]')).toBeNull()
@@ -345,7 +345,7 @@ describe('ActionEditorDialog', () => {
       root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
     })
 
-    expect(container.textContent).toContain('点击角色选中目标，拖动可自由调整站位')
+    expect(container.textContent).toContain('切换行动保留沙盘；点击选中，拖动移位，右键移除')
 
     const svg = container.querySelector('.ae-minimap__svg') as SVGSVGElement
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
@@ -583,5 +583,130 @@ describe('ActionEditorDialog', () => {
       fireDrag(thenContainer, 'drop', dt4)
     })
     expect(thenContainer.querySelectorAll('[data-block-id]').length).toBe(1)
+  })
+
+  it('persists sandbox tokens across action switches, supports adding/removing enemies & allies, and includes added units in dry-run', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const actions: ActionScript[] = [
+      {
+        schemaVersion: 1,
+        id: 'act_aoe',
+        name: '范围束缚',
+        scope: 'character',
+        equipped: true,
+        range: 'melee',
+        trigger: { kind: 'on_manual_cast' },
+        body: [
+          { kind: 'select_targets', id: 'sel1', mode: 'area_around_self', faction: 'enemy', range: 'melee' },
+          { kind: 'apply_status', id: 'st1', target: 'targets', statusId: 'restrained', label: '束缚', polarity: 'debuff', expiresOn: 'manual' },
+        ],
+      },
+      {
+        schemaVersion: 1,
+        id: 'act_single',
+        name: '单体攻击',
+        scope: 'character',
+        equipped: false,
+        range: 'far',
+        trigger: { kind: 'on_manual_cast' },
+        body: [
+          { kind: 'select_targets', id: 'sel2', mode: 'single', faction: 'enemy', range: 'far' },
+        ],
+      },
+    ]
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={actions} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    const btn = (label: string) =>
+      Array.from(container.querySelectorAll('.ae-minimap__toolbar button')).find(b => b.textContent?.trim() === label) as HTMLButtonElement
+
+    // 1. Add enemy -> sim-enemy-3 created at nearest empty cell (adjacent to caster, within melee)
+    await act(async () => { btn('+ 敌人').click() })
+    expect(container.querySelector('[data-sim-token="sim-enemy-3"]')).toBeTruthy()
+
+    // Add up to 6 enemies -> button becomes disabled
+    for (let i = 0; i < 3; i++) {
+      await act(async () => { btn('+ 敌人').click() })
+    }
+    expect(container.querySelectorAll('[data-sim-token^="sim-enemy-"]').length).toBe(6)
+    expect(btn('+ 敌人').disabled).toBe(true)
+
+    // Add ally -> sim-ally-2 created, add up to 6 allies -> button becomes disabled
+    await act(async () => { btn('+ 盟友').click() })
+    expect(container.querySelector('[data-sim-token="sim-ally-2"]')).toBeTruthy()
+    for (let i = 0; i < 4; i++) {
+      await act(async () => { btn('+ 盟友').click() })
+    }
+    expect(container.querySelectorAll('[data-sim-token^="sim-ally-"]').length).toBe(6)
+    expect(btn('+ 盟友').disabled).toBe(true)
+
+    // 2. Right-click removes non-caster token; right-clicking caster does not remove caster
+    const enemy6 = container.querySelector('[data-sim-token="sim-enemy-6"]')!
+    await act(async () => {
+      enemy6.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelector('[data-sim-token="sim-enemy-6"]')).toBeNull()
+    expect(btn('+ 敌人').disabled).toBe(false)
+
+    const caster = container.querySelector('[data-sim-token="sim-caster"]')!
+    await act(async () => {
+      caster.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelector('[data-sim-token="sim-caster"]')).toBeTruthy()
+
+    // Click to select sim-enemy-5 and remove via '移除选中' button
+    const svg = container.querySelector('.ae-minimap__svg') as SVGSVGElement
+    const enemy5 = container.querySelector('[data-sim-token="sim-enemy-5"]')!
+    await act(async () => {
+      enemy5.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 10, button: 0, clientX: 10, clientY: 10 }))
+      svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 10, button: 0, clientX: 10, clientY: 10 }))
+    })
+    expect(btn('移除选中').disabled).toBe(false)
+    await act(async () => { btn('移除选中').click() })
+    expect(container.querySelector('[data-sim-token="sim-enemy-5"]')).toBeNull()
+    expect(btn('移除选中').disabled).toBe(true)
+
+    // 3. Drag sim-enemy-3 or move via drag, switch action on the left -> sandbox keeps added tokens & positions
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 280,
+      height: 280,
+      right: 280,
+      bottom: 280,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const enemy4 = container.querySelector('[data-sim-token="sim-enemy-4"]')!
+    await act(async () => {
+      enemy4.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 11, button: 0, clientX: 100, clientY: 100 }))
+      svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 11, clientX: 20, clientY: 20 }))
+      svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 11, button: 0, clientX: 20, clientY: 20 }))
+    })
+    expect(container.querySelector('[data-sim-token="sim-enemy-4"]')?.getAttribute('data-cell')).toBe('0,0')
+
+    const secondActionBtn = Array.from(container.querySelectorAll('.ae-action-item__main')).find(b => b.textContent?.includes('单体攻击')) as HTMLButtonElement
+    await act(async () => { secondActionBtn.click() })
+    expect(container.querySelector('[data-sim-token="sim-enemy-3"]')).toBeTruthy()
+    expect(container.querySelector('[data-sim-token="sim-ally-2"]')).toBeTruthy()
+    expect(container.querySelector('[data-sim-token="sim-enemy-4"]')?.getAttribute('data-cell')).toBe('0,0')
+
+    // 4. Switch back to '范围束缚' and run dry-run -> newly added sim-enemy-3 (adjacent to caster) gets 束缚 badge!
+    const firstActionBtn = Array.from(container.querySelectorAll('.ae-action-item__main')).find(b => b.textContent?.includes('范围束缚')) as HTMLButtonElement
+    await act(async () => { firstActionBtn.click() })
+    const dryRunBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 模拟运行'))!
+    await act(async () => { dryRunBtn.click() })
+    expect(container.querySelector('[data-sim-token="sim-enemy-3"] [data-sim-badge="束"]')).toBeTruthy()
+
+    // 5. '重置站位' restores default 4 tokens (1 caster + 2 enemies + 1 ally) and clears badges
+    await act(async () => { btn('重置站位').click() })
+    expect(container.querySelectorAll('[data-sim-token]').length).toBe(4)
+    expect(container.querySelector('[data-sim-token="sim-enemy-3"]')).toBeNull()
+    expect(container.querySelector('[data-sim-token="sim-ally-2"]')).toBeNull()
+    expect(container.querySelector('[data-sim-token="sim-enemy-1"] [data-sim-badge="束"]')).toBeNull()
   })
 })

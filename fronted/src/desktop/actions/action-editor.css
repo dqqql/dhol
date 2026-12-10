@@ -760,6 +760,16 @@
   font-weight: 900;
   color: var(--ink, #0A0A0A);
 }
+.ae-minimap__toolbar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.ae-minimap__toolbar .ae-btn-sm {
+  padding: 4px 4px;
+  text-align: center;
+  white-space: nowrap;
+}
 .ae-minimap__board-wrap {
   width: 100%;
   aspect-ratio: 1 / 1;

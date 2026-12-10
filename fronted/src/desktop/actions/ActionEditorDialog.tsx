@@ -30,20 +30,24 @@ import {
   createBlankAction,
   createDefaultBlock,
   createInitialSimTokens,
+  createNextSimToken,
   defaultCondition,
   defaultRangeForBlock,
   DRY_RUN_GRID_SIZE,
+  dryRunPreviewConfigKey,
   EXPIRY_OPTIONS,
   insertBlockInTree,
   instantiatePreset,
   moveBlockInTree,
   newId,
+  parseDryRunPreviewConfigKey,
   POLARITY_OPTIONS,
   RANGE_LABELS,
   RANGE_OPTIONS,
   RESOURCE_OPTIONS,
   ROLL_TRAIT_OPTIONS,
   ROOT_CONTAINER_TARGET,
+  simTokenActorKey,
   syncActionBlocksRange,
   TRAIT_OPTIONS,
   actionPrimaryRange,
@@ -1230,11 +1234,13 @@ export default function ActionEditorDialog({
   const dragSourceRef = useRef<DragBlockSource | null>(null)
   const dropIndicatorRef = useRef<DropIndicatorState | null>(null)
   const selectedBodyRef = useRef<ActionBlock[]>([])
+  const simTokensRef = useRef(simTokens)
 
   useEffect(() => {
     equippedCountRef.current = equippedActions.length
     selectedBodyRef.current = selectedAction?.body ?? []
-  }, [equippedActions.length, selectedAction])
+    simTokensRef.current = simTokens
+  }, [equippedActions.length, selectedAction, simTokens])
 
   const updateSelected = useCallback((updater: (current: ActionScript) => ActionScript) => {
     const id = selectedIdRef.current
@@ -1523,6 +1529,8 @@ export default function ActionEditorDialog({
   }, [mockStatusIds, primaryTargetId, simTokens])
 
   const displayedSimStatuses = hasRunSim ? simStatuses : mockTargetStatuses
+  const previewConfigKey = useMemo(() => dryRunPreviewConfigKey(selectedAction), [selectedAction])
+  const previewConfig = useMemo(() => parseDryRunPreviewConfigKey(previewConfigKey), [previewConfigKey])
 
   const handleSelectSimToken = useCallback((tokenId: string) => {
     setPrimaryTargetId(prev => (prev === tokenId ? '' : tokenId))
@@ -1530,6 +1538,29 @@ export default function ActionEditorDialog({
 
   const handleMoveSimToken = useCallback((tokenId: string, x: number, y: number) => {
     setSimTokens(prev => prev.map(t => (t.id === tokenId ? { ...t, x, y } : t)))
+  }, [])
+
+  const handleAddSimEnemy = useCallback(() => {
+    setSimTokens(prev => {
+      const next = createNextSimToken(prev, 'enemy')
+      return next ? [...prev, next] : prev
+    })
+  }, [])
+
+  const handleAddSimAlly = useCallback(() => {
+    setSimTokens(prev => {
+      const next = createNextSimToken(prev, 'ally')
+      return next ? [...prev, next] : prev
+    })
+  }, [])
+
+  const handleRemoveSimToken = useCallback((tokenId: string) => {
+    const target = simTokensRef.current.find(t => t.id === tokenId)
+    if (!target || target.role === 'caster') return
+    const removedKey = simTokenActorKey(target)
+    setSimTokens(prev => prev.filter(t => t.id !== tokenId))
+    setSimStatuses(prev => prev.filter(s => s.actorKey !== removedKey))
+    setPrimaryTargetId(prev => (prev === tokenId ? '' : prev))
   }, [])
 
   const handleResetSim = useCallback(() => {
@@ -1556,7 +1587,7 @@ export default function ActionEditorDialog({
       }))
       const simRoom: RoomV2Model = {
         ...room,
-        statuses: mockTargetStatuses,
+        statuses: displayedSimStatuses,
         map: { tokens: simTokens.map(t => ({ ...t })), strokes: [] },
       }
       const result = await runActionScript({
@@ -1873,12 +1904,15 @@ export default function ActionEditorDialog({
                 </ol>
               )}
               <ActionDryRunMap
-                action={selectedAction}
+                previewConfig={previewConfig}
                 tokens={simTokens}
                 primaryTargetId={primaryTargetId}
                 statuses={displayedSimStatuses}
                 onSelectToken={handleSelectSimToken}
                 onMoveToken={handleMoveSimToken}
+                onAddEnemy={handleAddSimEnemy}
+                onAddAlly={handleAddSimAlly}
+                onRemoveToken={handleRemoveSimToken}
                 onReset={handleResetSim}
               />
             </div>

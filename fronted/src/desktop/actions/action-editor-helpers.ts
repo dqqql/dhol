@@ -582,10 +582,85 @@ export function actionPrimaryRange(action: ActionScript): ActionRange | undefine
 }
 
 export const DRY_RUN_GRID_SIZE = 7
+export const MAX_SIM_FACTION_COUNT = 6
 
 export interface SimToken extends MapToken {
   role: 'caster' | 'enemy' | 'ally'
   shortLabel: string
+}
+
+export function simTokenActorKey(token: SimToken): string {
+  if (token.binding?.kind === 'character') return `pc:${token.binding.characterName}`
+  if (token.binding?.kind === 'enemy') return `enemy:${token.binding.enemyId}`
+  return `enemy:${token.id}`
+}
+
+export function findNearestEmptySimCell(
+  tokens: SimToken[],
+  role: 'enemy' | 'ally'
+): { x: number; y: number } | null {
+  const occupied = new Set(tokens.map(t => `${t.x},${t.y}`))
+  const caster = tokens.find(t => t.role === 'caster')
+  const anchorX = caster?.x ?? 3
+  const anchorY = caster?.y ?? 3
+  const candidates: Array<{ x: number; y: number; dist: number; sideBias: number }> = []
+  for (let y = 0; y < DRY_RUN_GRID_SIZE; y++) {
+    for (let x = 0; x < DRY_RUN_GRID_SIZE; x++) {
+      if (occupied.has(`${x},${y}`)) continue
+      const dist = Math.hypot(x - anchorX, y - anchorY)
+      const sideBias = role === 'enemy' ? (x >= anchorX ? 0 : 1) : (x <= anchorX ? 0 : 1)
+      candidates.push({ x, y, dist, sideBias })
+    }
+  }
+  if (candidates.length === 0) return null
+  candidates.sort((a, b) => a.dist - b.dist || a.sideBias - b.sideBias || a.y - b.y || a.x - b.x)
+  return { x: candidates[0].x, y: candidates[0].y }
+}
+
+export function createNextSimToken(tokens: SimToken[], role: 'enemy' | 'ally'): SimToken | null {
+  const existingRoleCount = tokens.filter(t => t.role === role).length
+  if (existingRoleCount >= MAX_SIM_FACTION_COUNT) return null
+  const cell = findNearestEmptySimCell(tokens, role)
+  if (!cell) return null
+
+  const usedIds = new Set(tokens.map(t => t.id))
+  let num = role === 'enemy' ? 1 : 2
+  if (role === 'ally' && !usedIds.has('sim-ally-1') && existingRoleCount === 0) {
+    num = 1
+  }
+  while (usedIds.has(role === 'enemy' ? `sim-enemy-${num}` : `sim-ally-${num}`)) {
+    num++
+  }
+
+  if (role === 'enemy') {
+    const id = `sim-enemy-${num}`
+    const name = `木桩敌${num}`
+    return {
+      id,
+      role: 'enemy',
+      shortLabel: `敌${num}`,
+      image: 'golem',
+      name,
+      labelColor: '#E6332A',
+      x: cell.x,
+      y: cell.y,
+      binding: { kind: 'enemy', enemyId: id, enemyName: name },
+    }
+  }
+
+  const id = `sim-ally-${num}`
+  const name = num === 1 ? '木桩友方' : `木桩友${num}`
+  return {
+    id,
+    role: 'ally',
+    shortLabel: num === 1 ? '友' : `友${num}`,
+    image: 'seraph',
+    name,
+    labelColor: '#15803D',
+    x: cell.x,
+    y: cell.y,
+    binding: { kind: 'character', characterName: name },
+  }
 }
 
 export function createInitialSimTokens(characterName: string): SimToken[] {
@@ -654,12 +729,51 @@ export interface DryRunMapPreview {
   resolvedTargets: SimToken[]
 }
 
+export interface DryRunPreviewConfig {
+  range?: ActionRange
+  selectBlock: Pick<Extract<ActionBlock, { kind: 'select_targets' }>, 'mode' | 'faction' | 'range' | 'aoeRadius' | 'maxCount'> | null
+  moveAreaBlock: Pick<Extract<ActionBlock, { kind: 'move_token'; target: 'area' }>, 'range' | 'faction'> | null
+}
+
 function findPreviewSelectBlock(blocks: ActionBlock[]): Extract<ActionBlock, { kind: 'select_targets' }> | null {
   return blocks.find((block): block is Extract<ActionBlock, { kind: 'select_targets' }> => block.kind === 'select_targets') ?? null
 }
 
 function findPreviewAreaMoveBlock(blocks: ActionBlock[]): Extract<ActionBlock, { kind: 'move_token'; target: 'area' }> | null {
   return blocks.find((block): block is Extract<ActionBlock, { kind: 'move_token'; target: 'area' }> => block.kind === 'move_token' && block.target === 'area') ?? null
+}
+
+export function extractDryRunPreviewConfig(action: ActionScript | null): DryRunPreviewConfig | null {
+  if (!action) return null
+  const selectBlock = findPreviewSelectBlock(action.body)
+  const moveAreaBlock = selectBlock ? null : findPreviewAreaMoveBlock(action.body)
+  return {
+    range: action.range,
+    selectBlock: selectBlock
+      ? {
+          mode: selectBlock.mode,
+          faction: selectBlock.faction,
+          range: selectBlock.range,
+          aoeRadius: selectBlock.aoeRadius,
+          maxCount: selectBlock.maxCount,
+        }
+      : null,
+    moveAreaBlock: moveAreaBlock
+      ? {
+          range: moveAreaBlock.range,
+          faction: moveAreaBlock.faction,
+        }
+      : null,
+  }
+}
+
+export function dryRunPreviewConfigKey(action: ActionScript | null): string {
+  const cfg = extractDryRunPreviewConfig(action)
+  return cfg ? JSON.stringify(cfg) : ''
+}
+
+export function parseDryRunPreviewConfigKey(key: string): DryRunPreviewConfig | null {
+  return key ? (JSON.parse(key) as DryRunPreviewConfig) : null
 }
 
 function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 'all'): boolean {
@@ -669,13 +783,13 @@ function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 
 }
 
 export function computeDryRunPreview(
-  action: ActionScript | null,
+  actionOrConfig: ActionScript | DryRunPreviewConfig | null,
   tokens: SimToken[],
   primaryTargetId: string
 ): DryRunMapPreview {
   const caster = tokens.find(t => t.role === 'caster')
   const primary = tokens.find(t => t.id === primaryTargetId) ?? tokens.find(t => t.role === 'enemy') ?? tokens[0]
-  if (!action || !caster) {
+  if (!actionOrConfig || !caster) {
     return {
       selectedTokenIds: new Set(primary ? [primary.id] : []),
       castRing: null,
@@ -684,9 +798,13 @@ export function computeDryRunPreview(
     }
   }
 
-  const selectBlock = findPreviewSelectBlock(action.body)
+  const config: DryRunPreviewConfig = 'body' in actionOrConfig
+    ? extractDryRunPreviewConfig(actionOrConfig)!
+    : actionOrConfig
+
+  const selectBlock = config.selectBlock
   if (!selectBlock) {
-    const moveArea = findPreviewAreaMoveBlock(action.body)
+    const moveArea = config.moveAreaBlock
     if (moveArea) {
       const radius = actionRangeRadius(moveArea.range)
       const inRange = tokens.filter(t => t.id !== caster.id && tokenTouchesRange(caster, radius, t) && matchesSimFaction(t, moveArea.faction ?? 'all'))
@@ -697,7 +815,7 @@ export function computeDryRunPreview(
         resolvedTargets: inRange,
       }
     }
-    const fallbackRange = action.range
+    const fallbackRange = config.range
     return {
       selectedTokenIds: new Set(primary ? [primary.id] : []),
       castRing: fallbackRange && fallbackRange !== 'self'
