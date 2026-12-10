@@ -349,7 +349,7 @@ export class RoomV2Storage {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
           expiresAt: meta.expiresAt, seq: row.seq, gmId: effectiveGmId(meta),
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
-          characters, characterBindings, characterActions: automation.actionEditor ? this.characterActions() : {}, statuses: automation.actionEditor ? this.statuses().filter(status => status.visibility !== 'gm_only' || actor === effectiveGmId(meta)) : [], fear: { value: row.fear, max: 12 }, automation, clocks: this.clocks(), dice, roomLog: this.roomLog(),
+          characters, characterBindings, characterActions: isActionEditorBetaRoom(meta.inviteCode) ? this.characterActions() : {}, statuses: isActionEditorBetaRoom(meta.inviteCode) ? this.statuses().filter(status => status.visibility !== 'gm_only' || actor === effectiveGmId(meta)) : [], fear: { value: row.fear, max: 12 }, automation, clocks: this.clocks(), dice, roomLog: this.roomLog(),
           ...(includeMap ? { map: this.roomMap() } : {}),
           xCard: row.xcard_json ? JSON.parse(row.xcard_json) as RoomV2Model['xCard'] : { active: false, updatedAt: null },
         },
