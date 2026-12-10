@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
-import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
+import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation, isActionEditorBetaRoom } from '../room-v2-model'
 
 describe('v2 protocol', () => {
+  it('recognizes only the BDG666 beta invite code', () => {
+    expect(isActionEditorBetaRoom(' bdg666 ')).toBe(true)
+    expect(isActionEditorBetaRoom('ABC123')).toBe(false)
+    expect(isActionEditorBetaRoom(null)).toBe(false)
+  })
   it('accepts only valid GM target identifiers', () => {
     const base = { protocolVersion: 2, requestId: 'gm-transfer', type: 'room.setGm' }
     expect(parseMutationCommand({ ...base, targetPlayerId: 'player-2' })).toMatchObject({ type: 'room.setGm', targetPlayerId: 'player-2' })
@@ -33,6 +38,11 @@ describe('v2 protocol', () => {
     }
   })
   it('normalizes legacy settings and validates nested status patches', () => {
+    expect(DEFAULT_ROOM_AUTOMATION.mapEnabled).toBe(true)
+    expect(DEFAULT_ROOM_AUTOMATION.enemyEnabled).toBe(true)
+    expect(normalizeRoomAutomation({}).mapEnabled).toBe(true)
+    expect(normalizeRoomAutomation({}).enemyEnabled).toBe(true)
+    expect(normalizeRoomAutomation({ mapEnabled: false, enemyEnabled: false })).toMatchObject({ mapEnabled: false, enemyEnabled: false })
     expect(normalizeRoomAutomation({ enabled: true }).playerTokenStatus).toEqual(DEFAULT_ROOM_AUTOMATION.playerTokenStatus)
     expect(normalizeRoomAutomation({ enemyTokenStatus: { hp: { side: 'invalid' } } }).enemyTokenStatus).toEqual(DEFAULT_ROOM_AUTOMATION.enemyTokenStatus)
     const merged = mergeRoomAutomation(DEFAULT_ROOM_AUTOMATION, { playerTokenStatus: { hp: { side: 'top' } }, enemyTokenStatus: { visibleToPlayers: true } })
@@ -40,8 +50,9 @@ describe('v2 protocol', () => {
     expect(merged.playerTokenStatus.armor.side).toBe('left')
     expect(merged.enemyTokenStatus.visibleToPlayers).toBe(true)
     const base = { protocolVersion: 2, requestId: 'nested', type: 'room.updateAutomation' }
+    expect(parseMutationCommand({ ...base, patch: { mapEnabled: false, enemyEnabled: false } })).toMatchObject({ patch: { mapEnabled: false, enemyEnabled: false } })
     expect(parseMutationCommand({ ...base, patch: { playerTokenStatus: { hp: { side: 'left' } }, enemyTokenStatus: { visibleToPlayers: true } } })).toMatchObject({ patch: { playerTokenStatus: { hp: { side: 'left' } } } })
-    for (const patch of [{ playerTokenStatus: { hp: { side: 'diagonal' } } }, { enemyTokenStatus: { visibleToPlayers: 1 } }, { playerTokenStatus: { unknown: true } }, { enemyTokenStatus: { hp: { extra: true } } }, { unknown: true }]) {
+    for (const patch of [{ mapEnabled: 'yes' }, { enemyEnabled: 0 }, { playerTokenStatus: { hp: { side: 'diagonal' } } }, { enemyTokenStatus: { visibleToPlayers: 1 } }, { playerTokenStatus: { unknown: true } }, { enemyTokenStatus: { hp: { extra: true } } }, { unknown: true }]) {
       expect(() => parseMutationCommand({ ...base, patch })).toThrow('INVALID_COMMAND')
     }
   })

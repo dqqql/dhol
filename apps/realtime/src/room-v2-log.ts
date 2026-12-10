@@ -5,6 +5,11 @@ import type { MutationCommand, RoomEvent } from '@dhgc/shared/desktop'
 export function roomActionText(command: MutationCommand, event: RoomEvent, deletedClockName?: string): string | null {
   switch (event.type) {
     case 'character.deleted': return `已移除角色【${event.name}】`
+    case 'character.actionsChanged': return `保存【${event.name}】的 ${event.actions.length} 个动作`
+    case 'status.changed': return '更新状态'
+    case 'room.batched': return `执行 ${event.events.length} 项动作效果`
+    case 'action.interactionPrompted': return `请求【${event.interaction.targetCharacterName}】进行反应掷骰`
+    case 'action.interactionResolved': return `反应掷骰已${event.outcome === 'ignore' ? '忽略' : event.outcome === 'success' ? '成功' : '失败'}`
     case 'character.ownerChanged': return `${event.playerId ? '绑定' : '解绑'}角色【${event.name}】`
     case 'combat.damageResolved': return event.action === 'ignore' ? `【${event.characterName}】忽略本次伤害提醒` : event.armorMarked ? `【${event.characterName}】标记 ${event.armorMarked} 护甲并标记 ${event.hpMarked} 点生命` : `【${event.characterName}】承受伤害：标记 ${event.hpMarked} 点生命`
     case 'character.resourcesChanged': {

@@ -23,6 +23,10 @@ function StatusPreview({ kind, automation }: { kind: 'playerTokenStatus' | 'enem
   </div>
 }
 
+const BASE_MODULE_OPTIONS: Array<{ key: 'mapEnabled' | 'enemyEnabled'; title: string; description: string }> = [
+  { key: 'mapEnabled', title: '启用地图', description: '开启后可使用房间地图、Token 放置与玩家绑定功能；关闭后顶栏隐藏「地图」入口。' },
+  { key: 'enemyEnabled', title: '启用敌人', description: '开启后可使用敌人库、底部敌人手牌与攻击掷骰功能；关闭后顶栏隐藏「敌人」入口。' },
+]
 const OPTIONS: Array<{ key: 'reactionRollToggle' | 'autoFearOnFearRoll' | 'autoHopeOnHopeRoll'; title: string; description: string }> = [
   { key: 'reactionRollToggle', title: '开启反应掷骰按钮', description: '在二元骰面板显示「反应掷骰」可选开关；反应掷骰不产生希望/恐惧点，也不会触发自动结算。' },
   { key: 'autoFearOnFearRoll', title: '恐惧结果自动增加恐惧点', description: '常规二元骰掷出恐惧结果时，房间恐惧点自动 +1（上限 12，反应掷骰不触发）。' },
@@ -38,8 +42,9 @@ const PRESETS: Array<{ label: string; color: string }> = [
   { label: '全自动', color: '#0A0A0A' },
 ]
 
-export default function AutomationDialog({ automation, ready, onChange, onClose }: {
+export default function AutomationDialog({ automation, ready, onChange, onClose, betaRoom = false }: {
   automation: RoomAutomationSettings
+  betaRoom?: boolean
   ready: boolean
   onChange: (patch: RoomAutomationPatch) => void
   onClose: () => void
@@ -48,12 +53,21 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   useEffect(() => { const node = dialog.current; node?.showModal(); return () => node?.close() }, [])
   const toggle = (checked: boolean, onClick: () => void, label: string, disabled = false) => <button type="button" className={`automation-switch ${checked ? 'is-on' : ''}`} role="switch" aria-checked={checked} aria-label={label} disabled={!ready || disabled} onClick={onClick}><span /></button>
   const allSectionOptions = automation.enabled && OPTIONS.every(option => automation[option.key])
-  const allMapOptions = automation.enabled && MAP_OPTIONS.every(option => automation[option.key]) && automation.playerTokenStatus.enabled && automation.enemyTokenStatus.enabled
-  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled
-  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions ? 2 : 1
+  const allMapOptions = automation.enabled && automation.mapEnabled && automation.mapCombatBinding && automation.playerTokenStatus.enabled && (!automation.enemyEnabled || (automation.damagePromptOnHit && automation.enemyTokenStatus.enabled))
+  const allActionOptions = automation.enabled && automation.actionEditor
+  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled && !automation.actionEditor
+  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
   const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation); if (patch) onChange(patch) }
   const sideLabels: Record<TokenStatusSide, string> = { top: '上', bottom: '下', left: '左', right: '右' }
+  const mapDepReason = !automation.mapEnabled ? '需先开启地图' : null
+  const enemyDepReason = !automation.mapEnabled && !automation.enemyEnabled
+    ? '需先开启地图与敌人'
+    : !automation.mapEnabled
+      ? '需先开启地图'
+      : !automation.enemyEnabled
+        ? '需先开启敌人'
+        : null
   const resourceRows = (kind: 'playerTokenStatus' | 'enemyTokenStatus') => {
     const keys = kind === 'playerTokenStatus' ? ['hope', 'armor', 'stress', 'hp'] as const : ['hp', 'stress'] as const
     const names = { hope: '希望', armor: '护甲', stress: '压力', hp: '血量' }
@@ -94,6 +108,15 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
             : <button key={preset.label} type="button" className={index === presetIndex ? 'is-active' : ''} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, color: index === presetIndex ? preset.color : undefined }} disabled={!ready} onClick={() => selectPreset(index)}>{preset.label}</button>)}</div>
         </div>
       </div>
+      {betaRoom && <section className="automation-section" aria-labelledby="automation-base-title">
+        <div className="automation-section__head">
+          <h3 id="automation-base-title">00 / 基础桌面模块</h3>
+        </div>
+        {BASE_MODULE_OPTIONS.map(option => <div className="automation-row" key={option.key}>
+          <div><strong>{option.title}</strong><p>{option.description}</p></div>
+          {toggle(automation[option.key], () => onChange({ [option.key]: !automation[option.key] }), option.title)}
+        </div>)}
+      </section>}
       <section className="automation-section" aria-labelledby="automation-dice-title">
         <div className="automation-section__head">
           <h3 id="automation-dice-title">01 / 主界面与二元骰</h3>
@@ -112,18 +135,57 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <h3 id="automation-map-title">02 / 地图与战斗联动</h3>
           {toggle(allMapOptions, () => onChange(allMapOptions
             ? { mapCombatBinding: false, damagePromptOnHit: false, playerTokenStatus: { enabled: false }, enemyTokenStatus: { enabled: false } }
-            : { enabled: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }), '启用地图与战斗联动全部选项')}
+            : automation.enemyEnabled
+              ? { enabled: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }
+              : { enabled: true, mapCombatBinding: true, playerTokenStatus: { enabled: true } }), '启用地图与战斗联动全部选项', !automation.mapEnabled)}
         </div>
         {!automation.enabled && <p className="automation-hint">需先开启总开关</p>}
-        {MAP_OPTIONS.map(option => <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`} key={option.key}>
-          <div><strong>{option.title}</strong><p>{option.description}</p></div>
-          <button type="button" className={`automation-switch ${automation[option.key] ? 'is-on' : ''}`} role="switch" aria-checked={automation[option.key]} aria-label={option.title} disabled={!ready || !automation.enabled} onClick={() => onChange({ [option.key]: !automation[option.key] })}><span /></button>
-        </div>)}
-        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>玩家 Token 旁边展示状态</strong></div>{toggle(automation.playerTokenStatus.enabled, () => onChange({ playerTokenStatus: { enabled: !automation.playerTokenStatus.enabled } }), '玩家 Token 旁边展示状态', !automation.enabled)}</div>
-        {automation.enabled && automation.playerTokenStatus.enabled && resourceRows('playerTokenStatus')}
-        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}><div><strong>敌人 Token 旁边展示状态</strong></div>{toggle(automation.enemyTokenStatus.enabled, () => onChange({ enemyTokenStatus: { enabled: !automation.enemyTokenStatus.enabled } }), '敌人 Token 旁边展示状态', !automation.enabled)}</div>
-        {automation.enabled && automation.enemyTokenStatus.enabled && resourceRows('enemyTokenStatus')}
+        {mapDepReason && <p className="automation-hint">{mapDepReason}</p>}
+        {MAP_OPTIONS.map(option => {
+          const depReason = option.key === 'damagePromptOnHit' ? enemyDepReason : mapDepReason
+          const disabled = !automation.enabled || Boolean(depReason)
+          return <div className={`automation-row ${disabled ? 'is-disabled' : ''}`} key={option.key}>
+            <div>
+              <strong>{option.title}</strong>
+              <p>{option.description}</p>
+              {depReason && <p className="automation-dep-hint">{depReason}</p>}
+            </div>
+            <button type="button" className={`automation-switch ${automation[option.key] ? 'is-on' : ''}`} role="switch" aria-checked={automation[option.key]} aria-label={option.title} disabled={!ready || disabled} onClick={() => onChange({ [option.key]: !automation[option.key] })}><span /></button>
+          </div>
+        })}
+        <div className={`automation-row ${!automation.enabled || Boolean(mapDepReason) ? 'is-disabled' : ''}`}>
+          <div>
+            <strong>玩家 Token 旁边展示状态</strong>
+            {mapDepReason && <p className="automation-dep-hint">{mapDepReason}</p>}
+          </div>
+          {toggle(automation.playerTokenStatus.enabled, () => onChange({ playerTokenStatus: { enabled: !automation.playerTokenStatus.enabled } }), '玩家 Token 旁边展示状态', !automation.enabled || Boolean(mapDepReason))}
+        </div>
+        {automation.enabled && automation.mapEnabled && automation.playerTokenStatus.enabled && resourceRows('playerTokenStatus')}
+        <div className={`automation-row ${!automation.enabled || Boolean(enemyDepReason) ? 'is-disabled' : ''}`}>
+          <div>
+            <strong>敌人 Token 旁边展示状态</strong>
+            {enemyDepReason && <p className="automation-dep-hint">{enemyDepReason}</p>}
+          </div>
+          {toggle(automation.enemyTokenStatus.enabled, () => onChange({ enemyTokenStatus: { enabled: !automation.enemyTokenStatus.enabled } }), '敌人 Token 旁边展示状态', !automation.enabled || Boolean(enemyDepReason))}
+        </div>
+        {automation.enabled && automation.mapEnabled && automation.enemyEnabled && automation.enemyTokenStatus.enabled && resourceRows('enemyTokenStatus')}
       </section>
+      {betaRoom && <section className="automation-section" aria-labelledby="automation-action-title">
+        <div className="automation-section__head">
+          <h3 id="automation-action-title">03 / 行动编辑器</h3>
+          {toggle(allActionOptions, () => onChange(allActionOptions
+            ? { actionEditor: false }
+            : { enabled: true, actionEditor: true }), '启用行动编辑器全部选项')}
+        </div>
+        {!automation.enabled && <p className="automation-hint">需先开启总开关</p>}
+        <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}>
+          <div>
+            <strong>启用行动编辑器</strong>
+            <p>开启后角色卡底部新增「行动」入口，可通过积木编辑器配置领域卡与自定义行动，并在地图右键已绑定角色 Token 使用装配区行动。</p>
+          </div>
+          {toggle(automation.actionEditor, () => onChange({ actionEditor: !automation.actionEditor }), '启用行动编辑器', !automation.enabled)}
+        </div>
+      </section>}
     </div>
   </dialog>
 }

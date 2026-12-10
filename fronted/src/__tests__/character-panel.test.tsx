@@ -58,4 +58,17 @@ describe('character panel pagination', () => {
     expect(html).toContain('左键增加 · 右键减少')
     expect(html).not.toContain('title="守护之光')
   })
+  it('renders 2 footer buttons when actionEditor is OFF and 3 buttons with count badge when ON', () => {
+    const item = character('阿岚', 0)
+    const offHtml = renderToStaticMarkup(<CharacterSummaryCard character={item} ready onHope={() => undefined} onMark={() => undefined} onDetail={() => undefined} onActions={() => undefined} onNotes={() => undefined} onDelete={() => undefined} onAddIndicator={() => undefined} onAdjustIndicator={() => undefined} onQuickRollStat={() => undefined} actionEditorEnabled={false} equippedActionCount={3} />)
+    expect(offHtml).not.toContain('btn-actions')
+    expect(offHtml).toContain('完整信息')
+    expect(offHtml).toContain('笔记')
+
+    const onHtml = renderToStaticMarkup(<CharacterSummaryCard character={item} ready onHope={() => undefined} onMark={() => undefined} onDetail={() => undefined} onActions={() => undefined} onNotes={() => undefined} onDelete={() => undefined} onAddIndicator={() => undefined} onAdjustIndicator={() => undefined} onQuickRollStat={() => undefined} actionEditorEnabled={true} equippedActionCount={3} statuses={[{ id: 's1', actorKey: 'pc:阿岚', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 2, visibility: 'public', expiresOn: 'manual' }]} />)
+    expect(onHtml).toContain('character-card__footer--3col')
+    expect(onHtml).toContain('btn-actions')
+    expect(onHtml).toContain('btn-actions__count">3</span>')
+    expect(onHtml).toContain('脆弱 ×2')
+  })
 })

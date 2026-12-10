@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot } from '@dhgc/shared/desktop'
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -163,7 +163,13 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   private broadcast(event: RoomEvent): void {
-    const message = JSON.stringify(event)
+    const filterEvent = (item: RoomEvent, gm: boolean): RoomEvent => {
+      if (gm) return item
+      if (item.type === 'status.changed') return { ...item, statuses: item.statuses.filter(status => status.visibility !== 'gm_only') }
+      if (item.type === 'dice.rolled' || item.type === 'character.resourcesChanged') return { ...item, ...(item.statuses ? { statuses: item.statuses.filter(status => status.visibility !== 'gm_only') } : {}) }
+      if (item.type === 'room.batched') return { ...item, events: item.events.map(inner => filterEvent(inner, gm)) }
+      return item
+    }
     const mapEvent = event.type.startsWith('map.')
     let legacyMessage: string | undefined
     for (const socket of this.ctx.getWebSockets()) {
@@ -172,10 +178,14 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
           // Older tabs can advance their sequence with a snapshot instead of an unknown event.
           legacyMessage ??= JSON.stringify({ type: 'room.snapshot', protocolVersion: 2, ...this.snapshot('', [], false) })
           socket.send(legacyMessage)
-        } else socket.send(message)
+        } else {
+          const session = socket.deserializeAttachment() as RoomV2Session | null
+          const meta = this.db.meta()
+          socket.send(JSON.stringify(filterEvent(event, Boolean(meta && session?.playerId === effectiveGmId(meta)))))
+        }
       } catch { /* closed socket */ }
     }
-    if (event.type === 'room.gmChanged') this.broadcastPresence()
+    if (event.type === 'room.gmChanged' || event.type === 'room.batched' && event.events.some(inner => inner.type === 'room.gmChanged')) this.broadcastPresence()
   }
 
   private broadcastPresence(excludeRecipient?: WebSocket, excludeOnline?: WebSocket): void {
@@ -196,7 +206,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     if (!session || session.exp <= Date.now() / 1000) { socket.close(1008, 'Session expired'); return }
     const access = this.db.sessionAccess(session.playerId)
     if (!access || session.roomId !== access.roomId || session.inviteCode !== access.inviteCode) { socket.close(1008, 'Session expired'); return }
-    const messageLength = typeof data === 'string' ? data.length : data.byteLength
+    const messageLength = typeof data === 'string' ? utf8Bytes(data) : data.byteLength
     if (messageLength > MAP_OVERLAY_MESSAGE_BYTES) {
       this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '消息超过大小限制' })
       return
@@ -206,7 +216,12 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '无效 JSON' }); return }
     const type = typeof input === 'object' && input !== null && 'type' in input ? input.type : undefined
     const isOverlay = type === 'map.overlay.set'
-    if (!isOverlay && messageLength > 64 * 1024) {
+    const maxMessageBytes = isOverlay
+      ? MAP_OVERLAY_MESSAGE_BYTES
+      : type === 'character.saveActions'
+        ? Math.max(64 * 1024, MAX_ACTION_PACK_BYTES + 4 * 1024)
+        : 64 * 1024
+    if (messageLength > maxMessageBytes) {
       this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '消息超过大小限制' })
       return
     }

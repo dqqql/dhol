@@ -68,4 +68,14 @@ describe('read-only character sheet', () => {
     expect(srdHtml).not.toContain('sheet-backstory-questions')
     expect(srdHtml).toContain('家人。）')
   })
+  it('permanently displays parsed spellcast trait or fallback dash', () => {
+    const resources = { hope: 2, hopeMax: 6, hp: [], stress: [], armor: [] }
+    const withTrait = renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={{ ruleSetId: 'daggerheart', name: '法师', hope: 2, spellcastTrait: 'knowledge' }} resources={resources} />)
+    expect(withTrait).toContain('施法属性')
+    expect(withTrait).toContain('sheet-spellcast-val">知识</span>')
+
+    const withoutTrait = renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={{ ruleSetId: 'daggerheart', name: '战士', hope: 2 }} resources={resources} />)
+    expect(withoutTrait).toContain('施法属性')
+    expect(withoutTrait).toContain('sheet-spellcast-val">—</span>')
+  })
 })

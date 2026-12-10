@@ -16,12 +16,19 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
         : [...room.characters, event.summary]
       return { ...base, characters: characters.sort((a, b) => a.position - b.position) }
     }
-    case 'character.resourcesChanged': return { ...base, characters: room.characters.map(character => character.name === event.name && character.generation === event.generation ? { ...character, resources: event.resources } : character) }
+    case 'character.resourcesChanged': return { ...base, characters: room.characters.map(character => character.name === event.name && character.generation === event.generation ? { ...character, resources: event.resources } : character), ...(event.statuses ? { statuses: event.statuses } : {}) }
     case 'character.deleted': {
       const bindings = { ...(room.characterBindings ?? {}) }
       delete bindings[event.name]
-      return { ...base, characters: room.characters.filter(character => character.name !== event.name), characterBindings: bindings }
+      const actions = { ...(room.characterActions ?? {}) }
+      delete actions[event.name]
+      return { ...base, characters: room.characters.filter(character => character.name !== event.name), characterBindings: bindings, characterActions: actions, statuses: (room.statuses ?? []).filter(status => status.actorKey !== `pc:${event.name}`) }
     }
+    case 'character.actionsChanged': return { ...base, characterActions: { ...room.characterActions, [event.name]: event.actions } }
+    case 'status.changed': return { ...base, statuses: event.statuses }
+    case 'room.batched': return event.events.filter(inner => inner.type !== 'room.logAppended').reduce((state, inner) => applyRoomEvent(state, { ...inner, seq: event.seq }), base)
+    case 'action.interactionPrompted':
+    case 'action.interactionResolved': return base
     case 'character.ownerChanged': return { ...base, characterBindings: event.bindings }
     case 'combat.damageResolved': return event.resources ? { ...base, characters: room.characters.map(character => character.name === event.characterName && character.generation === event.generation ? { ...character, resources: event.resources! } : character) } : base
     case 'room.fearChanged': return { ...base, fear: event.fear }
@@ -29,7 +36,7 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'room.gmChanged': return { ...base, gmId: event.gmId }
     case 'dice.rolled': return { ...base, dice: [...room.dice, event.roll].slice(-50),
       ...(event.fear ? { fear: event.fear } : {}),
-      ...(event.characterResources ? { characters: room.characters.map(character => character.name === event.characterResources?.name && character.generation === event.characterResources.generation ? { ...character, resources: event.characterResources.resources } : character) } : {}) }
+      ...(event.characterResources ? { characters: room.characters.map(character => character.name === event.characterResources?.name && character.generation === event.characterResources.generation ? { ...character, resources: event.characterResources.resources } : character) } : {}), ...(event.statuses ? { statuses: event.statuses } : {}) }
     case 'dice.historyCleared': return { ...base, dice: [] }
     case 'xcard.changed': return { ...base, xCard: event.xCard }
     case 'clock.changed': return { ...base, clocks: room.clocks.some(clock => clock.id === event.clock.id) ? room.clocks.map(clock => clock.id === event.clock.id ? event.clock : clock) : [...room.clocks, event.clock] }

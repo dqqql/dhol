@@ -30,6 +30,12 @@ function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
         bindings[command.name] = command.playerId
       }
       view = { ...view, characterBindings: bindings }
+    } else if (command.type === 'character.saveActions') {
+      view = { ...view, characterActions: { ...view.characterActions, [command.name]: command.actions } }
+    } else if (command.type === 'status.apply') {
+      view = { ...view, statuses: [...(view.statuses ?? []).filter(status => status.id !== command.status.id), { ...command.status, createdAt: new Date().toISOString() }] }
+    } else if (command.type === 'status.remove') {
+      view = { ...view, statuses: (view.statuses ?? []).flatMap(status => status.actorKey !== command.actorKey || command.id !== undefined && status.id !== command.id || command.statusId !== undefined && status.statusId !== command.statusId || command.clearPolarity !== undefined && status.polarity !== command.clearPolarity ? [status] : command.stacks && status.stacks > command.stacks ? [{ ...status, stacks: status.stacks - command.stacks }] : []) }
     } else if ('name' in command && 'generation' in command) {
       if (command.type === 'character.delete') continue
       const character = view.characters.find(item => item.name === command.name && item.generation === command.generation)

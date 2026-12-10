@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import type { CharacterSummary, TrackResource } from '@dhgc/shared/desktop'
+import { BUILTIN_STATUS_PRESETS, type ActorStatus, type CharacterSummary, type StatusPolarity, type TrackResource } from '@dhgc/shared/desktop'
 import ResourceTrack from './ResourceTrack'
 
 const attributes: Array<[keyof CharacterSummary['attributes'], string]> = [
@@ -20,12 +20,18 @@ function CharacterSummaryCard({
   onHope,
   onMark,
   onDetail,
+  onActions,
   onNotes,
   onDelete,
   onAddIndicator,
   onAdjustIndicator,
   onQuickRollStat,
   binding,
+  actionEditorEnabled = false,
+  equippedActionCount = 0,
+  statuses = [],
+  onApplyStatus,
+  onRemoveStatus,
 }: {
   character: CharacterSummary
   ready: boolean
@@ -35,16 +41,25 @@ function CharacterSummaryCard({
   onHope: (delta: 1 | -1) => void
   onMark: (resource: TrackResource, index: number, marked: boolean) => void
   onDetail: () => void
+  onActions?: () => void
   onNotes: () => void
   onDelete: () => void
   onAddIndicator: (name: string, value: number) => void
   onAdjustIndicator: (id: string, delta: 1 | -1) => void
   onQuickRollStat: (character: CharacterSummary, statName: string, statVal: string) => void
   binding?: { label: string; title: string; disabled: boolean; own: boolean; onClick: () => void }
+  actionEditorEnabled?: boolean
+  equippedActionCount?: number
+  statuses?: ActorStatus[]
+  onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
+  onRemoveStatus?: (status: ActorStatus) => void
 }) {
   const [addingIndicator, setAddingIndicator] = useState(false)
   const [indicatorName, setIndicatorName] = useState('')
   const [indicatorValue, setIndicatorValue] = useState('1')
+  const [addingStatus, setAddingStatus] = useState(false)
+  const [customStatusLabel, setCustomStatusLabel] = useState('')
+  const [customStatusPolarity, setCustomStatusPolarity] = useState<StatusPolarity>('debuff')
   const value = (item: string | null) => item ?? '—'
   const primaryDamageDice = weaponDamageDice(character.primaryWeaponDamage)
   const secondaryDamageDice = weaponDamageDice(character.secondaryWeaponDamage)
@@ -92,6 +107,72 @@ function CharacterSummaryCard({
         <button type="button" className="btn-remove-player" disabled={!ready} onClick={onDelete}>移除</button>
       </div>
     </header>
+    {actionEditorEnabled && (statuses.length > 0 || onApplyStatus) && (
+      <div className="character-card__statuses" aria-label={`${character.name}的状态`}>
+        {statuses.map(status => (
+          <span
+            key={status.id}
+            className={`character-status-tag character-status-tag--${status.polarity} ${status.visibility === 'gm_only' ? 'is-gm-only' : ''}`}
+            title={`${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${status.expiresOn === 'manual' ? '手动移除' : status.expiresOn === 'on_next_roll' ? '下次掷骰后清除' : status.expiresOn === 'on_hp_cleared' ? '恢复生命后清除' : '场景结束清除'}）`}
+          >
+            <span className="character-status-tag__label">{status.label}{status.stacks > 1 ? ` ×${status.stacks}` : ''}</span>
+            {onRemoveStatus && <button type="button" className="character-status-tag__remove" aria-label={`移除状态 ${status.label}`} disabled={!ready} onClick={() => onRemoveStatus(status)}>×</button>}
+          </span>
+        ))}
+        {onApplyStatus && (
+          <span className="character-status-add-wrap">
+            <button type="button" className="character-status-add-btn" disabled={!ready} onClick={() => setAddingStatus(open => !open)}>+ 状态</button>
+            {addingStatus && (
+              <div className="character-status-popover" role="group" aria-label="添加角色状态">
+                <div className="character-status-presets">
+                  {BUILTIN_STATUS_PRESETS.map(preset => (
+                    <button key={preset.statusId} type="button" className={`character-status-preset character-status-preset--${preset.polarity}`} onClick={() => {
+                      onApplyStatus({
+                        id: crypto.randomUUID(),
+                        actorKey: `pc:${character.name}`,
+                        statusId: preset.statusId,
+                        label: preset.label,
+                        polarity: preset.polarity,
+                        stacks: 1,
+                        visibility: 'public',
+                        expiresOn: 'manual',
+                        effects: preset.effects.map(e => ({ ...e })),
+                      })
+                      setAddingStatus(false)
+                    }}>{preset.label}</button>
+                  ))}
+                </div>
+                <form className="character-status-custom" onSubmit={event => {
+                  event.preventDefault()
+                  const trimmed = customStatusLabel.trim()
+                  if (!trimmed) return
+                  onApplyStatus({
+                    id: crypto.randomUUID(),
+                    actorKey: `pc:${character.name}`,
+                    statusId: `custom_${Date.now().toString(36)}`,
+                    label: trimmed,
+                    polarity: customStatusPolarity,
+                    stacks: 1,
+                    visibility: 'public',
+                    expiresOn: 'manual',
+                  })
+                  setCustomStatusLabel('')
+                  setAddingStatus(false)
+                }}>
+                  <input maxLength={24} placeholder="自定义状态" value={customStatusLabel} onChange={event => setCustomStatusLabel(event.target.value)} />
+                  <select aria-label="状态性质" value={customStatusPolarity} onChange={event => setCustomStatusPolarity(event.target.value as StatusPolarity)}>
+                    <option value="debuff">负面</option>
+                    <option value="buff">增益</option>
+                    <option value="neutral">中性</option>
+                  </select>
+                  <button type="submit" className="button--primary">添加</button>
+                </form>
+              </div>
+            )}
+          </span>
+        )}
+      </div>
+    )}
     {addingIndicator && <form className="indicator-popover" onSubmit={event => { event.preventDefault(); const number = Number(indicatorValue); if (!indicatorName.trim() || !Number.isSafeInteger(number) || number < 1 || number > 999) return; onAddIndicator(indicatorName.trim(), number); setIndicatorName(''); setIndicatorValue('1'); setAddingIndicator(false) }}>
       <label>名字<input autoFocus maxLength={32} value={indicatorName} onChange={event => setIndicatorName(event.target.value)} required /></label>
       <label>初始数值<input type="number" min="1" max="999" step="1" value={indicatorValue} onChange={event => setIndicatorValue(event.target.value)} required /></label>
@@ -142,8 +223,13 @@ function CharacterSummaryCard({
       </div>)}
       {character.secondaryWeaponName && <div className="weapon-info"><small>副武器</small><strong>{character.secondaryWeaponName}</strong><span className="weapon-info__stats">{secondaryDamageDice && <span className="weapon-info__damage">{secondaryDamageDice}</span>}<span className="weapon-info__details">{[character.secondaryWeaponTrait, character.secondaryWeaponRange].filter(Boolean).join(' · ') || '属性 / 攻击距离未填写'}</span></span></div>}
     </div>
-    <footer>
+    <footer className={actionEditorEnabled && onActions ? 'character-card__footer--3col' : undefined}>
       <button type="button" className="button button--primary btn-detail" onClick={onDetail}>完整信息</button>
+      {actionEditorEnabled && onActions && (
+        <button type="button" className="btn-actions" onClick={onActions}>
+          行动{equippedActionCount > 0 && <span className="btn-actions__count">{equippedActionCount}</span>}
+        </button>
+      )}
       <button type="button" className="btn-notes" onClick={onNotes}>笔记</button>
     </footer>
   </article>

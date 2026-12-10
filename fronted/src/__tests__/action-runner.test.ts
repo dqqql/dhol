@@ -1,0 +1,511 @@
+import { describe, expect, it } from 'vitest'
+import { PLAYER_ACTION_PRESETS, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
+import { formatActionRoomSummary, resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
+import { applyRoomEvent } from '../desktop/state/room-store'
+
+const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
+const room = (): RoomV2Model => ({protocolVersion:2,roomId:'room',name:'Room',inviteCode:'CODE',expiresAt:'',seq:1,members:[],characters:[structuredClone(character)],fear:{value:0,max:12},clocks:[],dice:[],xCard:{active:false,updatedAt:null},characterBindings:{Hero:'player'}})
+const target = {name:'Hero',defense:10,thresholdMajor:5,thresholdSevere:10}
+describe('action runner', () => {
+  it('resolves stat values with a floor and skips optional choices', async () => {
+    expect(resolveDynamicInt({kind:'stat',stat:'agility',min:1},character,2,12)).toMatchObject({value:2})
+    expect(resolveDynamicInt({kind:'stat',stat:'spellcast',offset:-2,min:1},character,0,99).value).toBe(1)
+    const script={...PLAYER_ACTION_PRESETS[0],body:[{kind:'prompt_choice' as const,id:'choice',title:'追加',skippable:true,options:[{id:'yes',label:'执行',blocks:[{kind:'broadcast_log' as const,id:'log',text:'应跳过'}]}]},{kind:'broadcast_log' as const,id:'next',text:'继续'}]}
+    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero'},room:room(),choose:()=> '__skip__'})
+    expect(result.trace.map(step=>step.text)).toEqual(['跳过：追加','继续'])
+  })
+  it('clamps a dynamic clock to the backend creation range', async () => {
+    const state=room(); state.characters[0].attributes.agility='-2'
+    const commands:unknown[]=[]
+    const result=await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[0],body:[{kind:'adjust_clock',id:'clock',clockName:'飞行',mode:'create',max:{kind:'stat',stat:'agility',min:1}}]},actor:{kind:'character',name:'Hero'},room:state,sync:{submit(command){commands.push(command);return 'id'}}})
+    expect(result.trace[0].text).toContain('共 2 格')
+    expect(result.trace[0].text).toContain('按保底或上限取 2')
+    expect(commands).toEqual([expect.objectContaining({type:'room.batch',commands:expect.arrayContaining([expect.objectContaining({type:'clock.create',max:2})])})])
+  })
+  it('formats deal_damage trace concisely for zero, single, equal-multi, and unequal-multi targets while filtering room summary', async () => {
+    const state = room()
+    state.characters.push({ ...structuredClone(character), name: 'Other' })
+    state.statuses = [{ id: 'v', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'resistance_magic' }] }]
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const, conditionalBonuses: [{ id: 'extra', formula: '1d8', condition: { kind: 'has_status' as const, target: 'target' as const, statusId: 'vulnerable' }, label: '脆弱增伤' }] }] }
+
+    // Hero gets +4 bonus (8) halved by resistance -> 4; Other takes 4 -> equal multi-target
+    const equalResult = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ ...target, name: 'Hero' }, { ...target, name: 'Other' }], roll: () => 4 })
+    expect(equalResult.trace[0].text).toBe('对 Hero、Other 各造成 4 点魔法伤害')
+
+    // Unequal multi-target (Hero has vulnerable without resistance -> 8; Other -> 4)
+    state.statuses = [{ id: 'v', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' }]
+    const unequalResult = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ ...target, name: 'Hero' }, { ...target, name: 'Other' }], roll: () => 4 })
+    expect(unequalResult.trace[0].text).toBe('对 Hero 造成 8 点、Other 造成 4 点魔法伤害')
+
+    // Single target and no target
+    const singleResult = await runActionScript({ mode: 'dry_run', script: { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'd', formula: '2d8', damageType: 'physical' as const }] }, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ ...target, name: '僵尸' }], roll: () => 8 })
+    expect(singleResult.trace[0].text).toBe('对 僵尸 造成 16 点物理伤害')
+    expect(singleResult.trace[0].total).toBe(16)
+
+    const noTargetResult = await runActionScript({ mode: 'dry_run', script: { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'd', formula: '2d8', damageType: 'physical' as const }] }, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [], roll: () => 8 })
+    expect(noTargetResult.trace[0].text).toBe('造成 16 点物理伤害')
+
+    // Room summary omits select_targets and if_else internal steps
+    const fullResult = await runActionScript({ mode: 'dry_run', script: PLAYER_ACTION_PRESETS[0], actor: { kind: 'character', name: 'Hero' }, room: state, mockTarget: { ...target, name: '僵尸' }, roll: () => 6 })
+    const summary = formatActionRoomSummary(fullResult.trace)
+    expect(summary).not.toContain('选择 ')
+    expect(summary).not.toContain('条件判断')
+    expect(summary).toContain('动作检定')
+    expect(summary).toContain('对 僵尸 造成')
+    expect(summary).not.toContain('基础 ')
+    expect(formatActionRoomSummary([{ blockId: 's1', kind: 'select_targets', text: '选择 1 个目标' }, { blockId: 'i1', kind: 'if_else', text: '条件判断：满足' }])).toBe('已执行')
+  })
+  it('moves targets to a range boundary without reversing the direction', async () => {
+    const state=room(); state.map={tokens:[{id:'self',image:'warrior',name:'Hero',labelColor:'#fff',x:10,y:10},{id:'near',image:'golem',name:'Near',labelColor:'#fff',x:12,y:10},{id:'far',image:'golem',name:'Far',labelColor:'#fff',x:18,y:10}],strokes:[]}
+    const script={...PLAYER_ACTION_PRESETS[0],body:[{kind:'move_token' as const,id:'move',target:'targets' as const,direction:'pull' as const,distanceMode:'to_range' as const,targetRange:'melee' as const}]}
+    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{...target,name:'Near',actor:{kind:'enemy',instanceId:'near',tokenId:'near'}},{...target,name:'Far',actor:{kind:'enemy',instanceId:'far',tokenId:'far'}}]})
+    expect(result.mapTokens?.find(token=>token.id==='near')?.x).toBe(11)
+    expect(result.mapTokens?.find(token=>token.id==='far')?.x).toBeGreaterThanOrEqual(12)
+  })
+  it('runs whirlwind in dry run without touching room', async () => {
+    const state=room()
+    const result=await runActionScript({mode:'dry_run',script:PLAYER_ACTION_PRESETS[1],actor:{kind:'character',name:'Hero'},room:state,mockTarget:target,roll:()=>6})
+    expect(result.trace.some(step=>step.kind==='deal_damage')).toBe(true)
+    expect(result.trace.map(step => step.text).join('\n')).not.toMatch(/\b(hit|miss|critical|physical|magic|hope|fear|knockback|pull|if_else|remove_status|adjust_clock)\b/)
+    expect(result.undo).toContainEqual({name:'Hero',resource:'hope',delta:1})
+    expect(state.characters[0].resources.hope).toBe(3)
+  })
+  it('runs mending touch choice and records undo', async () => {
+    const state=room(); state.characters[0].resources.hp[0]=true
+    const result=await runActionScript({mode:'dry_run',script:PLAYER_ACTION_PRESETS[2],actor:{kind:'character',name:'Hero'},room:state,mockTarget:target,choose:()=> 'hp'})
+    expect(result.undo.some(item=>item.resource==='hp'&&item.delta===1)).toBe(true)
+  })
+  it('applies vulnerable when target lacks status', async () => {
+    const result=await runActionScript({mode:'dry_run',script:PLAYER_ACTION_PRESETS[4],actor:{kind:'character',name:'Hero'},room:room(),mockTarget:target})
+    expect(result.statuses.some(status=>status.statusId==='vulnerable')).toBe(true)
+  })
+  it('submits live commands with empty dice array for dual roll_action_check', async () => {
+    const commands: unknown[]=[]
+    await runActionScript({mode:'live',script:PLAYER_ACTION_PRESETS[1],actor:{kind:'character',name:'Hero'},room:room(),mockTarget:target,roll:()=>6,sync:{submit(command){commands.push(command);return 'id'}}})
+    expect(commands).toEqual(expect.arrayContaining([
+      expect.objectContaining({type:'room.batch',commands:expect.arrayContaining([expect.objectContaining({type:'character.adjustHope'})])}),
+      expect.objectContaining({type:'dice.roll',payload:expect.objectContaining({mode:'dual',dice:[]})}),
+    ]))
+  })
+  it('applies a compound event once and keeps its inner state changes', () => {
+    const state=room()
+    const next=applyRoomEvent(state,{type:'room.batched',seq:2,requestId:'batch',events:[
+      {type:'character.actionsChanged',seq:2,requestId:'actions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS},
+      {type:'status.changed',seq:2,requestId:'status',statuses:[{id:'vuln',actorKey:'pc:Hero',statusId:'vulnerable',label:'脆弱',polarity:'debuff',stacks:1,visibility:'public',expiresOn:'manual'}]},
+    ]})
+    expect(next.seq).toBe(2)
+    expect(next.characterActions?.Hero).toHaveLength(6)
+    expect(next.statuses?.[0].statusId).toBe('vulnerable')
+  })
+  it('moves a bound target token by map cells', async () => {
+    const state=room(); state.map={tokens:[{id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10},{id:'enemy',image:'golem',name:'Golem',labelColor:'#ffffff',x:12,y:10}],strokes:[]}
+    const script={...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token' as const,id:'move',target:'targets' as const,direction:'knockback' as const,cells:2}]}
+    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{name:'Golem',actor:{kind:'enemy',instanceId:'golem',tokenId:'enemy'},defense:10,thresholdMajor:5,thresholdSevere:10}]})
+    expect(result.trace[0].kind).toBe('move_token')
+    expect(result.trace[0].text).toBe('击退 2 格')
+    expect(state.map.tokens[1].x).toBe(12)
+  })
+  it('deletes the existing room clock through the room batch', async () => {
+    const state=room(); state.clocks=[{id:'clock-1',name:'援军',value:2,max:4}]
+    const commands: Array<{type:string;commands?: Array<{type:string;id:string}>}>=[]
+    await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'adjust_clock',id:'clock',clockName:'援军',mode:'delete'}]},actor:{kind:'character',name:'Hero'},room:state,sync:{submit(command){commands.push(command as typeof commands[number]);return 'id'}}})
+    expect(commands[0].commands).toContainEqual({type:'clock.delete',id:'clock-1'})
+  })
+  it('moves every matching token in range by faction and uses normalized knockback', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10,binding:{kind:'character',characterName:'Hero'}},
+      {id:'ally',image:'warrior',name:'Ally',labelColor:'#ffffff',x:12,y:10,binding:{kind:'character',characterName:'Ally'}},
+      {id:'enemy',image:'golem',name:'Enemy',labelColor:'#ffffff',x:13,y:14,binding:{kind:'enemy',enemyId:'e1',enemyName:'Enemy'}},
+      {id:'unbound',image:'golem',name:'Unbound',labelColor:'#ffffff',x:11,y:12},
+      {id:'far',image:'golem',name:'Far',labelColor:'#ffffff',x:30,y:30},
+    ],strokes:[]}
+    for (const [faction, ids] of [['all',['ally','enemy','unbound']],['ally',['ally']],['enemy',['enemy','unbound']]] as const) {
+      const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
+      await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'knockback',cells:2,range:'close',faction}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+      expect(moves.map(move=>move.id).sort()).toEqual([...ids].sort())
+      if(faction==='all') expect(moves.find(move=>move.id==='enemy')?.patch).toEqual({x:14,y:16})
+    }
+  })
+  it('pulls toward the source without crossing or overlapping it', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10,size:2},
+      {id:'enemy',image:'golem',name:'Enemy',labelColor:'#ffffff',x:15,y:10,size:2},
+    ],strokes:[]}
+    const moves: Array<{patch:{x:number;y:number}}>=[]
+    await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'targets',direction:'pull',cells:30}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{name:'Enemy',actor:{kind:'enemy',instanceId:'e1',tokenId:'enemy'},defense:10,thresholdMajor:5,thresholdSevere:10}],sync:{submit(command){const batch=command as {commands?: Array<{type:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+    expect(moves[0].patch).toEqual({x:12,y:10})
+  })
+  it('stops at collisions or passes through to the nearest free destination', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:5,y:10,binding:{kind:'character',characterName:'Hero'}},
+      {id:'target',image:'golem',name:'Target',labelColor:'#ffffff',x:7,y:10,binding:{kind:'enemy',enemyId:'target',enemyName:'Target'}},
+      {id:'blocker',image:'warrior',name:'Blocker',labelColor:'#ffffff',x:9,y:10,binding:{kind:'character',characterName:'Blocker'}},
+      {id:'end',image:'warrior',name:'End',labelColor:'#ffffff',x:12,y:10,binding:{kind:'character',characterName:'End'}},
+    ],strokes:[]}
+    for(const [collision, expectedX] of [['stop',8],['pass_through',11]] as const) {
+      const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
+      await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'knockback',range:'close',faction:'enemy',collision}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+      expect(moves).toEqual([{type:'map.token.update',id:'target',patch:{x:expectedX,y:10}}])
+    }
+  })
+  it('pulls area targets to the source edge in near-to-far order', async () => {
+    const state=room(); state.map={tokens:[
+      {id:'self',image:'warrior',name:'Hero',labelColor:'#ffffff',x:10,y:10},
+      {id:'near',image:'golem',name:'Near',labelColor:'#ffffff',x:13,y:10},
+      {id:'far',image:'golem',name:'Far',labelColor:'#ffffff',x:16,y:10},
+    ],strokes:[]}
+    const moves: Array<{id:string;patch:{x:number;y:number}}>=[]
+    await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[5],body:[{kind:'move_token',id:'move',target:'area',direction:'pull',range:'far',collision:'pass_through'}]},actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,sync:{submit(command){const batch=command as {commands?: Array<{type:string;id:string;patch:{x:number;y:number}}>};moves.push(...(batch.commands??[]).filter(c=>c.type==='map.token.update'));return 'id'}}})
+    expect(moves.map(move=>move.id)).toEqual(['near','far'])
+    expect(moves[0].patch).toEqual({x:11,y:10})
+    expect(moves[1].patch).toEqual({x:12,y:10})
+  })
+  it('expands area_around_target to primary plus matching faction tokens within aoeRadius and respects mapSize', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '哥布林1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '哥布林1' } },
+        { id: 'e2', image: 'golem', name: '哥布林2', labelColor: '#E6332A', x: 6, y: 3, binding: { kind: 'enemy', enemyId: 'e2', enemyName: '哥布林2' } },
+        { id: 'ally', image: 'seraph', name: '友方', labelColor: '#15803D', x: 4, y: 4, binding: { kind: 'character', characterName: '友方' } },
+      ],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'select_targets' as const, id: 'sel', mode: 'area_around_target' as const, faction: 'enemy' as const, range: 'far' as const, aoeRadius: 'very_close' as const },
+        { kind: 'move_token' as const, id: 'push', target: 'targets' as const, direction: 'knockback' as const, cells: 5 },
+      ],
+    }
+    const result = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: '哥布林1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      mapSize: 7,
+    })
+    expect(result.targets.map(t => t.name)).toEqual(['哥布林1', '哥布林2'])
+    expect(result.mapTokens?.find(t => t.id === 'e1')?.x).toBe(5)
+    expect(result.mapTokens?.find(t => t.id === 'e2')?.x).toBe(6)
+  })
+  it('does not trigger move_token inside if_else(hit) when roll_action_check misses in dry_run or live', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '木桩敌1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '木桩敌1' } },
+      ],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      name: '护身爆发',
+      body: [
+        { kind: 'select_targets' as const, id: 'sel', mode: 'area_around_self' as const, faction: 'enemy' as const, range: 'melee' as const },
+        { kind: 'roll_action_check' as const, id: 'roll', trait: 'spellcast' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+        {
+          kind: 'if_else' as const,
+          id: 'ifhit',
+          condition: { kind: 'last_roll' as const, outcome: 'hit' as const },
+          thenBlocks: [
+            { kind: 'move_token' as const, id: 'push', target: 'area' as const, direction: 'knockback' as const, range: 'far' as const, faction: 'enemy' as const },
+            { kind: 'deal_damage' as const, id: 'dmg', formula: '1d8+3', damageType: 'magic' as const },
+          ],
+        },
+      ],
+    }
+    const rolls = [2, 3]
+    let rollIdx = 0
+    const dryResult = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: '木桩敌1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 14, thresholdMajor: 7, thresholdSevere: 14 }],
+      roll: () => rolls[rollIdx++ % rolls.length],
+      mapSize: 7,
+    })
+    expect(dryResult.trace.some(s => s.kind === 'move_token')).toBe(false)
+    expect(dryResult.mapTokens?.find(t => t.id === 'e1')).toMatchObject({ x: 4, y: 3 })
+
+    const liveMoves: unknown[] = []
+    rollIdx = 0
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: '木桩敌1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 14, thresholdMajor: 7, thresholdSevere: 14 }],
+      roll: () => rolls[rollIdx++ % rolls.length],
+      sync: {
+        submit(command) {
+          const batch = command as { commands?: Array<{ type: string }> }
+          liveMoves.push(...(batch.commands ?? []).filter(c => c.type === 'map.token.update'))
+          return 'req'
+        },
+      },
+    })
+    expect(liveMoves).toHaveLength(0)
+  })
+  it('blocks move_token for tokens with prevent_movement status in both dry_run and live', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '木桩敌1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '木桩敌1' } },
+      ],
+      strokes: [],
+    }
+    state.statuses = [
+      { id: 'rest-1', actorKey: 'enemy:e1', statusId: 'restrained', label: '束缚', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'prevent_movement' }] },
+    ]
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'move_token' as const, id: 'push', target: 'area' as const, direction: 'knockback' as const, range: 'close' as const, faction: 'enemy' as const }],
+    }
+    const dryResult = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      mapSize: 7,
+    })
+    expect(dryResult.mapTokens?.find(t => t.id === 'e1')).toMatchObject({ x: 4, y: 3 })
+
+    const liveMoves: unknown[] = []
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      sync: {
+        submit(command) {
+          const batch = command as { commands?: Array<{ type: string }> }
+          liveMoves.push(...(batch.commands ?? []).filter(c => c.type === 'map.token.update'))
+          return 'req'
+        },
+      },
+    })
+    expect(liveMoves).toHaveLength(0)
+  })
+  it('simulates reaction rolls in dry_run to branch on both reaction_fail and reaction_success', async () => {
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'request_reaction_roll' as const, id: 'react', trait: 'agility' as const, difficulty: 13 },
+        {
+          kind: 'if_else' as const,
+          id: 'branch',
+          condition: { kind: 'last_roll' as const, outcome: 'reaction_fail' as const },
+          thenBlocks: [{ kind: 'deal_damage' as const, id: 'full', formula: '1d10', damageType: 'magic' as const }],
+          elseBlocks: [{ kind: 'deal_damage' as const, id: 'half', formula: '1d10', damageType: 'magic' as const, halfDamage: true }],
+        },
+      ],
+    }
+    const failSeq = [3, 5, 4]
+    let fIdx = 0
+    const failRes = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: room(), mockTarget: { name: '哥布林', defense: 10, thresholdMajor: 5, thresholdSevere: 10 }, roll: () => failSeq[fIdx++ % failSeq.length] })
+    expect(failRes.trace[0].outcome).toBe('reaction_fail')
+    expect(failRes.trace[0].text).toContain('反应检定失败')
+    expect(failRes.trace.find(s => s.blockId === 'full')?.total).toBe(4)
+
+    const okSeq = [7, 8, 8]
+    let oIdx = 0
+    const okRes = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: room(), mockTarget: { name: '哥布林', defense: 10, thresholdMajor: 5, thresholdSevere: 10 }, roll: () => okSeq[oIdx++ % okSeq.length] })
+    expect(okRes.trace[0].outcome).toBe('reaction_success')
+    expect(okRes.trace.find(s => s.blockId === 'half')?.total).toBe(4)
+  })
+  it('collects area_around_self tokens from map and truncates single target selection to 1', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '近战敌1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '近战敌1' } },
+        { id: 'e2', image: 'golem', name: '远方敌2', labelColor: '#E6332A', x: 10, y: 10, binding: { kind: 'enemy', enemyId: 'e2', enemyName: '远方敌2' } },
+        { id: 'ally', image: 'seraph', name: '友方', labelColor: '#15803D', x: 3, y: 4, binding: { kind: 'character', characterName: '友方' } },
+      ],
+      strokes: [],
+    }
+    const aoeRes = await runActionScript({
+      mode: 'dry_run',
+      script: { ...PLAYER_ACTION_PRESETS[5], body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_self', faction: 'enemy', range: 'melee' }] },
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+    })
+    expect(aoeRes.targets.map(t => t.name)).toEqual(['近战敌1'])
+
+    const singleRes = await runActionScript({
+      mode: 'dry_run',
+      script: { ...PLAYER_ACTION_PRESETS[5], body: [{ kind: 'select_targets', id: 'sel', mode: 'single', faction: 'enemy', range: 'far' }] },
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [
+        { name: '友方', actor: { kind: 'character', name: '友方', tokenId: 'ally' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 },
+        { name: '近战敌1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 11, thresholdMajor: 5, thresholdSevere: 10 },
+        { name: '远方敌2', actor: { kind: 'enemy', instanceId: 'e2', tokenId: 'e2' }, defense: 15, thresholdMajor: 5, thresholdSevere: 10 },
+      ],
+    })
+    expect(singleRes.targets.map(t => t.name)).toEqual(['近战敌1'])
+  })
+  it('checks AoE defense per target, scopes if_else(hit), and writes enemy token stress/hp', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '矮怪', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '矮怪' }, enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 1, stressMax: 2 } },
+        { id: 'e2', image: 'golem', name: '石像', labelColor: '#E6332A', x: 3, y: 4, binding: { kind: 'enemy', enemyId: 'e2', enemyName: '石像' }, enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 3 } },
+      ],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'select_targets' as const, id: 'sel', mode: 'area_around_self' as const, faction: 'enemy' as const, range: 'melee' as const },
+        { kind: 'roll_action_check' as const, id: 'roll', trait: 'spellcast' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+        {
+          kind: 'if_else' as const,
+          id: 'ifhit',
+          condition: { kind: 'last_roll' as const, outcome: 'hit' as const },
+          thenBlocks: [{ kind: 'modify_resource' as const, id: 'st', target: 'targets' as const, resource: 'stress' as const, mode: 'mark' as const, amount: 2 }],
+          elseBlocks: [{ kind: 'broadcast_log' as const, id: 'misslog', text: '全员闪避' }],
+        },
+      ],
+    }
+    const preTargets = [
+      { name: '矮怪', actor: { kind: 'enemy' as const, instanceId: 'e1', tokenId: 'e1' }, defense: 11, thresholdMajor: 5, thresholdSevere: 10 },
+      { name: '石像', actor: { kind: 'enemy' as const, instanceId: 'e2', tokenId: 'e2' }, defense: 15, thresholdMajor: 5, thresholdSevere: 10 },
+    ]
+    // a=6, b=7 -> total 13 -> hits 矮怪(11), misses 石像(15); 矮怪 stress 1+2 overflows 1 into hp
+    const rolls = [6, 7]
+    let i = 0
+    const liveUpdates: unknown[] = []
+    const hitRes = await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: preTargets,
+      roll: () => rolls[i++ % rolls.length],
+      sync: {
+        submit(command) {
+          const batch = command as { commands?: Array<{ type: string }> }
+          if (batch.commands) liveUpdates.push(...batch.commands.filter(c => c.type === 'map.token.update'))
+          return 'id'
+        },
+      },
+    })
+    expect(hitRes.trace[1].text).toContain('命中 1/2：矮怪；未中：石像(难度15)')
+    expect(hitRes.mapTokens?.find(t => t.id === 'e1')?.enemyStatus).toEqual({ hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 2 })
+    expect(hitRes.mapTokens?.find(t => t.id === 'e2')?.enemyStatus).toEqual({ hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 3 })
+    expect(liveUpdates).toHaveLength(1)
+
+    // Total 9 -> misses both -> elseBlocks
+    const missRolls = [4, 5]
+    i = 0
+    const missRes = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero', tokenId: 'self' }, room: state, targets: preTargets, roll: () => missRolls[i++ % missRolls.length] })
+    expect(missRes.trace.some(s => s.text === '全员闪避')).toBe(true)
+  })
+  it('damages only AoE hits by default while preserving miss-branch half damage', async () => {
+    const state = room()
+    const targets = [
+      { name: '矮怪', actor: { kind: 'enemy' as const, instanceId: 'e1' }, defense: 11, thresholdMajor: 5, thresholdSevere: 10 },
+      { name: '石像', actor: { kind: 'enemy' as const, instanceId: 'e2' }, defense: 15, thresholdMajor: 5, thresholdSevere: 10 },
+    ]
+    const script = { ...PLAYER_ACTION_PRESETS[5], body: [
+      { kind: 'roll_action_check' as const, id: 'roll', trait: 'spellcast' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+      { kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const },
+    ] }
+    const rolls = [6, 7, 8]
+    let index = 0
+    const result = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets, roll: () => rolls[index++ % rolls.length] })
+    expect(result.trace[1].text).toContain('矮怪')
+    expect(result.trace[1].text).not.toContain('石像')
+    const missScript = { ...script, body: [script.body[0], { kind: 'if_else' as const, id: 'branch', condition: { kind: 'last_roll' as const, outcome: 'hit' as const }, thenBlocks: [], elseBlocks: [{ kind: 'deal_damage' as const, id: 'half', formula: '1d8', damageType: 'magic' as const, halfDamage: true }] }] }
+    index = 0
+    const miss = await runActionScript({ mode: 'dry_run', script: missScript, actor: { kind: 'character', name: 'Hero' }, room: state, targets, roll: () => [4, 5, 8][index++ % 3] })
+    expect(miss.trace.at(-1)?.text).toContain('石像')
+  })
+  it('moves self toward target and scales deal_damage by scaleByStat', async () => {
+    const state = room()
+    state.characters[0].attributes.knowledge = '3'
+    state.characters[0].spellcastTrait = 'knowledge'
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 2, y: 2, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: 'Enemy', labelColor: '#E6332A', x: 7, y: 2, binding: { kind: 'enemy', enemyId: 'e1', enemyName: 'Enemy' } },
+      ],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'move_token' as const, id: 'dash', target: 'self' as const, direction: 'pull' as const, distanceMode: 'to_range' as const, targetRange: 'melee' as const },
+        { kind: 'deal_damage' as const, id: 'dmg', formula: '1d8+3', scaleByStat: 'spellcast' as const, damageType: 'magic' as const },
+      ],
+    }
+    const res = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: 'Enemy', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      roll: () => 4,
+    })
+    expect(res.mapTokens?.find(t => t.id === 'self')).toMatchObject({ x: 6, y: 2 })
+    expect(res.trace[0].text).toBe('将自身移向目标至近战')
+    expect(res.trace[1].total).toBe(15)
+  })
+  it('auto-creates missing indicators on add/heal for self and targets and exposes them to subsequent steps', async () => {
+    const state = room()
+    state.characters.push({ ...structuredClone(character), name: 'Ally', resources: { ...structuredClone(character.resources), indicators: [] } })
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'modify_resource' as const, id: 'add_self', target: 'self' as const, resource: 'indicator' as const, indicatorName: '剑意', mode: 'add' as const, amount: 2 },
+        {
+          kind: 'if_else' as const,
+          id: 'chk',
+          condition: { kind: 'resource_check' as const, target: 'self' as const, resource: 'indicator' as const, indicatorName: '剑意', op: 'gte' as const, value: 2 },
+          thenBlocks: [{ kind: 'broadcast_log' as const, id: 'ok', text: '剑意充足' }],
+        },
+        { kind: 'modify_resource' as const, id: 'heal_ally', target: 'targets' as const, resource: 'indicator' as const, indicatorName: '守护印记', mode: 'heal' as const, amount: 1 },
+        { kind: 'modify_resource' as const, id: 'sub_missing', target: 'self' as const, resource: 'indicator' as const, indicatorName: '不存在', mode: 'subtract' as const, amount: 1 },
+      ],
+    }
+    const dryRes = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: 'Ally', actor: { kind: 'character', name: 'Ally' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+    })
+    expect(dryRes.trace.some(s => s.text === '剑意充足')).toBe(true)
+    expect(dryRes.undo).toEqual(expect.arrayContaining([
+      { name: 'Hero', resource: 'indicator:剑意', delta: -2 },
+      { name: 'Ally', resource: 'indicator:守护印记', delta: -1 },
+    ]))
+
+    const submitted: Array<{ type: string; commands?: Array<{ type: string; name?: string; indicatorName?: string; value?: number }> }> = []
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: 'Ally', actor: { kind: 'character', name: 'Ally' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: {
+        submit(command) {
+          submitted.push(command as typeof submitted[number])
+          return 'id'
+        },
+      },
+    })
+    const batchCommands = submitted.flatMap(entry => entry.commands ?? [])
+    expect(batchCommands).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'character.addIndicator', name: 'Hero', indicatorName: '剑意', value: 2 }),
+      expect.objectContaining({ type: 'character.addIndicator', name: 'Ally', indicatorName: '守护印记', value: 1 }),
+    ]))
+    expect(batchCommands.some(c => c.indicatorName === '不存在')).toBe(false)
+  })
+})

@@ -3,12 +3,12 @@ import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-
 import { roomActionText } from '../room-v2-log'
 import type { CombatDamagePrompt, RoomEvent } from '@dhgc/shared/desktop'
 
-function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', onlineMembers?: () => Map<string, string>) {
+function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', onlineMembers?: () => Map<string, string>, inviteCode = 'BDG666') {
   let seq = 0
   let fear = 3
   let automation_json: string | null = null
   let bindings: Record<string, string> = {}
-  let roomMeta = { inviteCode: 'ABC123', gmId: initialGmId, players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }
+  let roomMeta = { inviteCode, gmId: initialGmId, players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }
   const prompts = new Map<string, { prompt: CombatDamagePrompt; resolved: boolean }>()
   let failNext = false
   const receipts = new Map<string, { payload_hash: string; seq: number; result_json: string }>()
@@ -38,6 +38,31 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
 }
 
 describe('Room V2 command commits', () => {
+  it('gates action mutations and module switches outside BDG666', async () => {
+    const room = fixture(undefined, 'gm', undefined, 'ABC123')
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    await expect(room.commands.mutate('gm', '主持人', { type: 'character.saveActions', protocolVersion: 2, requestId: 'blocked', name: '阿岚', generation: 1, actions: [] })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const change = await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'switch', patch: { enabled: true, actionEditor: true, mapEnabled: false, enemyEnabled: false } })
+    expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, actionEditor: false, mapEnabled: true, enemyEnabled: true } })
+  })
+  it('restricts status edits and unbound action saves to their owners or GM', async () => {
+    const room = fixture()
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    const actions = { type: 'character.saveActions' as const, protocolVersion: 2 as const, requestId: 'save', name: '阿岚', generation: 1, actions: [] }
+    await expect(room.commands.mutate('player-a', '甲', actions)).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', actions)
+    const statuses: Array<import('@dhgc/shared/desktop').ActorStatus> = []
+    room.db.statuses = () => statuses
+    room.db.saveStatus = status => { const index = statuses.findIndex(item => item.id === status.id); if (index >= 0) statuses[index] = status; else statuses.push(status) }
+    room.db.deleteStatus = id => { const index = statuses.findIndex(item => item.id === id); if (index >= 0) statuses.splice(index, 1) }
+    const status = { id: 's1', actorKey: 'pc:阿岚' as const, statusId: 'burning', label: '点燃', polarity: 'debuff' as const, stacks: 1, visibility: 'public' as 'public' | 'gm_only', expiresOn: 'manual' as const }
+    const apply = (requestId: string, target = status) => ({ type: 'status.apply' as const, protocolVersion: 2 as const, requestId, status: target })
+    await expect(room.commands.mutate('player-a', '甲', apply('unbound'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'bind', name: '阿岚', generation: 1, playerId: 'player-a' })
+    await room.commands.mutate('player-a', '甲', apply('bound'))
+    await expect(room.commands.mutate('player-b', '乙', { type: 'status.remove', protocolVersion: 2, requestId: 'remove', actorKey: 'pc:阿岚', id: 's1' })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('player-a', '甲', apply('gm-only', { ...status, id: 's2', visibility: 'gm_only' }))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+  })
   it('transfers GM authority and allows a self-claim only after the GM goes offline', async () => {
     const online = new Map([['gm', '主持人'], ['player-a', '甲'], ['player-b', '乙']])
     const room = fixture(undefined, 'gm', () => online)
@@ -137,6 +162,19 @@ describe('Room V2 command commits', () => {
     const unchanged = await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'status-noop', patch: { playerTokenStatus: { hp: { enabled: false } } } })
     expect(unchanged.event).toBeNull()
   })
+  it('toggles mapEnabled and enemyEnabled and blocks damage prompts when either module is disabled', async () => {
+    const room = fixture()
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    await room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'bind', name: '阿岚', generation: 1, playerId: 'player-a' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable', patch: { enabled: true, damagePromptOnHit: true, mapEnabled: false } })
+    const prompt = { id: 'p-blocked', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major' as const, suggestedHp: 2 as const }
+    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-no-map', prompt })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'map-on-enemy-off', patch: { mapEnabled: true, enemyEnabled: false } })
+    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-no-enemy', prompt })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enemy-on', patch: { enemyEnabled: true } })
+    const sent = await room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-ok', prompt })
+    expect(sent.event).toMatchObject({ type: 'combat.damagePrompted' })
+  })
 
   it('automates capped Fear only for enabled ordinary fear rolls and deduplicates requests', async () => {
     // Hope die 1, Fear die 12.
@@ -197,6 +235,20 @@ describe('Room V2 command commits', () => {
     await room.commands.mutate('player-b', '乙', { type: 'clock.delete', protocolVersion: 2, requestId: 'delete', id: 'clock-1' })
     expect(room.clocks.size).toBe(0)
     expect(room.events.map(event => event.seq)).toEqual([1, 2, 3, 4, 5])
+  })
+  it('records every batched clock change with the deleted name', async () => {
+    const room = fixture()
+    const batch = async (requestId: string, commands: Array<Record<string, unknown>>) => room.commands.mutate('player-a', '甲', {
+      type: 'room.batch', protocolVersion: 2, requestId, commands: commands as never,
+    })
+    const created = await batch('clock-create-batch', [{ type: 'clock.create', id: 'clock-batch', name: '援军', max: 4 }])
+    expect(created.event?.log?.text).toContain('新建倒计时【援军】0/4')
+    const adjusted = await batch('clock-adjust-batch', [{ type: 'clock.adjust', id: 'clock-batch', delta: 1 }])
+    expect(adjusted.event?.log?.text).toContain('调整倒计时【援军】1/4')
+    const reset = await batch('clock-reset-batch', [{ type: 'clock.reset', id: 'clock-batch' }])
+    expect(reset.event?.log?.text).toContain('重置倒计时【援军】0/4')
+    const deleted = await batch('clock-delete-batch', [{ type: 'clock.delete', id: 'clock-batch' }])
+    expect(deleted.event?.log?.text).toContain('已删除倒计时【援军】')
   })
   it('syncs six character indicators and compacts the row when a counter reaches zero', async () => {
     const room = fixture()

@@ -878,6 +878,7 @@ input, select, textarea {
 .automation-section__head { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 0 4px 9px; border-bottom: 2px solid var(--border); }
 .automation-section > h3 { padding-bottom: 9px; border-bottom: 2px solid var(--border); }
 .automation-hint { margin-top: 12px; color: var(--ink-muted); font-size: 12px; }
+.automation-dep-hint { margin-top: 4px; color: var(--red, #E6332A); font-size: 12px; font-weight: 800; }
 .automation-row { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 17px 4px; border-bottom: 1px solid var(--border-subtle); }
 .automation-row.is-disabled { opacity: .55; }
 .automation-row strong { font-size: 14px; }

@@ -1,7 +1,13 @@
 import type { DiceRollRecord } from './dice-types'
 import type { RoomMap } from './room-map'
+import type { ActionScript, ActorStatus } from './action-dsl'
+import type { CharacterAttribute } from './character-panel'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
+export const ACTION_EDITOR_BETA_INVITE_CODE = 'BDG666'
+export function isActionEditorBetaRoom(inviteCode?: string | null): boolean {
+  return (inviteCode ?? '').trim().toUpperCase() === ACTION_EDITOR_BETA_INVITE_CODE
+}
 export type TrackResource = 'hp' | 'stress' | 'armor' | 'gold'
 export interface CharacterIndicator { id: string; name: string; value: number }
 export interface CharacterResources {
@@ -16,6 +22,8 @@ export interface CharacterResources {
   indicators?: CharacterIndicator[]
 }
 export interface CharacterSummary {
+  proficiency?: number | null
+  spellcastTrait?: CharacterAttribute | null
   name: string
   ruleSetId: RuleSetId
   generation: number
@@ -51,6 +59,9 @@ export interface TokenResourceSlotConfig { enabled: boolean; side: TokenStatusSi
 export interface PlayerTokenStatusConfig { enabled: boolean; hope: TokenResourceSlotConfig; armor: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; hp: TokenResourceSlotConfig }
 export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; visibleToPlayers: boolean }
 export interface RoomAutomationSettings {
+  mapEnabled: boolean
+  enemyEnabled: boolean
+  actionEditor: boolean
   enabled: boolean
   reactionRollToggle: boolean
   autoFearOnFearRoll: boolean
@@ -61,6 +72,9 @@ export interface RoomAutomationSettings {
   enemyTokenStatus: EnemyTokenStatusConfig
 }
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
+  mapEnabled: true,
+  enemyEnabled: true,
+  actionEditor: false,
   enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
   mapCombatBinding: false, damagePromptOnHit: false,
   playerTokenStatus: { enabled: false, hope: { enabled: true, side: 'top' }, armor: { enabled: true, side: 'left' }, stress: { enabled: true, side: 'right' }, hp: { enabled: true, side: 'bottom' } },
@@ -84,6 +98,9 @@ export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings
   const p = DEFAULT_ROOM_AUTOMATION.playerTokenStatus
   const e = DEFAULT_ROOM_AUTOMATION.enemyTokenStatus
   return {
+    mapEnabled: asBoolean(input.mapEnabled, true),
+    enemyEnabled: asBoolean(input.enemyEnabled, true),
+    actionEditor: asBoolean(input.actionEditor, false),
     enabled: asBoolean(input.enabled, false),
     reactionRollToggle: asBoolean(input.reactionRollToggle, false),
     autoFearOnFearRoll: asBoolean(input.autoFearOnFearRoll, false),
@@ -103,6 +120,8 @@ export function mergeRoomAutomation(previous: RoomAutomationSettings, patch: Roo
   })
 }
 export interface RoomV2Model {
+  statuses?: ActorStatus[]
+  characterActions?: Record<string, ActionScript[]>
   protocolVersion: 2
   roomId: string
   name: string
