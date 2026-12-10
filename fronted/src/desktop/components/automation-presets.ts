@@ -4,6 +4,7 @@ export function automationPresetPatch(index: number, automation: RoomAutomationS
   if (index === 0) {
     return {
       actionEditor: DEFAULT_ROOM_AUTOMATION.actionEditor,
+      autoEnemyDamage: DEFAULT_ROOM_AUTOMATION.autoEnemyDamage,
       enabled: DEFAULT_ROOM_AUTOMATION.enabled,
       reactionRollToggle: DEFAULT_ROOM_AUTOMATION.reactionRollToggle,
       autoFearOnFearRoll: DEFAULT_ROOM_AUTOMATION.autoFearOnFearRoll,
@@ -17,7 +18,7 @@ export function automationPresetPatch(index: number, automation: RoomAutomationS
   if (index === 1) return automation.enabled ? null : { enabled: true }
   if (index === 2) return {
     enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true,
-    mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true,
+    mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true, autoEnemyDamage: true,
     playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true },
   }
   return null

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PLAYER_ACTION_PRESETS, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
+import { LEGACY_TEST_PRESETS as PLAYER_ACTION_PRESETS } from './legacy-action-presets'
 import { formatActionRoomSummary, resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
@@ -7,6 +8,42 @@ const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generat
 const room = (): RoomV2Model => ({protocolVersion:2,roomId:'room',name:'Room',inviteCode:'CODE',expiresAt:'',seq:1,members:[],characters:[structuredClone(character)],fear:{value:0,max:12},clocks:[],dice:[],xCard:{active:false,updatedAt:null},characterBindings:{Hero:'player'}})
 const target = {name:'Hero',defense:10,thresholdMajor:5,thresholdSevere:10}
 describe('action runner', () => {
+  it('automatically marks enemy token HP at the damage threshold', async () => {
+    const state = room()
+    state.automation = normalizeRoomAutomation({ enabled: true, actionEditor: true, autoEnemyDamage: true })
+    state.map = { tokens: [{ id: 'enemy-token', image: 'golem', name: '魔像', labelColor: '#000000', x: 5, y: 5, binding: { kind: 'enemy', enemyId: 'golem', enemyName: '魔像' }, enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 3 } }], strokes: [] }
+    const commands: unknown[] = []
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'damage', formula: '12', damageType: 'magic' as const }] }
+    const result = await runActionScript({ mode: 'live', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ name: '魔像', actor: { kind: 'enemy', instanceId: 'golem', tokenId: 'enemy-token' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }], sync: { submit(command) { commands.push(command); return '' } } })
+    expect(result.trace[0].text).toContain('自动扣血')
+    expect(commands).toContainEqual(expect.objectContaining({ type: 'room.batch', commands: expect.arrayContaining([expect.objectContaining({ type: 'map.token.update', patch: { enemyStatus: expect.objectContaining({ hpMarked: 3 }) } })]) }))
+  })
+  it('uses improvised advantage dice and experience bonus while spending hope once', async () => {
+    const commands: unknown[] = []
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'roll_action_check' as const, id: 'roll', trait: 'agility' as const, advantage: 'disadvantage' as const, difficulty: 5 }] }
+    await runActionScript({ mode: 'live', script, actor: { kind: 'character', name: 'Hero' }, room: room(), sync: { submit(command) { commands.push(command); return '' } }, getImprovised: () => ({ advantageCount: 2, experienceBonus: 5, experienceCount: 2 }), roll: () => 6 })
+    expect(commands).toContainEqual(expect.objectContaining({ type: 'dice.roll', payload: expect.objectContaining({ modifier_mode: 'advantage', advantage_count: 2, modifier: 7 }) }))
+    expect(commands).toContainEqual(expect.objectContaining({ type: 'room.batch', commands: expect.arrayContaining([expect.objectContaining({ type: 'character.adjustHope', delta: -1 })]) }))
+  })
+  it('finishes a choice branch after map target confirmation, roll, and damage', async () => {
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice' as const, id: 'choice', title: '冰刺', skippable: true, options: [{ id: 'throw', label: '作为武器投射攻击', blocks: [
+      { kind: 'select_targets' as const, id: 'pick', mode: 'single' as const, faction: 'enemy' as const, range: 'far' as const },
+      { kind: 'roll_action_check' as const, id: 'roll', trait: 'agility' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+      { kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const },
+    ] }] }] }
+    let confirm!: (targets: Array<typeof target>) => void
+    const selectTargets = vi.fn(() => new Promise<Array<typeof target>>(resolve => { confirm = resolve }))
+    const command = vi.fn(() => '')
+    let settled = false
+    const pending = runActionScript({ mode: 'live', script, actor: { kind: 'character', name: 'Hero' }, room: room(), sync: { submit: command }, choose: () => 'throw', selectTargets, roll: () => 8 }).then(result => { settled = true; return result })
+    await vi.waitFor(() => expect(selectTargets).toHaveBeenCalledOnce())
+    expect(settled).toBe(false)
+    confirm([{ ...target, name: '敌人' }])
+    const result = await pending
+    expect(settled).toBe(true)
+    expect(result.trace.map(step => step.kind)).toEqual(expect.arrayContaining(['select_targets', 'roll_action_check', 'deal_damage']))
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ type: 'dice.roll' }))
+  })
   it('waits for targets inside a choice and stops cleanly when selection is cancelled', async () => {
     const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice' as const, id: 'choice', title: '释放混沌', skippable: true, options: [{ id: 'fire', label: '发射', blocks: [
       { kind: 'select_targets' as const, id: 'pick', mode: 'single' as const, faction: 'enemy' as const, range: 'far' as const },

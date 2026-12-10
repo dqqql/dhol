@@ -69,6 +69,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const [mapOpen, setMapOpen] = useState(false)
   const [enemyLibrary, setEnemyLibrary] = useState<EnemyTemplate[]>(() => loadEnemyLibrary(localStorage))
   const [enemyHand, setEnemyHand] = useState<EnemyHandCard[]>(() => loadEnemyHand(localStorage, session.roomId))
+  const lastEnemyTokenStatus = useRef(new Map<string, string>())
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null)
   const [selectedTargetKey, setSelectedTargetKey] = useState<string | null>(null)
   const [attackAdvantage, setAttackAdvantage] = useState<AttackRollAdvantage>('normal')
@@ -205,12 +206,20 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const submit = (command: Parameters<RoomSync['submit']>[0]) => { try { sync.submit(command) } catch { /* status explains the failure */ } }
 
   useEffect(() => {
-    if (!ready || !isGm || !room?.map || !automation.enabled || !automation.mapEnabled || !automation.enemyEnabled || !(automation.enemyTokenStatus.enabled || automation.enemyTokenStatus.visibleToPlayers)) return
+    if (!ready || !isGm || !room?.map || !automation.mapEnabled || !automation.enemyEnabled) return
     for (const token of room.map.tokens) {
       if (token.binding?.kind !== 'enemy') continue
       const enemyId = token.binding.enemyId
       const card = enemyHand.find(item => item.instanceId === enemyId)
       if (!card) continue
+      const observed = JSON.stringify(token.enemyStatus ?? null)
+      const previous = lastEnemyTokenStatus.current.get(token.id)
+      lastEnemyTokenStatus.current.set(token.id, observed)
+      if (previous !== undefined && previous !== observed && token.enemyStatus) {
+        const { hpMarked, stressMarked } = token.enemyStatus
+        setEnemyHand(current => current.map(item => item.instanceId === enemyId && (item.hpMarked !== hpMarked || item.stressMarked !== stressMarked) ? { ...item, hpMarked, stressMarked } : item))
+        continue
+      }
       const enemyStatus = { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax }
       if (token.enemyStatus?.hpMarked !== card.hpMarked || token.enemyStatus?.hpMax !== card.hpMax || token.enemyStatus?.stressMarked !== card.stressMarked || token.enemyStatus?.stressMax !== card.stressMax) {
         try { sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus } }) } catch { /* sync state reports the error */ }
@@ -748,7 +757,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     setCombatToast(null)
   }
 
-  async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargetTokens: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>) {
+  async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargetTokens: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) {
     const currentRoom = sync.getState().room
     if (!currentRoom || !ready) return
     const resolveTargets = (tokens: MapToken[]): ActionTarget[] => tokens.map(token => {
@@ -814,6 +823,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
           const selected = await selectTargetTokens(block)
           return selected === null ? null : resolveTargets(selected)
         },
+        getImprovised,
         onTokenMove: (tokenId, direction) => {
           setTokenMoveModes(current => ({ ...current, [tokenId]: direction }))
           window.clearTimeout(tokenMoveTimers.current[tokenId])

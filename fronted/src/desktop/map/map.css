@@ -725,6 +725,13 @@
 .room-map-aim-bar strong { margin-right: auto; }
 .room-map-aim-bar button.is-active { background: var(--ink); color: #fff; }
 .room-map-aim-bar .room-map-aim-confirm { background: var(--red); color: #fff; border-color: var(--red); }
+.room-map-improv { display: inline-flex; gap: 0; }
+.room-map-improv button, .room-map-experience > button { border-radius: 0; background: #fff; color: var(--ink); }
+.room-map-improv button:hover, .room-map-experience > button:hover { background: #e9eef8; color: #111; }
+.room-map-improv button.is-active { background: #111; color: #fff; }
+.room-map-experience { position: relative; }
+.room-map-experience-menu { position: absolute; bottom: 100%; right: 0; min-width: 220px; padding: 8px; display: grid; gap: 6px; background: #fff; border: 1px solid #111; z-index: 20; }
+.room-map-experience-menu label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 
 .room-map-editor-badge {
   display: flex;

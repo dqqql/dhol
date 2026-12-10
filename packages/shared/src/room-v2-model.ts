@@ -62,6 +62,7 @@ export interface RoomAutomationSettings {
   mapEnabled: boolean
   enemyEnabled: boolean
   actionEditor: boolean
+  autoEnemyDamage: boolean
   enabled: boolean
   reactionRollToggle: boolean
   autoFearOnFearRoll: boolean
@@ -75,6 +76,7 @@ export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
   mapEnabled: true,
   enemyEnabled: true,
   actionEditor: false,
+  autoEnemyDamage: false,
   enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
   mapCombatBinding: false, damagePromptOnHit: false,
   playerTokenStatus: { enabled: false, hope: { enabled: true, side: 'top' }, armor: { enabled: true, side: 'left' }, stress: { enabled: true, side: 'right' }, hp: { enabled: true, side: 'bottom' } },
@@ -101,6 +103,7 @@ export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings
     mapEnabled: asBoolean(input.mapEnabled, true),
     enemyEnabled: asBoolean(input.enemyEnabled, true),
     actionEditor: asBoolean(input.actionEditor, false),
+    autoEnemyDamage: asBoolean(input.autoEnemyDamage, false),
     enabled: asBoolean(input.enabled, false),
     reactionRollToggle: asBoolean(input.reactionRollToggle, false),
     autoFearOnFearRoll: asBoolean(input.autoFearOnFearRoll, false),

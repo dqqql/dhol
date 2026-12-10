@@ -365,7 +365,7 @@ export class RoomV2Commands {
       if (command.type === 'room.updateAutomation') {
         if (!currentGmId() || actor !== currentGmId()) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可修改自动化设置')
         const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
-        const automation = mergeRoomAutomation(previous, beta ? command.patch : { ...command.patch, actionEditor: false, mapEnabled: true, enemyEnabled: true })
+        const automation = mergeRoomAutomation(previous, beta ? command.patch : { ...command.patch, actionEditor: false, autoEnemyDamage: false, mapEnabled: true, enemyEnabled: true })
         if (JSON.stringify(previous) === JSON.stringify(automation)) return { event: null, write: () => undefined }
         return { event: { type: 'room.automationChanged', requestId, seq, automation }, write: () => undefined }
       }
