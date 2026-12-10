@@ -1026,6 +1026,8 @@ describe('ActionEditorDialog', () => {
     const guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
     expect(guideDialog).toBeTruthy()
     expect(guideDialog.hasAttribute('open')).toBe(true)
+    expect(guideDialog.classList.contains('notes-dialog')).toBe(false)
+    expect(guideDialog.querySelector('.notes-editor')).toBeNull()
     expect(guideDialog.textContent).not.toContain('内置文档 · 只读')
     expect(guideDialog.textContent).toContain('行动编辑器使用指南')
     expect(guideDialog.textContent).toContain('第一章：新手使用指南')
@@ -1083,7 +1085,7 @@ describe('ActionEditorDialog', () => {
     expect(guideDialog.textContent).toContain('请按 Ctrl+C 手动全选复制下方提示词')
 
     // Close guide dialog and verify appending single AI example JSON to drafts works
-    const closeGuideBtn = Array.from(guideDialog.querySelectorAll('.notes-dialog__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
+    const closeGuideBtn = Array.from(guideDialog.querySelectorAll('.ae-guide-bar__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
     await act(async () => { closeGuideBtn.click() })
     expect(container.querySelector('.ae-guide-dialog')).toBeNull()
 
@@ -1155,7 +1157,7 @@ describe('ActionEditorDialog', () => {
       try {
         await act(async () => { guideBtn.click() })
         guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
-        const closeBtn = Array.from(guideDialog.querySelectorAll('.notes-dialog__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
+        const closeBtn = Array.from(guideDialog.querySelectorAll('.ae-guide-bar__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
         await act(async () => { closeBtn.click() })
         expect(container.querySelector('.ae-guide-dialog')).toBeNull()
       } finally {

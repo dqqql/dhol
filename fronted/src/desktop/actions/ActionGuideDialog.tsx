@@ -127,16 +127,16 @@ export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
   return (
     <dialog
       ref={dialogRef}
-      className={`notes-dialog ae-guide-dialog${closing ? ' is-closing' : ''}`}
+      className={`ae-guide-dialog${closing ? ' is-closing' : ''}`}
       onCancel={e => {
         e.preventDefault()
         requestClose()
       }}
       aria-labelledby="ae-guide-title"
     >
-      <div className="notes-dialog__bar ae-guide-bar">
+      <div className="ae-guide-bar">
         <h2 id="ae-guide-title">行动编辑器使用指南</h2>
-        <div className="notes-dialog__actions">
+        <div className="ae-guide-bar__actions">
           <button type="button" className="ae-btn" onClick={requestClose}>
             关闭
           </button>
@@ -168,7 +168,7 @@ export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
           ))}
         </nav>
 
-        <div ref={contentRef} className="notes-editor ae-guide-content" onScroll={handleContentScroll}>
+        <div ref={contentRef} className="ae-guide-content" onScroll={handleContentScroll}>
           <article className="ae-guide-article">
             <section id="guide-ch1" className="ae-guide-chapter">
               <h2>第一章：新手使用指南</h2>
