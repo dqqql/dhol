@@ -474,7 +474,7 @@ const ActionSummaryCard = memo(function ActionSummaryCard({
               <p className="ae-muted">当前行动尚未添加积木步骤。</p>
             ) : (
               <div className="ae-summary-list">
-                {summaryLines.map((line, idx) => <div key={idx} className="ae-summary-line">{line.startsWith(' ') ? line : `${summaryLines.slice(0, idx + 1).filter(item => !item.startsWith(' ')).length}. ${line}`}</div>)}
+                {summaryLines.map((line, idx) => <div key={idx} className="ae-summary-line" style={{ whiteSpace: 'pre', fontFamily: 'Consolas, "Cascadia Mono", monospace' }}>{line}</div>)}
               </div>
             )}
           </>

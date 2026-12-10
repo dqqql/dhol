@@ -343,7 +343,7 @@ export class RoomV2Storage {
       const persistedBindings = row.character_bindings_json ? JSON.parse(row.character_bindings_json) as Record<string, string> : {}
       const characterBindings = Object.fromEntries(Object.entries(persistedBindings).filter(([name]) => characters.some(character => character.name === name)))
       const automation = normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) as RoomAutomationSettings : null)
-      if (!isActionEditorBetaRoom(meta.inviteCode)) { automation.actionEditor = false; automation.mapEnabled = true; automation.enemyEnabled = true }
+      if (!isActionEditorBetaRoom(meta.inviteCode)) { automation.actionEditor = false; automation.autoEnemyDamage = false; automation.mapEnabled = true; automation.enemyEnabled = true }
       return {
         room: {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,

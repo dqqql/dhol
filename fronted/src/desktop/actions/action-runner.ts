@@ -69,6 +69,7 @@ export interface ActionRunOptions {
   awaitInteraction?: (interactionId: string) => Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>
   onTokenMove?: (tokenId: string, direction: 'knockback' | 'pull') => void
   mapSize?: number
+  getImprovised?: () => { advantageCount: number; experienceBonus: number; experienceCount: number }
 }
 export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean; mapTokens?: MapToken[] }
 const number = (value: string | null | undefined): number => Number(value) || 0
@@ -83,6 +84,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   const room: RoomV2Model = structuredClone(options.room)
   const actor = room.characters.find(item => options.actor.kind === 'character' && item.name === options.actor.name)
   const trace: DryRunStep[] = [], undo: ResourceUndoEntry[] = []
+  let experienceHopeSpent = false
   const statuses = [...(room.statuses ?? [])]
   let targets = (options.targets ?? (options.mockTarget ? [options.mockTarget] : [])).slice(0,MAX_TARGETS)
   let lastRoll: {
@@ -322,8 +324,11 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         }
         case 'roll_action_check': {
           const modifier = block.modifier === undefined ? { value: 0, detail: '' } : resolveDynamicInt(block.modifier, actor, -99, 99)
-          const advantage = block.advantage === 'auto' ? (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'grant_advantage_against'))) ? 'advantage' : targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'impose_disadvantage_against'))) ? 'disadvantage' : 'normal') : block.advantage
-          const a=roll(12), b=roll(12), bonus = advantage === 'normal' ? 0 : roll(6)*(advantage === 'advantage' ? 1 : -1)
+          const improvised = options.getImprovised?.() ?? { advantageCount: 0, experienceBonus: 0, experienceCount: 0 }
+          const configuredAdvantage = block.advantage === 'auto' ? (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'grant_advantage_against'))) ? 'advantage' : targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'impose_disadvantage_against'))) ? 'disadvantage' : 'normal') : block.advantage
+          const advantage = improvised.advantageCount > 0 ? 'advantage' : improvised.advantageCount < 0 ? 'disadvantage' : configuredAdvantage
+          const advantageCount = improvised.advantageCount ? Math.abs(improvised.advantageCount) : 1
+          const a=roll(12), b=roll(12), bonus = advantage === 'normal' ? 0 : Math.max(...Array.from({ length: advantageCount }, () => roll(6)))*(advantage === 'advantage' ? 1 : -1)
           const trait = block.trait === 'primary_weapon' ? actor?.primaryWeaponTrait : block.trait === 'secondary_weapon' ? actor?.secondaryWeaponTrait : block.trait === 'spellcast' ? actor?.spellcastTrait : block.trait
           const traitBonus=number(trait ? actor?.attributes[trait as keyof typeof actor.attributes] : null)
           const resolveRollOutcome = (total: number, critical: boolean, hopeOrFear: 'critical' | 'hope' | 'fear') => {
@@ -340,11 +345,17 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const outcome: 'hit' | 'miss' | 'critical' = critical ? 'critical' : total >= difficulty ? 'hit' : 'miss'
             return { total, outcome, critical, hopeOrFear, hitTargets: undefined, missedTargets: undefined, text: `动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, outcome)}${modifier.detail ? `（${modifier.detail}）` : ''}` }
           }
-          const initialTotal = a + b + bonus + traitBonus + modifier.value
+          const initialTotal = a + b + bonus + traitBonus + modifier.value + improvised.experienceBonus
           const initialResolved = resolveRollOutcome(initialTotal, a === b, a === b ? 'critical' : a > b ? 'hope' : 'fear')
           lastRoll = { total: initialResolved.total, outcome: initialResolved.outcome, critical: initialResolved.critical, hopeOrFear: initialResolved.hopeOrFear, hitTargets: initialResolved.hitTargets, missedTargets: initialResolved.missedTargets }
           step.total = lastRoll.total; step.outcome = lastRoll.outcome; step.text = initialResolved.text
-          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+modifier.value,dice:[]}})
+          if (options.mode === 'live' && actor && improvised.experienceCount > 0 && !experienceHopeSpent) {
+            for (let i = 0; i < improvised.experienceCount; i++) submit({ type: 'character.adjustHope', name: actor.name, generation: actor.generation, delta: -1 })
+            actor.resources.hope -= improvised.experienceCount
+            undo.push({ name: actor.name, resource: 'hope', delta: improvised.experienceCount })
+            experienceHopeSpent = true
+          }
+          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,...(advantage === 'normal' ? {} : { advantage_count: advantageCount }),repeat:1,modifier:traitBonus+modifier.value+improvised.experienceBonus,dice:[]}})
           if (requestId && options.sync?.subscribeEvent) {
             const result = await new Promise<{total:number;critical:boolean;outcome?:string}>((resolve,reject) => {
               const stop=options.sync!.subscribeEvent!(event => {
@@ -406,7 +417,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const scaledBase = resolveScaleCount(f.count, block)
           const baseTotal=f.modifier+Array.from({length:scaledBase.count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()
-          const targetDamages: Array<{ name: string; total: number }> = []
+          const targetDamages: Array<{ name: string; total: number; hpNote?: string }> = []
           for (const target of allowMissDamage ? targets : lastRoll.hitTargets ?? targets) {
             let total=baseTotal
             const parts=[`基础 ${block.formula}${scaledBase.detail ? `（${scaledBase.detail}）` : ''} = ${baseTotal}`]
@@ -427,12 +438,17 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
             const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}`
             if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
-            targetDamages.push({ name: target.name, total })
+            let enemyHpNote = ''
             if (block.mode === 'direct_hp_marks') {
               if (room.characters.some(item => item.name === target.name)) applyTrack(target.name,'hp',Math.max(0,total),true)
-              else applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true)
+              else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage) enemyHpNote = applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true).note ?? ''
+            }
+            else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage && findEnemyToken(target)?.enemyStatus) {
+              const marks = total >= target.thresholdSevere ? 3 : total >= target.thresholdMajor ? 2 : total > 0 ? 1 : 0
+              if (marks) enemyHpNote = applyEnemyTokenTrack(target, 'hp', marks, true).note ?? ''
             }
             else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
+            targetDamages.push({ name: target.name, total, hpNote: enemyHpNote })
           }
           const damageLabel = `${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
           step.total = targetDamages.length === 1 ? targetDamages[0].total : undefined
@@ -446,6 +462,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           } else {
             step.text = `对 ${targetDamages.map(item => `${item.name} 造成 ${item.total} 点`).join('、')}${damageLabel}`
           }
+          const hpNotes = targetDamages.map(item => item.hpNote).filter(Boolean)
+          if (hpNotes.length) step.text += `；自动扣血 ${hpNotes.join('、')}`
           break
         }
         case 'modify_resource': {

@@ -141,15 +141,15 @@ describe('ActionEditorDialog', () => {
     expect(container.textContent).not.toContain('物理抗性')
     expect(container.textContent).not.toContain('魔法抗性')
 
-    // Open preset menu and add "常规武器攻击"
+    // Open preset menu and add the custom weapon template.
     const presetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('从模板新建'))!
     await act(async () => { presetBtn.click() })
-    const weaponPreset = Array.from(container.querySelectorAll('[role="menuitem"]')).find(b => b.textContent?.includes('常规武器攻击')) as HTMLButtonElement
+    const weaponPreset = Array.from(container.querySelectorAll('[role="menuitem"]')).find(b => b.textContent?.includes('旋风猛袭')) as HTMLButtonElement
     expect(weaponPreset).toBeTruthy()
     await act(async () => { weaponPreset.click() })
 
     expect(container.textContent).toContain('草稿区 (1)')
-    expect(container.textContent).toContain('常规武器攻击')
+    expect(container.textContent).toContain('旋风猛袭')
     // No groupName or 结算模式 fields in UI; range caps at 远距离
     expect(container.textContent).not.toContain('分组名称')
     expect(container.textContent).not.toContain('结算模式')
@@ -161,7 +161,7 @@ describe('ActionEditorDialog', () => {
     // Live Chinese translation renders immediately without English DSL tokens
     expect(container.textContent).toContain('中文转译')
     expect(container.textContent).toContain('模拟运行')
-    expect(container.textContent).toContain('进行主手武器动作检定，难度目标难度')
+    expect(container.textContent).toContain('进行主手武器动作检定')
 
     // Sandbox is collapsed by default; expanding shows 7x7 minimap with caster, 2 enemies, 1 ally
     expect(container.querySelector('.ae-minimap__svg')).toBeNull()
@@ -578,8 +578,8 @@ describe('ActionEditorDialog', () => {
     })
     // Now 'log_root' is inside thenBlocks and the summary keeps the branch indentation.
     expect(thenContainer.querySelector('[data-block-id="log_root"]')).toBeTruthy()
-    expect(container.textContent).toContain('若条件满足：')
-    expect(container.textContent).toContain('- 根播报')
+    expect(container.textContent).toContain('如果上次掷骰为命中')
+    expect(container.textContent).toContain('├─ 根播报')
 
     // 2. Drag 'log_root' from thenBlocks over 'else' block top half -> renders Swiss blue drop line in if_else:if1 and moves it before 'log_else'
     const dt2 = makeDataTransfer()
@@ -1034,8 +1034,8 @@ describe('ActionEditorDialog', () => {
     expect(guideDialog.querySelector('.notes-editor')).toBeNull()
     expect(guideDialog.textContent).not.toContain('内置文档 · 只读')
     expect(guideDialog.textContent).toContain('行动编辑器使用指南')
-    expect(guideDialog.textContent).toContain('第一章：零基础新手入门')
-    expect(guideDialog.textContent).toContain('第二章：AI 帮写提示词（复制即用）')
+    expect(guideDialog.textContent).toContain('第一章：使用指南')
+    expect(guideDialog.textContent).toContain('第二章：AI用 提示词（复制即用）')
     // Beginner examples & plain-language guidance without bare English in chapter 1
     const ch1Text = guideDialog.querySelector('#guide-ch1')?.textContent ?? ''
     expect(ch1Text).toContain('余烬之握')
@@ -1051,13 +1051,13 @@ describe('ActionEditorDialog', () => {
     // TOC items and smooth jump
     const tocItems = Array.from(guideDialog.querySelectorAll('.ae-guide-toc__item')) as HTMLButtonElement[]
     expect(tocItems.map(item => item.textContent?.trim())).toEqual([
-      '第一章：零基础新手入门',
+      '第一章：使用指南',
       '1.1 行动编辑器是什么？',
-      '1.2 手把手实战：拼出第一张卡',
-      '1.3 常见积木大白话速查',
-      '1.4 试跑验证与新手问答',
-      '第二章：AI 帮写提示词（复制即用）',
-      '2.1 零基础 4 步用法',
+      '1.2 实战：拼出一张卡',
+      '1.3 积木速查',
+      '1.4 试跑与QA',
+      '第二章：AI用 提示词（复制即用）',
+      '2.1 零基础 4 步',
       '2.2 完整系统提示词',
     ])
     const sec22 = guideDialog.querySelector('#guide-2-2') as HTMLElement

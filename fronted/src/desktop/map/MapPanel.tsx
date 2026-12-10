@@ -487,7 +487,7 @@ export default function MapPanel({
   characterActions?: Record<string, ActionScript[]>
   statuses?: ActorStatus[]
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
-  onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargets: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>) => Promise<void>
+  onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargets: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) => Promise<void>
   tokenMoveModes?: Record<string, 'knockback' | 'pull'>
   onOpenActionEditor?: (character: CharacterSummary) => void
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
@@ -560,8 +560,21 @@ export default function MapPanel({
   } | null>(null)
   const [aimPoint, setAimPoint] = useState<MapPoint | null>(null)
   const [attackBusy, setAttackBusy] = useState(false)
+  const [improvised, setImprovised] = useState<{ advantageCount: number; experienceIndices: number[] }>({ advantageCount: 0, experienceIndices: [] })
+  const improvisedRef = useRef(improvised)
+  const [experienceOpen, setExperienceOpen] = useState(false)
+  useEffect(() => { improvisedRef.current = improvised }, [improvised])
+  const changeImprovised = (next: { advantageCount: number; experienceIndices: number[] }) => setImprovised(next)
+  const resetImprovised = () => { changeImprovised({ advantageCount: 0, experienceIndices: [] }); setExperienceOpen(false) }
+  const getImprovised = () => {
+    const character = characters.find(c => c.name === actionAiming?.characterName) ?? characters.find(c => c.name === actionActorNameRef.current)
+    const selected = improvisedRef.current.experienceIndices.map(index => character?.experiences?.[index]).filter(Boolean)
+    return { advantageCount: improvisedRef.current.advantageCount, experienceCount: selected.length, experienceBonus: selected.reduce((sum, experience) => sum + (Number(experience?.bonus?.match(/[+-]?\d+/)?.[0]) || 2), 0) }
+  }
+  const actionActorNameRef = useRef('')
   const selectTargetsForAction = (character: CharacterSummary, sourceToken: MapToken, action: ActionScript) =>
     (selectBlock: Extract<ActionBlock, { kind: 'select_targets' }>) => new Promise<MapToken[] | null>(resolve => {
+      actionActorNameRef.current = character.name
       setActionAiming({ sourceId: sourceToken.id, characterName: character.name, action, selectBlock, targetIds: [], resolve })
     })
   const cancelActionAiming = useCallback(() => {
@@ -1420,7 +1433,7 @@ export default function MapPanel({
               if (binding?.kind === 'enemy') setAiming({ sourceId: token!.id, enemyId: binding.enemyId, targetId: null, advantage: 'normal' })
               dismissContextMenu()
             }}>攻击</button>
-          ) : (() => {
+          ) : (/* eslint-disable react-hooks/refs -- the nested callbacks read refs only after clicks */ (() => {
             const character = characters.find(c => c.name === contextMenu.characterName)
             const sourceToken = projected.tokens.get(contextMenu.tokenId)
             const equipped = (characterActions[contextMenu.characterName] ?? []).filter(a => a.equipped)
@@ -1434,6 +1447,7 @@ export default function MapPanel({
             const startAction = (action: ActionScript) => {
               dismissContextMenu()
               if (!character || !sourceToken) return
+              resetImprovised()
               const selectBlock = action.body.find((b): b is Extract<ActionBlock, { kind: 'select_targets' }> => b.kind === 'select_targets')
               if (selectBlock && selectBlock.mode !== 'self') {
                 let preselected: string[] = []
@@ -1456,7 +1470,7 @@ export default function MapPanel({
               }
               if (onExecuteAction) {
                 setAttackBusy(true)
-                void onExecuteAction(character, sourceToken, action, [], selectTargetsForAction(character, sourceToken, action)).finally(() => setAttackBusy(false))
+                void onExecuteAction(character, sourceToken, action, [], selectTargetsForAction(character, sourceToken, action), getImprovised).finally(() => { setAttackBusy(false); resetImprovised() })
               }
             }
             return (
@@ -1495,7 +1509,7 @@ export default function MapPanel({
                 )}
               </>
             )
-          })()}
+          })() /* eslint-enable react-hooks/refs */)}
         </div>
       )}
       {actionAiming && (
@@ -1504,10 +1518,16 @@ export default function MapPanel({
             {actionAiming.characterName} · {actionAiming.action.name} → {effectiveActionTargetTokens.length > 0 ? effectiveActionTargetTokens.map(t => t.name).join('、') : '点击地图 Token 选择目标'}
           </strong>
           {actionOutOfRange && <span className="room-map-aim-warning">部分目标超出建议射程（仍可执行）</span>}
+          <span className="room-map-improv" role="group" aria-label="即兴优劣势">
+            {([0, 1, -1] as const).map((value, index) => <button key={value} type="button" className={(value === 0 ? improvised.advantageCount === 0 : Math.sign(improvised.advantageCount) === value) ? 'is-active' : ''} onClick={() => changeImprovised({ ...improvisedRef.current, advantageCount: value === 0 ? 0 : Math.sign(improvisedRef.current.advantageCount) === value ? improvisedRef.current.advantageCount + value : value })}>{['常', `优${improvised.advantageCount > 1 ? `×${improvised.advantageCount}` : ''}`, `劣${improvised.advantageCount < -1 ? `×${-improvised.advantageCount}` : ''}`][index]}</button>)}
+          </span>
+          <span className="room-map-experience"><button type="button" disabled={!characters.find(c => c.name === actionAiming.characterName)?.experiences?.length} onClick={() => setExperienceOpen(open => !open)}>调用经历{improvised.experienceIndices.length ? ` ×${improvised.experienceIndices.length}` : ''}</button>
+            {experienceOpen && <span className="room-map-experience-menu">{(characters.find(c => c.name === actionAiming.characterName)?.experiences ?? []).map((experience, index) => <label key={index}><input type="checkbox" checked={improvised.experienceIndices.includes(index)} disabled={!improvised.experienceIndices.includes(index) && improvised.experienceIndices.length >= (characters.find(c => c.name === actionAiming.characterName)?.resources.hope ?? 0)} onChange={() => changeImprovised({ ...improvisedRef.current, experienceIndices: improvisedRef.current.experienceIndices.includes(index) ? improvisedRef.current.experienceIndices.filter(i => i !== index) : [...improvisedRef.current.experienceIndices, index] })} />{experience.name} {experience.bonus ?? '+2'}</label>)}</span>}
+          </span>
           <button
             type="button"
             className="room-map-aim-confirm"
-            disabled={!connected || attackBusy || effectiveActionTargetTokens.length === 0}
+            disabled={!connected || (attackBusy && !actionAiming.resolve) || effectiveActionTargetTokens.length === 0}
             onClick={() => {
               const character = characters.find(c => c.name === actionAiming.characterName)
               const sourceToken = projected.tokens.get(actionAiming.sourceId)
@@ -1517,7 +1537,7 @@ export default function MapPanel({
               if (actionAiming.resolve) { actionAiming.resolve(targets); setActionAiming(null); return }
               setAttackBusy(true)
               setActionAiming(null)
-              void onExecuteAction(character, sourceToken, act, targets, selectTargetsForAction(character, sourceToken, act)).finally(() => setAttackBusy(false))
+              void onExecuteAction(character, sourceToken, act, targets, selectTargetsForAction(character, sourceToken, act), getImprovised).finally(() => { setAttackBusy(false); resetImprovised() })
             }}
           >
             {attackBusy ? '执行中…' : '确认执行'}

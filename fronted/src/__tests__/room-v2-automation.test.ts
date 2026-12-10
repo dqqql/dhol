@@ -45,7 +45,7 @@ describe('room automation event projection', () => {
     expect(partial).toContain('>自定义</span>')
     expect(partial).toMatch(/<button[^>]+type="button"[^>]*>完全手动<\/button>/)
     expect(partial).toMatch(/<button[^>]+type="button"[^>]*>全自动<\/button>/)
-    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
+    const full = render(normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true, autoEnemyDamage: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
     expect(full).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
     expect(full).toContain('aria-checked="true" aria-label="启用主界面与二元骰全部选项"')
     expect(full).toContain('aria-checked="true" aria-label="启用地图与战斗联动全部选项"')

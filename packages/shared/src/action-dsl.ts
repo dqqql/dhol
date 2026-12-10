@@ -136,7 +136,10 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
   const conditionLabel = (c: ActionCondition): string => c.kind === 'has_status' ? `${c.target === 'self' ? '自身' : '目标'}${c.negated ? '不具有' : '具有'}「${termZh(ACTION_STATUS_ZH, c.statusId)}」状态` : c.kind === 'hp_check' ? `${c.target === 'self' ? '自身' : '目标'}生命${c.op === 'full' ? '已满' : c.op === 'not_full' ? '未满' : c.op === 'gte_half' ? '不少于一半' : `不少于 ${c.value ?? 0}`}` : c.kind === 'last_roll' ? `上次掷骰为${termZh(ACTION_OUTCOME_ZH, c.outcome)}` : `${c.target === 'self' ? '自身' : '房间'}资源符合条件`
   const resourceName = (resource: ActionResourceKind, indicatorName?: string) =>
     resource === 'indicator' ? (indicatorName || ACTION_RESOURCE_ZH.indicator) : termZh(ACTION_RESOURCE_ZH, resource)
-  const walk = (items: ActionBlock[], prefix = ''): void => { for (const b of items) {
+  const walk = (items: ActionBlock[], prefix = '', continuation = false): void => { items.forEach((b, index) => {
+    const last = index === items.length - 1 && !continuation
+    const branch = `${prefix}${last ? '└─ ' : '├─ '}`
+    const childPrefix = `${prefix}${last ? '   ' : '│  '}`
     const text = (() => { switch (b.kind) {
       case 'pay_resource': return `支付${dynamicLabel(b.amount)}点${resourceName(b.resource, b.indicatorName)}`
       case 'select_targets': {
@@ -231,26 +234,377 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
       }
       case 'prompt_choice': return `选择：${b.title}${b.skippable ? `（可${b.skipLabel ?? '跳过'}）` : ''}`
     } })()
-    lines.push(prefix ? `${prefix}- ${text}` : text)
+    lines.push(`${branch}${text}`)
     if (b.kind === 'if_else') {
-      lines.push(`${prefix}  - 若条件满足：`)
-      walk(b.thenBlocks, prefix + '    ')
-      if (b.elseBlocks?.length) { lines.push(`${prefix}  - 否则：`); walk(b.elseBlocks, prefix + '    ') }
+      walk(b.thenBlocks, childPrefix, Boolean(b.elseBlocks?.length))
+      if (b.elseBlocks?.length) {
+        lines.push(`${childPrefix}└─ 否则`)
+        walk(b.elseBlocks, `${childPrefix}   `)
+      }
     }
-    if (b.kind === 'prompt_choice') for (const option of b.options) {
-      lines.push(`${prefix}  - ${option.label}`)
-      walk(option.blocks, prefix + '    ')
-    }
-  } }
+    if (b.kind === 'prompt_choice') b.options.forEach((option, optionIndex) => {
+      const optionLast = optionIndex === b.options.length - 1
+      lines.push(`${childPrefix}${optionLast ? '└─ ' : '├─ '}${option.label}`)
+      walk(option.blocks, `${childPrefix}${optionLast ? '   ' : '│  '}`)
+    })
+  }) }
   walk(script.body)
   return lines
 }
-const preset = (id: string, name: string, body: ActionBlock[], extra: Partial<ActionScript> = {}): ActionScript => validateActionScript({ schemaVersion: 1, id, name, scope: 'character', equipped: false, trigger: { kind: 'on_manual_cast' }, body, ...extra })
-export const PLAYER_ACTION_PRESETS: ActionScript[] = [
-  preset('weapon_attack','常规武器攻击',[{kind:'select_targets',id:'target',mode:'single',faction:'enemy',range:'melee'},{kind:'roll_action_check',id:'roll',trait:'primary_weapon',advantage:'auto',difficulty:'target_defense'},{kind:'if_else',id:'hit',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[{kind:'deal_damage',id:'damage',formula:'1d8',useWeapon:'primary',scaleByProficiency:true,damageType:'physical'}]}]),
-  preset('whirlwind','旋风斩 (Whirlwind)',[{kind:'pay_resource',id:'cost',actor:'self',resource:'hope',amount:1,onInsufficient:'abort'},{kind:'select_targets',id:'targets',mode:'area_around_self',faction:'enemy',range:'very_close'},{kind:'roll_action_check',id:'roll',trait:'primary_weapon',advantage:'auto',difficulty:'target_defense'},{kind:'if_else',id:'hit',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[{kind:'deal_damage',id:'damage',formula:'1d8',useWeapon:'primary',scaleByProficiency:true,damageType:'physical',halfDamage:true}]}]),
-  preset('mending_touch','愈合之触 (Mending Touch)',[{kind:'pay_resource',id:'cost',actor:'self',resource:'hope',amount:1,onInsufficient:'abort'},{kind:'select_targets',id:'target',mode:'single',faction:'ally',range:'melee'},{kind:'prompt_choice',id:'choice',title:'选择愈合效果',options:[{id:'hp',label:'恢复 1 生命',blocks:[{kind:'modify_resource',id:'heal1',target:'targets',resource:'hp',mode:'heal',amount:1}]},{id:'stress',label:'清除 1 压力',blocks:[{kind:'modify_resource',id:'stress1',target:'targets',resource:'stress',mode:'heal',amount:1}]},{id:'roleplay',label:'扮演互动恢复 2 生命',blocks:[{kind:'modify_resource',id:'heal2',target:'targets',resource:'hp',mode:'heal',amount:2}]}]}]),
-  preset('frost_arrow','艾娃之书 · 冰霜箭',[{kind:'select_targets',id:'target',mode:'single',faction:'enemy',range:'far'},{kind:'roll_action_check',id:'roll',trait:'spellcast',advantage:'auto',difficulty:'target_defense'},{kind:'if_else',id:'hit',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[{kind:'deal_damage',id:'damage',formula:'2d6',damageType:'magic'},{kind:'apply_status',id:'freeze',target:'targets',statusId:'restrained',label:'束缚',polarity:'debuff',expiresOn:'manual',effects:[{kind:'prevent_movement'}]}]}],{groupName:'艾娃之书'}),
-  preset('armor_break','精准破甲 / 脆弱打击',[{kind:'select_targets',id:'target',mode:'single',faction:'enemy',range:'melee'},{kind:'if_else',id:'check',condition:{kind:'has_status',target:'target',statusId:'vulnerable'},thenBlocks:[{kind:'deal_damage',id:'bonus',formula:'1d8+2',damageType:'physical'}],elseBlocks:[{kind:'apply_status',id:'vulnerable',target:'targets',statusId:'vulnerable',label:'脆弱',polarity:'debuff',expiresOn:'on_hp_cleared',effects:[{kind:'grant_advantage_against'}]}]}]),
-  preset('narrative','纯叙事领域卡',[{kind:'broadcast_log',id:'narrative',text:'描述领域卡效果，由 GM 裁定。'}]),
-]
+export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
+  {
+    "schemaVersion": 1,
+    "id": "preset_01_unleash_chaos",
+    "name": "释放混沌",
+    "description": "花费 1~3 枚「混沌」指示物对远距离目标施法，命中造成等量 d10 魔法伤害；标记 1 压力按施法属性补满混沌指示物。",
+    "scope": "character",
+    "equipped": false,
+    "range": "far",
+    "tags": ["奥秘", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      {
+        "kind": "prompt_choice",
+        "id": "uc_choice",
+        "title": "选择释放混沌方式",
+        "skippable": false,
+        "options": [
+          {
+            "id": "uc_opt_1",
+            "label": "发射 1 发 (1d10)",
+            "blocks": [
+              { "kind": "pay_resource", "id": "uc_1_pay", "actor": "self", "resource": "indicator", "indicatorName": "混沌", "amount": 1, "onInsufficient": "abort" },
+              { "kind": "select_targets", "id": "uc_1_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
+              { "kind": "roll_action_check", "id": "uc_1_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+              { "kind": "if_else", "id": "uc_1_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "deal_damage", "id": "uc_1_dmg", "formula": "1d10", "damageType": "magic" }] }
+            ]
+          },
+          {
+            "id": "uc_opt_2",
+            "label": "发射 2 发 (2d10)",
+            "blocks": [
+              { "kind": "pay_resource", "id": "uc_2_pay", "actor": "self", "resource": "indicator", "indicatorName": "混沌", "amount": 2, "onInsufficient": "abort" },
+              { "kind": "select_targets", "id": "uc_2_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
+              { "kind": "roll_action_check", "id": "uc_2_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+              { "kind": "if_else", "id": "uc_2_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "deal_damage", "id": "uc_2_dmg", "formula": "2d10", "damageType": "magic" }] }
+            ]
+          },
+          {
+            "id": "uc_opt_3",
+            "label": "发射 3 发 (3d10)",
+            "blocks": [
+              { "kind": "pay_resource", "id": "uc_3_pay", "actor": "self", "resource": "indicator", "indicatorName": "混沌", "amount": 3, "onInsufficient": "abort" },
+              { "kind": "select_targets", "id": "uc_3_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
+              { "kind": "roll_action_check", "id": "uc_3_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+              { "kind": "if_else", "id": "uc_3_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "deal_damage", "id": "uc_3_dmg", "formula": "3d10", "damageType": "magic" }] }
+            ]
+          },
+          {
+            "id": "uc_opt_refill",
+            "label": "标 1 压力补满混沌指示物",
+            "blocks": [
+              { "kind": "modify_resource", "id": "uc_refill_stress", "target": "self", "resource": "stress", "mode": "mark", "amount": 1 },
+              { "kind": "modify_resource", "id": "uc_refill_indicator", "target": "self", "resource": "indicator", "indicatorName": "混沌", "mode": "add", "amount": { "kind": "stat", "stat": "spellcast", "min": 1 } }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_02_preservation_blast",
+    "name": "护身爆发",
+    "description": "对近战范围所有目标施法，命中者被击退至远距离并受施法属性值个 d8+3 魔法伤害。",
+    "scope": "character",
+    "equipped": false,
+    "range": "melee",
+    "tags": ["奥秘", "Lv4"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "select_targets", "id": "pb_sel", "mode": "area_around_self", "faction": "any", "range": "melee" },
+      { "kind": "roll_action_check", "id": "pb_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+      {
+        "kind": "if_else",
+        "id": "pb_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "deal_damage", "id": "pb_dmg", "formula": "1d8+3", "damageType": "magic", "scaleByStat": "spellcast" },
+          { "kind": "move_token", "id": "pb_push", "target": "targets", "direction": "knockback", "distanceMode": "cells", "cells": 6 }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_03_whirlwind",
+    "name": "旋风猛袭",
+    "description": "邻近武器命中造成主武器伤害；可花 1 希望横扫邻近其他敌人，造成一半伤害。",
+    "scope": "character",
+    "equipped": false,
+    "range": "very_close",
+    "tags": ["剑刃", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "select_targets", "id": "ww_sel_1", "mode": "single", "faction": "enemy", "range": "very_close", "maxCount": 1 },
+      { "kind": "roll_action_check", "id": "ww_roll", "trait": "primary_weapon", "advantage": "auto", "difficulty": "target_defense", "modifier": 0 },
+      {
+        "kind": "if_else",
+        "id": "ww_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "deal_damage", "id": "ww_dmg_1", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true },
+          {
+            "kind": "prompt_choice",
+            "id": "ww_sweep_choice",
+            "title": "是否花费 1 希望横扫邻近其他敌人",
+            "skippable": true,
+            "skipLabel": "跳过横扫",
+            "options": [
+              {
+                "id": "ww_opt_sweep",
+                "label": "花 1 希望旋风横扫（半伤）",
+                "blocks": [
+                  { "kind": "pay_resource", "id": "ww_pay", "actor": "self", "resource": "hope", "amount": 1, "onInsufficient": "abort" },
+                  { "kind": "select_targets", "id": "ww_sel_2", "mode": "area_around_self", "faction": "enemy", "range": "very_close" },
+                  { "kind": "deal_damage", "id": "ww_dmg_2", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true, "halfDamage": true }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_04_a_soldiers_bond",
+    "name": "老兵羁绊",
+    "description": "每长休一次，赞美或询问盟友擅长事物后，自身与该盟友各获得 3 点希望。",
+    "scope": "character",
+    "equipped": false,
+    "range": "very_far",
+    "tags": ["剑刃", "Lv2"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "select_targets", "id": "sb_sel", "mode": "single", "faction": "ally", "range": "very_far", "maxCount": 1 },
+      { "kind": "modify_resource", "id": "sb_self_hope", "target": "self", "resource": "hope", "mode": "add", "amount": 3 },
+      { "kind": "modify_resource", "id": "sb_ally_hope", "target": "targets", "resource": "hope", "mode": "add", "amount": 3 }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_05_reckless",
+    "name": "鲁莽攻击",
+    "description": "标记 1 点压力，使一次主手武器攻击获得优势。",
+    "scope": "character",
+    "equipped": false,
+    "range": "melee",
+    "tags": ["剑刃", "Lv2"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "modify_resource", "id": "rk_stress", "target": "self", "resource": "stress", "mode": "mark", "amount": 1 },
+      { "kind": "select_targets", "id": "rk_sel", "mode": "single", "faction": "enemy", "range": "melee", "maxCount": 1 },
+      { "kind": "roll_action_check", "id": "rk_roll", "trait": "primary_weapon", "advantage": "advantage", "difficulty": "target_defense" },
+      {
+        "kind": "if_else",
+        "id": "rk_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "deal_damage", "id": "rk_dmg", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_06_deft_maneuvers",
+    "name": "灵巧机动",
+    "description": "每休一次标记 1 压力无检定冲刺至远距离；进入敌人近战并立即攻击获得 +1 命中。",
+    "scope": "character",
+    "equipped": false,
+    "range": "far",
+    "tags": ["骸骨", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "modify_resource", "id": "dm_stress", "target": "self", "resource": "stress", "mode": "mark", "amount": 1 },
+      { "kind": "select_targets", "id": "dm_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
+      { "kind": "move_token", "id": "dm_dash", "target": "self", "direction": "pull", "distanceMode": "to_range", "targetRange": "melee" },
+      { "kind": "roll_action_check", "id": "dm_roll", "trait": "primary_weapon", "advantage": "auto", "difficulty": "target_defense", "modifier": 1 },
+      {
+        "kind": "if_else",
+        "id": "dm_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "deal_damage", "id": "dm_dmg", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_07_ice_spike",
+    "name": "冰刺",
+    "description": "法典 Lv1（艾娃之书）：施法(12)在远距离召唤大型冰刺；若直接作武器投射，改对目标难度施法命中造成熟练值 d6 物理伤害。",
+    "scope": "character",
+    "equipped": false,
+    "range": "far",
+    "tags": ["法典", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      {
+        "kind": "prompt_choice",
+        "id": "is_choice",
+        "title": "选择冰刺用法",
+        "skippable": false,
+        "options": [
+          {
+            "id": "is_opt_attack",
+            "label": "作为武器投射攻击",
+            "blocks": [
+              { "kind": "select_targets", "id": "is_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
+              { "kind": "roll_action_check", "id": "is_atk_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+              { "kind": "if_else", "id": "is_atk_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "deal_damage", "id": "is_dmg", "formula": "1d6", "damageType": "physical", "scaleByProficiency": true }] }
+            ]
+          },
+          {
+            "id": "is_opt_summon",
+            "label": "远距离召唤冰刺（难度 12）",
+            "blocks": [
+              { "kind": "roll_action_check", "id": "is_sum_roll", "trait": "spellcast", "advantage": "auto", "difficulty": 12 },
+              { "kind": "if_else", "id": "is_sum_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "broadcast_log", "id": "is_log", "text": "成功在远距离召唤大型冰刺，可用于投掷攻击或作掩体。" }] }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_08_wild_flame",
+    "name": "狂野明焰",
+    "description": "法典 Lv1（提法之书）：对近战范围内最多 3 名敌人施法，命中目标受到 2d6 魔法伤害并标记 1 点压力。",
+    "scope": "character",
+    "equipped": false,
+    "range": "melee",
+    "tags": ["法典", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "select_targets", "id": "wf_sel", "mode": "multi", "faction": "enemy", "range": "melee", "maxCount": 3 },
+      { "kind": "roll_action_check", "id": "wf_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+      {
+        "kind": "if_else",
+        "id": "wf_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "deal_damage", "id": "wf_dmg", "formula": "2d6", "damageType": "magic" },
+          { "kind": "modify_resource", "id": "wf_stress", "target": "targets", "resource": "stress", "mode": "mark", "amount": 1 }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_09_fireball",
+    "name": "火球术",
+    "description": "法典 Lv3（诺莱伊之书）：向极远目标施法，命中后令目标及其邻近所有生物进行难度 13 敏捷反应掷骰：失败受熟练值 d20+5 魔法伤害，成功减半。",
+    "scope": "character",
+    "equipped": false,
+    "range": "very_far",
+    "tags": ["法典", "Lv3"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "select_targets", "id": "fb_sel_primary", "mode": "single", "faction": "enemy", "range": "very_far", "maxCount": 1 },
+      { "kind": "roll_action_check", "id": "fb_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+      {
+        "kind": "if_else",
+        "id": "fb_hit_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "select_targets", "id": "fb_sel_aoe", "mode": "area_around_target", "faction": "any", "range": "very_far", "aoeRadius": "very_close" },
+          { "kind": "request_reaction_roll", "id": "fb_react", "trait": "agility", "difficulty": 13 },
+          {
+            "kind": "if_else",
+            "id": "fb_react_if",
+            "condition": { "kind": "last_roll", "outcome": "reaction_fail" },
+            "thenBlocks": [{ "kind": "deal_damage", "id": "fb_dmg_full", "formula": "1d20+5", "damageType": "magic", "scaleByProficiency": true }],
+            "elseBlocks": [{ "kind": "deal_damage", "id": "fb_dmg_half", "formula": "1d20+5", "damageType": "magic", "scaleByProficiency": true, "halfDamage": true }]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_10_deft_deceiver",
+    "name": "欺瞒熟手",
+    "description": "花费 1 点希望，在欺瞒或哄骗他人的动作检定中获得优势。",
+    "scope": "character",
+    "equipped": false,
+    "range": "close",
+    "tags": ["优雅", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "pay_resource", "id": "dd_pay", "actor": "self", "resource": "hope", "amount": 1, "onInsufficient": "abort" },
+      { "kind": "roll_action_check", "id": "dd_roll", "trait": "presence", "advantage": "advantage", "difficulty": "target_defense" }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_11_rain_of_blades",
+    "name": "滂沱剑雨",
+    "description": "花 1 希望向邻近所有敌人施法，造成熟练值 d8+2 魔法伤害；目标处于「脆弱」时额外 +1d8。",
+    "scope": "character",
+    "equipped": false,
+    "range": "very_close",
+    "tags": ["午夜", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "pay_resource", "id": "rob_pay", "actor": "self", "resource": "hope", "amount": 1, "onInsufficient": "abort" },
+      { "kind": "select_targets", "id": "rob_sel", "mode": "area_around_self", "faction": "enemy", "range": "very_close" },
+      { "kind": "roll_action_check", "id": "rob_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+      {
+        "kind": "if_else",
+        "id": "rob_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          {
+            "kind": "deal_damage",
+            "id": "rob_dmg",
+            "formula": "1d8+2",
+            "damageType": "magic",
+            "scaleByProficiency": true,
+            "conditionalBonuses": [
+              { "id": "rob_vuln_bonus", "formula": "1d8", "condition": { "kind": "has_status", "target": "target", "statusId": "vulnerable" }, "label": "脆弱增伤" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "preset_12_bolt_beacon",
+    "name": "曳光信标",
+    "description": "远距离施法命中后花 1 希望，造成熟练值 d8+2 魔法伤害并使目标「脆弱」发光。",
+    "scope": "character",
+    "equipped": false,
+    "range": "far",
+    "tags": ["光辉", "Lv1"],
+    "trigger": { "kind": "on_manual_cast" },
+    "body": [
+      { "kind": "select_targets", "id": "bb_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
+      { "kind": "roll_action_check", "id": "bb_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
+      {
+        "kind": "if_else",
+        "id": "bb_if",
+        "condition": { "kind": "last_roll", "outcome": "hit" },
+        "thenBlocks": [
+          { "kind": "pay_resource", "id": "bb_pay", "actor": "self", "resource": "hope", "amount": 1, "onInsufficient": "abort" },
+          { "kind": "deal_damage", "id": "bb_dmg", "formula": "1d8+2", "damageType": "magic", "scaleByProficiency": true },
+          { "kind": "apply_status", "id": "bb_vuln", "target": "targets", "statusId": "vulnerable", "label": "脆弱", "polarity": "debuff", "expiresOn": "manual", "effects": [{ "kind": "grant_advantage_against" }] }
+        ]
+      }
+    ]
+  }
+] as ActionScript[]).map(validateActionScript)

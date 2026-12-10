@@ -7,9 +7,9 @@ describe('player action contract', () => {
   it('renders choice and condition steps as indented groups without repeating option labels', () => {
     const script = validateActionScript({ ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice', id: 'choice', title: '发射数量', skippable: true, options: [{ id: 'one', label: '发射 1 发 (1d10)', blocks: [{ kind: 'if_else', id: 'hit', condition: { kind: 'last_roll', outcome: 'hit' }, thenBlocks: [{ kind: 'deal_damage', id: 'damage', formula: '1d10', damageType: 'magic' }] }] }] }] })
     const lines = renderActionSummaryZh(script)
-    expect(lines).toContain('  - 发射 1 发 (1d10)')
-    expect(lines).toContain('    - 如果上次掷骰为命中')
-    expect(lines).toContain('        - 造成1d10魔法伤害')
+    expect(lines).toContain('   └─ 发射 1 发 (1d10)')
+    expect(lines).toContain('      └─ 如果上次掷骰为命中')
+    expect(lines).toContain('         └─ 造成1d10魔法伤害')
     expect(lines.filter(line => line.includes('发射 1 发')).length).toBe(1)
   })
   it('accepts three branch levels and optional choice, and rejects a fourth level', () => {
@@ -39,20 +39,21 @@ describe('player action contract', () => {
   it('validates clock deletion and ranged movement with every faction', () => {
     const base = PLAYER_ACTION_PRESETS[5]
     const deletion = validateActionScript({ ...base, body: [{ kind: 'adjust_clock', id: 'delete-clock', clockName: '援军', mode: 'delete' }] })
-    expect(renderActionSummaryZh(deletion)).toContain('删除倒计时「援军」')
+    expect(renderActionSummaryZh(deletion)[0]).toContain('删除倒计时「援军」')
     for (const faction of ['all', 'ally', 'enemy'] as const) {
       const action = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', range: 'far', faction, collision: 'stop' }] })
       expect(renderActionSummaryZh(action)[0]).toContain('远距离范围内')
       expect(renderActionSummaryZh(action)[0]).toContain('遇阻停止')
     }
     const selected = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'knockback', cells: 2 }] })
-    expect(renderActionSummaryZh(selected)).toContain('将已选目标击退 2 格')
+    expect(renderActionSummaryZh(selected)[0]).toContain('将已选目标击退 2 格')
     expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'pull' }] })).toThrow()
     expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', range: 'far', collision: 'unknown' }] })).toThrow()
     expect(() => validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', cells: 3, range: 'very_far' }] })).toThrow()
   })
   it('validates all presets and renders every step in Chinese without raw identifiers', () => {
-    expect(PLAYER_ACTION_PRESETS).toHaveLength(6)
+    expect(PLAYER_ACTION_PRESETS).toHaveLength(12)
+    expect(PLAYER_ACTION_PRESETS.map(preset => preset.id)).toEqual(Array.from({ length: 12 }, (_, index) => `preset_${String(index + 1).padStart(2, '0')}_${['unleash_chaos', 'preservation_blast', 'whirlwind', 'a_soldiers_bond', 'reckless', 'deft_maneuvers', 'ice_spike', 'wild_flame', 'fireball', 'deft_deceiver', 'rain_of_blades', 'bolt_beacon'][index]}`))
     expect(BUILTIN_STATUS_PRESETS).toHaveLength(3)
     expect(BUILTIN_STATUS_PRESETS.map(p => [p.statusId, p.label, p.polarity])).toEqual([
       ['vulnerable', '脆弱', 'debuff'],
@@ -117,7 +118,7 @@ describe('player action contract', () => {
       trigger: { kind: 'on_manual_cast' },
       body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'enemy', range: 'far', aoeRadius: 'very_close' }],
     })
-    expect(renderActionSummaryZh(fireball)[0]).toBe('选择目标及其邻近范围内的敌方目标（施法射程：远距离）')
+    expect(renderActionSummaryZh(fireball)[0]).toBe('└─ 选择目标及其邻近范围内的敌方目标（施法射程：远距离）')
     const defaultAoe = validateActionScript({
       schemaVersion: 1,
       id: 'fireball-default',
@@ -127,7 +128,7 @@ describe('player action contract', () => {
       trigger: { kind: 'on_manual_cast' },
       body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'any', range: 'close' }],
     })
-    expect(renderActionSummaryZh(defaultAoe)[0]).toBe('选择目标及其邻近范围内的任意目标（施法射程：近距离）')
+    expect(renderActionSummaryZh(defaultAoe)[0]).toBe('└─ 选择目标及其邻近范围内的任意目标（施法射程：近距离）')
     expect(() => validateActionScript({
       ...fireball,
       body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'enemy', range: 'far', aoeRadius: 'very_far' }],
@@ -156,7 +157,7 @@ describe('player action contract', () => {
   it('validates new commands and strips batch envelopes', () => {
     const base={protocolVersion:2,requestId:'request'}
     expect(parseMutationCommand({...base,type:'character.saveActions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS})).toMatchObject({type:'character.saveActions'})
-    expect(() => parseMutationCommand({...base,type:'character.saveActions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS.map(item=>({...item,equipped:true}))})).not.toThrow()
+    expect(() => parseMutationCommand({...base,type:'character.saveActions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS.map((item,index)=>({...item,equipped:index < 6}))})).not.toThrow()
     expect(parseMutationCommand({...base,type:'status.apply',status:{id:'status',actorKey:'pc:Hero',statusId:'hidden',label:'隐匿',polarity:'buff',stacks:1,visibility:'public',expiresOn:'manual'}})).toMatchObject({type:'status.apply'})
     expect(parseMutationCommand({...base,type:'status.remove',actorKey:'pc:Hero',statusId:'hidden'})).toMatchObject({type:'status.remove'})
     expect(parseMutationCommand({...base,type:'room.batch',commands:[{type:'room.adjustFear',delta:1}]})).toMatchObject({type:'room.batch'})
@@ -193,7 +194,7 @@ describe('player action contract', () => {
         { kind: 'adjust_clock', id: 'c2', clockName: '飞行', mode: 'tick', delta: 1 },
       ],
     })
-    const lines = renderActionSummaryZh(script)
+    const lines = renderActionSummaryZh(script).map(line => line.replace(/^[├└]─ /, ''))
     expect(lines).toEqual([
       '选择多名敌方目标（近战，最多 3 个）',
       '进行主手武器动作检定（优势，+1），难度目标难度',
