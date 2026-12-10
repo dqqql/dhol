@@ -6,9 +6,11 @@ import {
   type ActionResourceKind,
   type ActionScript,
   type CharacterAttribute,
+  type MapToken,
   type StatusExpiry,
   type StatusPolarity,
 } from '@dhgc/shared/desktop'
+import { MAP_RANGES, tokenTouchesRange } from '../map/map-geometry'
 
 export type BlockCategory = 'blue' | 'red' | 'yellow' | 'slate'
 
@@ -98,13 +100,97 @@ export function newId(prefix = 'blk'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`
 }
 
-export function createDefaultBlock(kind: ActionBlock['kind']): ActionBlock {
+export function defaultRangeForBlock(
+  kind: 'select_targets' | 'move_token_area',
+  actionRange?: ActionRange
+): ActionRange {
+  if (kind === 'select_targets') {
+    return actionRange && actionRange !== 'very_far' ? actionRange : 'melee'
+  }
+  if (!actionRange || actionRange === 'self') return 'close'
+  if (actionRange === 'very_far') return 'far'
+  return actionRange
+}
+
+export function syncActionBlocksRange(
+  blocks: ActionBlock[],
+  oldRange: ActionRange | undefined,
+  newRange: ActionRange | undefined,
+  manualBlockIds: ReadonlySet<string>
+): ActionBlock[] {
+  if (!newRange) return blocks
+  return blocks.map(block => {
+    if (block.kind === 'select_targets') {
+      const canSync =
+        !manualBlockIds.has(block.id) &&
+        (oldRange === undefined || block.range === oldRange) &&
+        newRange !== 'very_far'
+      return canSync ? { ...block, range: newRange } : block
+    }
+    if (block.kind === 'move_token' && block.target === 'area') {
+      const canSync =
+        !manualBlockIds.has(block.id) &&
+        (oldRange === undefined || block.range === oldRange) &&
+        newRange !== 'self' &&
+        newRange !== 'very_far'
+      return canSync ? { ...block, range: newRange } : block
+    }
+    if (block.kind === 'if_else') {
+      return {
+        ...block,
+        thenBlocks: syncActionBlocksRange(block.thenBlocks, oldRange, newRange, manualBlockIds),
+        elseBlocks: block.elseBlocks
+          ? syncActionBlocksRange(block.elseBlocks, oldRange, newRange, manualBlockIds)
+          : undefined,
+      }
+    }
+    if (block.kind === 'prompt_choice') {
+      return {
+        ...block,
+        options: block.options.map(option => ({
+          ...option,
+          blocks: syncActionBlocksRange(option.blocks, oldRange, newRange, manualBlockIds),
+        })),
+      }
+    }
+    return block
+  })
+}
+
+export function actionRangeRadius(range: ActionRange): number {
+  switch (range) {
+    case 'self': return 0
+    case 'melee': return MAP_RANGES[0].radius
+    case 'very_close': return MAP_RANGES[1].radius
+    case 'close': return MAP_RANGES[2].radius
+    case 'far':
+    case 'very_far': return MAP_RANGES[3].radius
+  }
+}
+
+export function resolveAreaAroundTargetTokens(
+  tokens: Iterable<MapToken>,
+  primaryToken: MapToken,
+  faction: 'enemy' | 'ally' | 'any',
+  aoeRadius: ActionRange = 'very_close',
+  maxCount = 12
+): MapToken[] {
+  const radius = actionRangeRadius(aoeRadius)
+  const splash = [...tokens].filter(token =>
+    token.id !== primaryToken.id &&
+    tokenTouchesRange(primaryToken, radius, token) &&
+    (faction === 'any' || (faction === 'enemy' ? token.binding?.kind === 'enemy' : token.binding?.kind === 'character'))
+  )
+  return [primaryToken, ...splash].slice(0, maxCount)
+}
+
+export function createDefaultBlock(kind: ActionBlock['kind'], actionRange?: ActionRange): ActionBlock {
   const id = newId(kind.slice(0, 4))
   switch (kind) {
     case 'pay_resource':
       return { kind: 'pay_resource', id, actor: 'self', resource: 'hope', amount: 1, onInsufficient: 'abort' }
     case 'select_targets':
-      return { kind: 'select_targets', id, mode: 'single', faction: 'enemy', range: 'melee', maxCount: 1 }
+      return { kind: 'select_targets', id, mode: 'single', faction: 'enemy', range: defaultRangeForBlock('select_targets', actionRange), maxCount: 1 }
     case 'roll_action_check':
       return { kind: 'roll_action_check', id, trait: 'primary_weapon', advantage: 'auto', difficulty: 'target_defense' }
     case 'request_reaction_roll':
@@ -198,4 +284,235 @@ export function actionPrimaryRange(action: ActionScript): ActionRange | undefine
   if (action.range) return action.range
   const sel = action.body.find((b): b is Extract<ActionBlock, { kind: 'select_targets' }> => b.kind === 'select_targets')
   return sel?.range
+}
+
+export const DRY_RUN_GRID_SIZE = 7
+
+export interface SimToken extends MapToken {
+  role: 'caster' | 'enemy' | 'ally'
+  shortLabel: string
+}
+
+export function createInitialSimTokens(characterName: string): SimToken[] {
+  const casterGlyph = [...characterName.trim()][0] || '我'
+  return [
+    {
+      id: 'sim-caster',
+      role: 'caster',
+      shortLabel: casterGlyph,
+      image: 'warrior',
+      name: characterName,
+      labelColor: '#004BD6',
+      x: 3,
+      y: 3,
+      binding: { kind: 'character', characterName },
+    },
+    {
+      id: 'sim-enemy-1',
+      role: 'enemy',
+      shortLabel: '敌1',
+      image: 'golem',
+      name: '木桩敌1',
+      labelColor: '#E6332A',
+      x: 4,
+      y: 3,
+      binding: { kind: 'enemy', enemyId: 'sim-enemy-1', enemyName: '木桩敌1' },
+    },
+    {
+      id: 'sim-enemy-2',
+      role: 'enemy',
+      shortLabel: '敌2',
+      image: 'golem',
+      name: '木桩敌2',
+      labelColor: '#E6332A',
+      x: 5,
+      y: 2,
+      binding: { kind: 'enemy', enemyId: 'sim-enemy-2', enemyName: '木桩敌2' },
+    },
+    {
+      id: 'sim-ally-1',
+      role: 'ally',
+      shortLabel: '友',
+      image: 'seraph',
+      name: '木桩友方',
+      labelColor: '#15803D',
+      x: 2,
+      y: 4,
+      binding: { kind: 'character', characterName: '木桩友方' },
+    },
+  ]
+}
+
+const SIM_RANGE_COLORS: Record<ActionRange, string> = {
+  self: '#004BD6',
+  melee: '#DC2626',
+  very_close: '#EA580C',
+  close: '#CA8A04',
+  far: '#16A34A',
+  very_far: '#16A34A',
+}
+
+export interface DryRunMapPreview {
+  selectedTokenIds: Set<string>
+  castRing: { cx: number; cy: number; radius: number; color: string } | null
+  aoeRing: { cx: number; cy: number; radius: number; color: string } | null
+  resolvedTargets: SimToken[]
+}
+
+function findPreviewSelectBlock(blocks: ActionBlock[]): Extract<ActionBlock, { kind: 'select_targets' }> | null {
+  for (const block of blocks) {
+    if (block.kind === 'select_targets') return block
+    if (block.kind === 'if_else') {
+      const nested = findPreviewSelectBlock(block.thenBlocks) ?? (block.elseBlocks ? findPreviewSelectBlock(block.elseBlocks) : null)
+      if (nested) return nested
+    } else if (block.kind === 'prompt_choice') {
+      for (const opt of block.options) {
+        const nested = findPreviewSelectBlock(opt.blocks)
+        if (nested) return nested
+      }
+    }
+  }
+  return null
+}
+
+function findPreviewAreaMoveBlock(blocks: ActionBlock[]): Extract<ActionBlock, { kind: 'move_token'; target: 'area' }> | null {
+  for (const block of blocks) {
+    if (block.kind === 'move_token' && block.target === 'area') return block
+    if (block.kind === 'if_else') {
+      const nested = findPreviewAreaMoveBlock(block.thenBlocks) ?? (block.elseBlocks ? findPreviewAreaMoveBlock(block.elseBlocks) : null)
+      if (nested) return nested
+    } else if (block.kind === 'prompt_choice') {
+      for (const opt of block.options) {
+        const nested = findPreviewAreaMoveBlock(opt.blocks)
+        if (nested) return nested
+      }
+    }
+  }
+  return null
+}
+
+function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 'all'): boolean {
+  if (faction === 'any' || faction === 'all') return true
+  if (faction === 'enemy') return token.role === 'enemy'
+  return token.role === 'ally' || token.role === 'caster'
+}
+
+export function computeDryRunPreview(
+  action: ActionScript | null,
+  tokens: SimToken[],
+  primaryTargetId: string
+): DryRunMapPreview {
+  const caster = tokens.find(t => t.role === 'caster')
+  const primary = tokens.find(t => t.id === primaryTargetId) ?? tokens.find(t => t.role === 'enemy') ?? tokens[0]
+  if (!action || !caster) {
+    return {
+      selectedTokenIds: new Set(primary ? [primary.id] : []),
+      castRing: null,
+      aoeRing: null,
+      resolvedTargets: primary ? [primary] : [],
+    }
+  }
+
+  const selectBlock = findPreviewSelectBlock(action.body)
+  if (!selectBlock) {
+    const moveArea = findPreviewAreaMoveBlock(action.body)
+    if (moveArea) {
+      const radius = actionRangeRadius(moveArea.range)
+      const inRange = tokens.filter(t => t.id !== caster.id && tokenTouchesRange(caster, radius, t) && matchesSimFaction(t, moveArea.faction ?? 'all'))
+      return {
+        selectedTokenIds: new Set(inRange.map(t => t.id)),
+        castRing: { cx: caster.x + 0.5, cy: caster.y + 0.5, radius, color: SIM_RANGE_COLORS[moveArea.range] },
+        aoeRing: null,
+        resolvedTargets: inRange,
+      }
+    }
+    const fallbackRange = action.range
+    return {
+      selectedTokenIds: new Set(primary ? [primary.id] : []),
+      castRing: fallbackRange && fallbackRange !== 'self'
+        ? { cx: caster.x + 0.5, cy: caster.y + 0.5, radius: actionRangeRadius(fallbackRange), color: SIM_RANGE_COLORS[fallbackRange] }
+        : null,
+      aoeRing: null,
+      resolvedTargets: primary ? [primary] : [],
+    }
+  }
+
+  const castRadius = actionRangeRadius(selectBlock.range)
+  const castRing = selectBlock.mode === 'self' || selectBlock.range === 'self'
+    ? null
+    : { cx: caster.x + 0.5, cy: caster.y + 0.5, radius: castRadius, color: SIM_RANGE_COLORS[selectBlock.range] }
+
+  if (selectBlock.mode === 'self') {
+    return {
+      selectedTokenIds: new Set([caster.id]),
+      castRing: null,
+      aoeRing: null,
+      resolvedTargets: [caster],
+    }
+  }
+
+  if (selectBlock.mode === 'single') {
+    const picked = selectBlock.faction === 'ally'
+      ? (primary?.role === 'ally' ? primary : tokens.find(t => t.role === 'ally') ?? primary)
+      : primary
+    return {
+      selectedTokenIds: new Set(picked ? [picked.id] : []),
+      castRing,
+      aoeRing: null,
+      resolvedTargets: picked ? [picked] : [],
+    }
+  }
+
+  if (selectBlock.mode === 'multi') {
+    const maxCount = selectBlock.maxCount ?? 3
+    const candidates = tokens.filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
+    const ordered = primary && candidates.some(t => t.id === primary.id)
+      ? [primary, ...candidates.filter(t => t.id !== primary.id)]
+      : candidates
+    const resolved = ordered.slice(0, maxCount)
+    return {
+      selectedTokenIds: new Set(resolved.map(t => t.id)),
+      castRing,
+      aoeRing: null,
+      resolvedTargets: resolved,
+    }
+  }
+
+  if (selectBlock.mode === 'area_around_self') {
+    const resolved = tokens
+      .filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
+      .slice(0, selectBlock.maxCount ?? 12)
+    return {
+      selectedTokenIds: new Set(resolved.map(t => t.id)),
+      castRing,
+      aoeRing: null,
+      resolvedTargets: resolved,
+    }
+  }
+
+  const aoeRange = selectBlock.aoeRadius ?? 'very_close'
+  const centerTarget = selectBlock.faction === 'ally'
+    ? (primary?.role === 'ally' ? primary : tokens.find(t => t.role === 'ally') ?? primary)
+    : primary
+  if (!centerTarget) {
+    return { selectedTokenIds: new Set(), castRing, aoeRing: null, resolvedTargets: [] }
+  }
+  const resolved = resolveAreaAroundTargetTokens(
+    tokens,
+    centerTarget,
+    selectBlock.faction,
+    aoeRange,
+    selectBlock.maxCount ?? 12
+  ) as SimToken[]
+  return {
+    selectedTokenIds: new Set(resolved.map(t => t.id)),
+    castRing,
+    aoeRing: {
+      cx: centerTarget.x + 0.5,
+      cy: centerTarget.y + 0.5,
+      radius: actionRangeRadius(aoeRange),
+      color: '#E6332A',
+    },
+    resolvedTargets: resolved,
+  }
 }

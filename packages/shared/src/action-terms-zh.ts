@@ -91,6 +91,7 @@ export const ACTION_MODE_ZH = {
   enemy: '敌人',
   pass_through: '穿过',
   stop: '停止',
+  area_around_target: '目标及其周围',
 } as const satisfies Record<string, string>
 
 export const ACTION_BLOCK_ZH = {

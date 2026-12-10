@@ -35,7 +35,7 @@ export type ActionCondition =
   | { kind: 'resource_check'; target: 'self' | 'room'; resource: 'hope' | 'fear' | 'indicator'; indicatorName?: string; op: 'gte' | 'lte'; value: number }
 export type ActionBlock =
   | { kind: 'pay_resource'; id: string; actor: 'self' | 'room'; resource: ActionResourceKind; indicatorName?: string; amount: number; onInsufficient?: 'warn' | 'abort' }
-  | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; maxCount?: number }
+  | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: number }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: number; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
   | { kind: 'request_reaction_roll'; id: string; trait: CharacterAttribute; difficulty: number | 'last_roll_total' }
   | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; rollMode?: 'normal' | 'advantage' | 'disadvantage'; mode?: 'normal_threshold' | 'direct_hp_marks' }
@@ -58,6 +58,7 @@ const str = (value: unknown, max: number, min = 1): value is string => typeof va
 const int = (value: unknown, min: number, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
 const traits = ['agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge'] as const
 const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as const
+const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
 const expiry = ['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as const
 const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod', 'damage_mod', 'roll_advantage', 'roll_disadvantage'] as const
@@ -88,7 +89,7 @@ export function validateActionScript(input: unknown): ActionScript {
       let valid = false
       switch (b.kind) {
         case 'pay_resource': valid = enums(b.actor,['self','room']) && enums(b.resource,['hope','fear','meta_currency','stress','armor','hp','indicator']) && int(b.amount,1,99) && (b.onInsufficient === undefined || enums(b.onInsufficient,['warn','abort'])) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
-        case 'select_targets': valid = enums(b.mode,['self','single','multi','area_around_self']) && enums(b.faction,['enemy','ally','any']) && enums(b.range,ranges) && (b.maxCount === undefined || int(b.maxCount,1,12)); break
+        case 'select_targets': valid = enums(b.mode,['self','single','multi','area_around_self','area_around_target']) && enums(b.faction,['enemy','ally','any']) && enums(b.range,ranges) && (b.aoeRadius === undefined || enums(b.aoeRadius,aoeRanges)) && (b.maxCount === undefined || int(b.maxCount,1,12)); break
         case 'roll_action_check': valid = enums(b.trait,['primary_weapon','secondary_weapon','spellcast',...traits]) && enums(b.advantage,['auto','normal','advantage','disadvantage']) && (b.modifier === undefined || int(b.modifier,-99,99)) && (b.difficulty === undefined || b.difficulty === 'target_defense' || int(b.difficulty,0,99)); break
         case 'request_reaction_roll': valid = enums(b.trait,traits) && (b.difficulty === 'last_roll_total' || int(b.difficulty,0,99)); break
         case 'deal_damage': valid = str(b.formula,80) && /^(?:\d{1,2}d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\s*[+-]\s*\d{1,3})?$/.test(b.formula) && (!b.formula.includes('d') || Number(b.formula.split('d')[0]) <= 20) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.rollMode === undefined || enums(b.rollMode,['normal','advantage','disadvantage'])) && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])); break
@@ -123,8 +124,12 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
       case 'select_targets': {
         const rangeLabel = termZh(ACTION_RANGE_ZH, b.range)
         if (b.mode === 'self') return `选择自身（${rangeLabel}）`
-        const modeLabel = b.mode === 'area_around_self' ? '自身周围' : b.mode === 'single' ? '一名' : '多名'
         const factionLabel = b.faction === 'enemy' ? '敌方' : b.faction === 'ally' ? '友方' : '任意'
+        if (b.mode === 'area_around_target') {
+          const aoeLabel = termZh(ACTION_RANGE_ZH, b.aoeRadius ?? 'very_close')
+          return `选择目标及其${aoeLabel}范围内的${factionLabel}目标（施法射程：${rangeLabel}）`
+        }
+        const modeLabel = b.mode === 'area_around_self' ? '自身周围' : b.mode === 'single' ? '一名' : '多名'
         return `选择${modeLabel}${factionLabel}目标（${rangeLabel}）`
       }
       case 'roll_action_check': {

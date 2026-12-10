@@ -24,10 +24,13 @@ describe('action runner', () => {
     const result=await runActionScript({mode:'dry_run',script:PLAYER_ACTION_PRESETS[4],actor:{kind:'character',name:'Hero'},room:room(),mockTarget:target})
     expect(result.statuses.some(status=>status.statusId==='vulnerable')).toBe(true)
   })
-  it('submits live commands', async () => {
+  it('submits live commands with empty dice array for dual roll_action_check', async () => {
     const commands: unknown[]=[]
     await runActionScript({mode:'live',script:PLAYER_ACTION_PRESETS[1],actor:{kind:'character',name:'Hero'},room:room(),mockTarget:target,roll:()=>6,sync:{submit(command){commands.push(command);return 'id'}}})
-    expect(commands).toEqual(expect.arrayContaining([expect.objectContaining({type:'room.batch',commands:expect.arrayContaining([expect.objectContaining({type:'character.adjustHope'})])}),expect.objectContaining({type:'dice.roll'})]))
+    expect(commands).toEqual(expect.arrayContaining([
+      expect.objectContaining({type:'room.batch',commands:expect.arrayContaining([expect.objectContaining({type:'character.adjustHope'})])}),
+      expect.objectContaining({type:'dice.roll',payload:expect.objectContaining({mode:'dual',dice:[]})}),
+    ]))
   })
   it('applies a compound event once and keeps its inner state changes', () => {
     const state=room()
@@ -101,5 +104,35 @@ describe('action runner', () => {
     expect(moves.map(move=>move.id)).toEqual(['near','far'])
     expect(moves[0].patch).toEqual({x:11,y:10})
     expect(moves[1].patch).toEqual({x:12,y:10})
+  })
+  it('expands area_around_target to primary plus matching faction tokens within aoeRadius and respects mapSize', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '哥布林1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '哥布林1' } },
+        { id: 'e2', image: 'golem', name: '哥布林2', labelColor: '#E6332A', x: 6, y: 3, binding: { kind: 'enemy', enemyId: 'e2', enemyName: '哥布林2' } },
+        { id: 'ally', image: 'seraph', name: '友方', labelColor: '#15803D', x: 4, y: 4, binding: { kind: 'character', characterName: '友方' } },
+      ],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'select_targets' as const, id: 'sel', mode: 'area_around_target' as const, faction: 'enemy' as const, range: 'far' as const, aoeRadius: 'very_close' as const },
+        { kind: 'move_token' as const, id: 'push', target: 'targets' as const, direction: 'knockback' as const, cells: 5 },
+      ],
+    }
+    const result = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: '哥布林1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      mapSize: 7,
+    })
+    expect(result.targets.map(t => t.name)).toEqual(['哥布林1', '哥布林2'])
+    expect(result.mapTokens?.find(t => t.id === 'e1')?.x).toBe(5)
+    expect(result.mapTokens?.find(t => t.id === 'e2')?.x).toBe(6)
   })
 })

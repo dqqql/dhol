@@ -137,6 +137,19 @@ describe('Room V2 command commits', () => {
     const unchanged = await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'status-noop', patch: { playerTokenStatus: { hp: { enabled: false } } } })
     expect(unchanged.event).toBeNull()
   })
+  it('toggles mapEnabled and enemyEnabled and blocks damage prompts when either module is disabled', async () => {
+    const room = fixture()
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    await room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'bind', name: '阿岚', generation: 1, playerId: 'player-a' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable', patch: { enabled: true, damagePromptOnHit: true, mapEnabled: false } })
+    const prompt = { id: 'p-blocked', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '哥布林', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major' as const, suggestedHp: 2 as const }
+    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-no-map', prompt })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'map-on-enemy-off', patch: { mapEnabled: true, enemyEnabled: false } })
+    await expect(room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-no-enemy', prompt })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enemy-on', patch: { enemyEnabled: true } })
+    const sent = await room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-ok', prompt })
+    expect(sent.event).toMatchObject({ type: 'combat.damagePrompted' })
+  })
 
   it('automates capped Fear only for enabled ordinary fear rolls and deduplicates requests', async () => {
     // Hope die 1, Fear die 12.

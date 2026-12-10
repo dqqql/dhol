@@ -311,7 +311,7 @@ export class RoomV2Commands {
         const automation = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
         const header = this.db.characterHeader(command.prompt.targetCharacterName)
         const bindings = this.db.characterBindings?.() ?? (meta.character_bindings_json ? JSON.parse(meta.character_bindings_json) as Record<string, string> : {})
-        if (!currentGmId() || actor !== currentGmId() || !automation.enabled || !automation.damagePromptOnHit || !header || header.generation !== command.prompt.targetCharacterGeneration || bindings[header.name] !== command.prompt.targetPlayerId || this.db.damagePrompt?.(command.prompt.id)) throw new CommandFailure('INVALID_COMMAND', '伤害提醒不可发送')
+        if (!currentGmId() || actor !== currentGmId() || !automation.enabled || !automation.mapEnabled || !automation.enemyEnabled || !automation.damagePromptOnHit || !header || header.generation !== command.prompt.targetCharacterGeneration || bindings[header.name] !== command.prompt.targetPlayerId || this.db.damagePrompt?.(command.prompt.id)) throw new CommandFailure('INVALID_COMMAND', '伤害提醒不可发送')
         const prompt = { ...command.prompt, createdAt: new Date().toISOString() }
         return { event: { type: 'combat.damagePrompted', requestId, seq, prompt }, write: () => this.db.saveDamagePrompt?.(prompt) }
       }

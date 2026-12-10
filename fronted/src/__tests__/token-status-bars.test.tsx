@@ -54,4 +54,15 @@ describe('token status geometry', () => {
     for (const color of ['#E6332A', '#FDEEEC', '#004BD6', '#EDF3FD', '#E5A000', '#FFF8E6', '#94A3B8', '#F1F5F9']) expect(markup).toContain(`fill="${color}"`)
     expect(markup).toContain('stroke="#111111"')
   })
+  it('hides all bars when mapEnabled is false, and keeps player bars when only enemyEnabled is false', () => {
+    const character = { ...room.characters[0] }
+    const playerToken = { ...token, binding: { kind: 'character' as const, characterName: character.name } }
+    const enemyToken = { ...token, binding: { kind: 'enemy' as const, enemyId: 'e', enemyName: 'Enemy' }, enemyStatus: { hpMarked: 1, hpMax: 5, stressMarked: 1, stressMax: 3 } }
+    const noMap = normalizeRoomAutomation({ enabled: true, mapEnabled: false, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } })
+    expect(tokenStatusBars(playerToken, noMap, true, [character], [])).toEqual([])
+    expect(tokenStatusBars(enemyToken, noMap, true, [character], [])).toEqual([])
+    const noEnemy = normalizeRoomAutomation({ enabled: true, mapEnabled: true, enemyEnabled: false, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } })
+    expect(tokenStatusBars(playerToken, noEnemy, true, [character], []).length).toBeGreaterThan(0)
+    expect(tokenStatusBars(enemyToken, noEnemy, true, [character], [])).toEqual([])
+  })
 })

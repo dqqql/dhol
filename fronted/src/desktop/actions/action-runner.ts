@@ -17,9 +17,11 @@ import {
   type ActionScript,
   type ActorRef,
   type ActorStatus,
+  type MapToken,
   type RoomV2Model,
 } from '@dhgc/shared/desktop'
 import { MAP_RANGES, tokenTouchesRange } from '../map/map-geometry'
+import { resolveAreaAroundTargetTokens } from './action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
 
 export const MAX_STEPS = 120
@@ -39,8 +41,9 @@ export interface ActionRunOptions {
   choose?: (title: string, options: Array<{id:string;label:string}>) => Promise<string> | string
   awaitInteraction?: (interactionId: string) => Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>
   onTokenMove?: (tokenId: string, direction: 'knockback' | 'pull') => void
+  mapSize?: number
 }
-export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean }
+export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean; mapTokens?: MapToken[] }
 const number = (value: string | null | undefined): number => Number(value) || 0
 const parseFormula = (formula: string): { count: number; sides: number; modifier: number } => {
   const match = /^(?:(\d+)d(\d+)|(\d+))(?:\s*([+-])\s*(\d+))?$/.exec(formula.replaceAll(' ',''))
@@ -111,7 +114,32 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           else if (actor && block.resource === 'indicator') { const indicator=actor.resources.indicators?.find(item=>item.name===block.indicatorName); if(indicator) { for(let n=0;n<block.amount;n++) submit({type:'character.adjustIndicator',name:actor.name,generation:actor.generation,id:indicator.id,delta:-1}); indicator.value-=block.amount; undo.push({name:actor.name,resource:`indicator:${indicator.name}`,delta:block.amount}) } }
           break
         }
-        case 'select_targets': if (block.mode === 'self') targets = [{name:actorName,actor:options.actor,defense:number(actor?.evasion),thresholdMajor:number(actor?.minorThreshold),thresholdSevere:number(actor?.majorThreshold)}]; else targets = targets.slice(0,Math.min(MAX_TARGETS,block.maxCount ?? MAX_TARGETS)); step.text = `选择 ${targets.length} 个目标`; break
+        case 'select_targets': {
+          if (block.mode === 'self') {
+            targets = [{name:actorName,actor:options.actor,defense:number(actor?.evasion),thresholdMajor:number(actor?.minorThreshold),thresholdSevere:number(actor?.majorThreshold)}]
+          } else if (block.mode === 'area_around_target' && room.map && targets.length === 1 && targets[0]?.actor?.tokenId) {
+            const primaryToken = room.map.tokens.find(token => token.id === targets[0].actor?.tokenId)
+            if (primaryToken) {
+              const collected = resolveAreaAroundTargetTokens(room.map.tokens, primaryToken, block.faction, block.aoeRadius ?? 'very_close', Math.min(MAX_TARGETS, block.maxCount ?? MAX_TARGETS))
+              targets = collected.map((token, idx) => {
+                if (idx === 0) return targets[0]
+                const binding = token.binding
+                if (binding?.kind === 'character') {
+                  const char = room.characters.find(c => c.name === binding.characterName)
+                  return { name: char?.name ?? token.name, actor: { kind: 'character' as const, name: char?.name ?? binding.characterName, generation: char?.generation, tokenId: token.id }, defense: number(char?.evasion) || 12, thresholdMajor: number(char?.minorThreshold) || 7, thresholdSevere: number(char?.majorThreshold) || 14 }
+                }
+                const enemyId = binding?.kind === 'enemy' ? binding.enemyId : `unbound:${token.id}`
+                return { name: token.name, actor: { kind: 'enemy' as const, instanceId: enemyId, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
+              })
+            } else {
+              targets = targets.slice(0,Math.min(MAX_TARGETS,block.maxCount ?? MAX_TARGETS))
+            }
+          } else {
+            targets = targets.slice(0,Math.min(MAX_TARGETS,block.maxCount ?? MAX_TARGETS))
+          }
+          step.text = `选择 ${targets.length} 个目标`
+          break
+        }
         case 'roll_action_check': {
           const advantage = block.advantage === 'auto' ? (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'grant_advantage_against'))) ? 'advantage' : targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'impose_disadvantage_against'))) ? 'disadvantage' : 'normal') : block.advantage
           const a=roll(12), b=roll(12), bonus = advantage === 'normal' ? 0 : roll(6)*(advantage === 'advantage' ? 1 : -1)
@@ -121,7 +149,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const difficulty=block.difficulty === 'target_defense' ? targets[0]?.defense ?? 0 : block.difficulty ?? 0
           lastRoll={total,outcome:a===b?'critical':total>=difficulty?'hit':'miss',critical:a===b,hopeOrFear:a===b?'critical':a>b?'hope':'fear'}
           step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
-          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+(block.modifier ?? 0),dice:[{sides:12,count:2}]}})
+          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+(block.modifier ?? 0),dice:[]}})
           if (requestId && options.sync?.subscribeEvent) {
             const result = await new Promise<{total:number;critical:boolean;outcome?:string}>((resolve,reject) => {
               const stop=options.sync!.subscribeEvent!(event => {
@@ -208,7 +236,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               if(candidate.x===previous.x && candidate.y===previous.y) continue
               previous=candidate
               const size=mapTokenSize(token)
-              if(candidate.x<0 || candidate.y<0 || candidate.x>MAP_SIZE-size || candidate.y>MAP_SIZE-size) break
+              const mapSize=options.mapSize ?? MAP_SIZE
+              if(candidate.x<0 || candidate.y<0 || candidate.x>mapSize-size || candidate.y>mapSize-size) break
               const occupied=room.map.tokens.some(other => other.id !== token.id &&
                 candidate.x < other.x+mapTokenSize(other) && candidate.x+size > other.x &&
                 candidate.y < other.y+mapTokenSize(other) && candidate.y+size > other.y)
@@ -256,5 +285,5 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   }
   await execute(script.body)
   flush()
-  return {trace,undo,statuses,targets,aborted}
+  return {trace,undo,statuses,targets,aborted,mapTokens:room.map?.tokens}
 }

@@ -55,6 +55,8 @@ export interface TokenResourceSlotConfig { enabled: boolean; side: TokenStatusSi
 export interface PlayerTokenStatusConfig { enabled: boolean; hope: TokenResourceSlotConfig; armor: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; hp: TokenResourceSlotConfig }
 export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; visibleToPlayers: boolean }
 export interface RoomAutomationSettings {
+  mapEnabled: boolean
+  enemyEnabled: boolean
   actionEditor: boolean
   enabled: boolean
   reactionRollToggle: boolean
@@ -66,6 +68,8 @@ export interface RoomAutomationSettings {
   enemyTokenStatus: EnemyTokenStatusConfig
 }
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
+  mapEnabled: true,
+  enemyEnabled: true,
   actionEditor: false,
   enabled: false, reactionRollToggle: false, autoFearOnFearRoll: false, autoHopeOnHopeRoll: false,
   mapCombatBinding: false, damagePromptOnHit: false,
@@ -90,6 +94,8 @@ export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings
   const p = DEFAULT_ROOM_AUTOMATION.playerTokenStatus
   const e = DEFAULT_ROOM_AUTOMATION.enemyTokenStatus
   return {
+    mapEnabled: asBoolean(input.mapEnabled, true),
+    enemyEnabled: asBoolean(input.enemyEnabled, true),
     actionEditor: asBoolean(input.actionEditor, false),
     enabled: asBoolean(input.enabled, false),
     reactionRollToggle: asBoolean(input.reactionRollToggle, false),

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { BUILTIN_STATUS_PRESETS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorKey, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
-import { actionCostBadge, actionPrimaryRange, RANGE_LABELS } from '../actions/action-editor-helpers'
+import { actionCostBadge, actionPrimaryRange, RANGE_LABELS, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
 import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
@@ -183,6 +183,7 @@ function TokenEditor({
   rangeIndex,
   onRangeChange,
   bindingEnabled,
+  enemyEnabled,
   actionEditorEnabled,
   isGm,
   canUnbind,
@@ -197,6 +198,7 @@ function TokenEditor({
   rangeIndex: number
   onRangeChange(index: number): void
   bindingEnabled: boolean
+  enemyEnabled: boolean
   actionEditorEnabled: boolean
   isGm: boolean
   canUnbind: boolean
@@ -378,7 +380,7 @@ function TokenEditor({
             )}
           </div>
         )}
-        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill"><span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
+        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill"><span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyEnabled && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
         <RangeControl value={rangeIndex} onChange={onRangeChange} />
         <button type="submit" className="button--primary room-map-btn-sm" disabled={!hasChanges}>
           保存
@@ -631,6 +633,27 @@ export default function MapPanel({
       return t ? !tokenTouchesRange(actionAimSource, activeRange.radius, t) : false
     })
   )
+  const actionPrimaryToken = actionAiming?.selectBlock.mode === 'area_around_target' && actionAiming.targetIds[0]
+    ? projected.tokens.get(actionAiming.targetIds[0])
+    : undefined
+  const actionAoeRange = actionAiming?.selectBlock.mode === 'area_around_target'
+    ? MAP_RANGES[(RANGE_TO_INDEX[actionAiming.selectBlock.aoeRadius ?? 'very_close'] ?? 2) - 1] ?? MAP_RANGES[1]
+    : null
+  const effectiveActionTargetTokens: MapToken[] = useMemo(() => {
+    if (!actionAiming) return []
+    if (actionAiming.selectBlock.mode === 'area_around_target') {
+      if (!actionPrimaryToken) return []
+      return resolveAreaAroundTargetTokens(
+        projected.tokens.values(),
+        actionPrimaryToken,
+        actionAiming.selectBlock.faction,
+        actionAiming.selectBlock.aoeRadius ?? 'very_close',
+        actionAiming.selectBlock.maxCount ?? 12,
+      )
+    }
+    return actionAiming.targetIds.map(id => projected.tokens.get(id)).filter((t): t is MapToken => Boolean(t))
+  }, [actionAiming, actionPrimaryToken, projected.tokens])
+  const effectiveActionTargetIds = useMemo(() => new Set(effectiveActionTargetTokens.map(t => t.id)), [effectiveActionTargetTokens])
   const syncFailure = sync.getState().save === 'failed' ? sync.getState().reason : null
 
   useLayoutEffect(() => {
@@ -755,7 +778,7 @@ export default function MapPanel({
         setActionAiming(current => {
           if (!current) return null
           const exists = current.targetIds.includes(id)
-          if (current.selectBlock.mode === 'single') {
+          if (current.selectBlock.mode === 'single' || current.selectBlock.mode === 'area_around_target') {
             return { ...current, targetIds: exists ? [] : [id] }
           }
           const maxCount = current.selectBlock.maxCount ?? 12
@@ -902,7 +925,7 @@ export default function MapPanel({
     if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId && automation.enabled) {
       const token = projected.tokens.get(active.tokenId)
       const binding = token?.binding
-      if (binding?.kind === 'enemy' && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
+      if (binding?.kind === 'enemy' && automation.enemyEnabled && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
         openContextMenu({ kind: 'enemy', tokenId: active.tokenId, x: event.clientX, y: event.clientY })
       } else if (binding?.kind === 'character' && automation.actionEditor && (isGm || binding.characterName === myBoundCharacterName)) {
         openContextMenu({ kind: 'character', tokenId: active.tokenId, characterName: binding.characterName, x: event.clientX, y: event.clientY })
@@ -986,6 +1009,14 @@ export default function MapPanel({
 
           {!minimized && rangeCenter && rangeToken && activeRange && (
             <RangeRings key={rangeToken.id} center={rangeCenter} footprint={mapTokenSize(rangeToken)} activeRange={activeRange} />
+          )}
+          {!minimized && actionPrimaryToken && actionAoeRange && (
+            <RangeRings
+              key={`aoe-${actionPrimaryToken.id}`}
+              center={[actionPrimaryToken.x + mapTokenSize(actionPrimaryToken) / 2, actionPrimaryToken.y + mapTokenSize(actionPrimaryToken) / 2]}
+              footprint={mapTokenSize(actionPrimaryToken)}
+              activeRange={actionAoeRange}
+            />
           )}
 
           {/* 笔迹层 */}
@@ -1073,7 +1104,7 @@ export default function MapPanel({
                 )
                 const isSelected = !minimized && selectedId === token.id
                 const isAttackTarget = Boolean((aiming && targetCharacter(token)) || actionAiming)
-                const isActionSelected = Boolean(actionAiming?.targetIds.includes(token.id))
+                const isActionSelected = effectiveActionTargetIds.has(token.id)
                 const inRange = !minimized && !isSelected && rangeSource !== null && activeRange !== null && tokenTouchesRange(rangeSource, activeRange.radius, token)
                 const actorKey = tokenActorKey(token)
                 const tokenStatuses = actorKey ? statuses.filter(s => s.actorKey === actorKey) : []
@@ -1460,17 +1491,17 @@ export default function MapPanel({
       {actionAiming && (
         <div className="room-map-aim-bar" role="group" aria-label="行动目标选择">
           <strong>
-            {actionAiming.characterName} · {actionAiming.action.name} → {actionAiming.targetIds.length > 0 ? actionAiming.targetIds.map(id => projected.tokens.get(id)?.name ?? id).join('、') : '点击地图 Token 选择目标'}
+            {actionAiming.characterName} · {actionAiming.action.name} → {effectiveActionTargetTokens.length > 0 ? effectiveActionTargetTokens.map(t => t.name).join('、') : '点击地图 Token 选择目标'}
           </strong>
           {actionOutOfRange && <span className="room-map-aim-warning">部分目标超出建议射程（仍可执行）</span>}
           <button
             type="button"
             className="room-map-aim-confirm"
-            disabled={!connected || attackBusy || actionAiming.targetIds.length === 0}
+            disabled={!connected || attackBusy || effectiveActionTargetTokens.length === 0}
             onClick={() => {
               const character = characters.find(c => c.name === actionAiming.characterName)
               const sourceToken = projected.tokens.get(actionAiming.sourceId)
-              const targets = actionAiming.targetIds.map(id => projected.tokens.get(id)).filter((t): t is MapToken => Boolean(t))
+              const targets = effectiveActionTargetTokens
               if (!character || !sourceToken || !onExecuteAction) return
               setAttackBusy(true)
               const act = actionAiming.action
@@ -1506,6 +1537,7 @@ export default function MapPanel({
             save={patch => submit({ type: 'map.token.update', id: selected.id, patch })}
             remove={() => submit({ type: 'map.token.delete', id: selected.id })}
             bindingEnabled={automation.enabled && automation.mapCombatBinding}
+            enemyEnabled={automation.enemyEnabled}
             actionEditorEnabled={automation.enabled && automation.actionEditor}
             isGm={isGm}
             canUnbind={isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName}

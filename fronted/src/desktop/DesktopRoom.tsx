@@ -183,6 +183,16 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     if (!automation.enabled || !automation.reactionRollToggle) setReactionMode(false)
   }, [automation.enabled, automation.reactionRollToggle])
   useEffect(() => {
+    if (!automation.mapEnabled) setMapOpen(false)
+  }, [automation.mapEnabled])
+  useEffect(() => {
+    if (!automation.enemyEnabled) {
+      setCombatDialogOpen(false)
+      setSelectedEnemyId(null)
+      setSelectedTargetKey(null)
+    }
+  }, [automation.enemyEnabled])
+  useEffect(() => {
     if (!damagePrompt) return
     const exists = room?.characters.some(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)
     if (!exists) setDamagePrompt(null)
@@ -195,7 +205,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const submit = (command: Parameters<RoomSync['submit']>[0]) => { try { sync.submit(command) } catch { /* status explains the failure */ } }
 
   useEffect(() => {
-    if (!ready || !isGm || !room?.map || !automation.enabled || !(automation.enemyTokenStatus.enabled || automation.enemyTokenStatus.visibleToPlayers)) return
+    if (!ready || !isGm || !room?.map || !automation.enabled || !automation.mapEnabled || !automation.enemyEnabled || !(automation.enemyTokenStatus.enabled || automation.enemyTokenStatus.visibleToPlayers)) return
     for (const token of room.map.tokens) {
       if (token.binding?.kind !== 'enemy') continue
       const enemyId = token.binding.enemyId
@@ -206,7 +216,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         try { sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus } }) } catch { /* sync state reports the error */ }
       }
     }
-  }, [ready, isGm, room?.map, enemyHand, automation.enabled, automation.enemyTokenStatus.enabled, automation.enemyTokenStatus.visibleToPlayers, sync])
+  }, [ready, isGm, room?.map, enemyHand, automation.enabled, automation.mapEnabled, automation.enemyEnabled, automation.enemyTokenStatus.enabled, automation.enemyTokenStatus.visibleToPlayers, sync])
 
   useEffect(() => {
     if (!ready || !room || !clocksSupported || legacyClocksQueued.current) return
@@ -693,7 +703,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       })
 
       const boundPlayerId = sync.getState().room?.characterBindings?.[target.name]
-      if (isGm && automation.enabled && automation.damagePromptOnHit && damageTotal > 0 && boundPlayerId) {
+      if (isGm && automation.enabled && automation.mapEnabled && automation.enemyEnabled && automation.damagePromptOnHit && damageTotal > 0 && boundPlayerId) {
         const severity = damageSeverity(damageTotal, target.minorThreshold, target.majorThreshold)
         sync.submit({ type: 'combat.sendDamagePrompt', prompt: {
           id: crypto.randomUUID(), targetCharacterName: target.name, targetCharacterGeneration: target.generation,
@@ -960,19 +970,25 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
                 ready={ready}
                 onChange={handleFearChange}
                 combatSlot={
-                  <>
-                    <button
-                      ref={combatTriggerRef}
-                      type="button"
-                      className={`btn-combat-entry ${absorbingPulse ? 'is-absorbing' : ''}`}
-                      onClick={() => setCombatDialogOpen(true)}
-                    >
-                      <span className="btn-combat-entry__title">战斗</span>
-                    </button>
-                    <button type="button" className="btn-combat-entry btn-map-entry" disabled={!room.map} onClick={() => setMapOpen(true)}>
-                      <span className="btn-combat-entry__title">地图</span>
-                    </button>
-                  </>
+                  (automation.enemyEnabled || automation.mapEnabled) ? (
+                    <>
+                      {automation.enemyEnabled && (
+                        <button
+                          ref={combatTriggerRef}
+                          type="button"
+                          className={`btn-combat-entry ${absorbingPulse ? 'is-absorbing' : ''}`}
+                          onClick={() => setCombatDialogOpen(true)}
+                        >
+                          <span className="btn-combat-entry__title">敌人</span>
+                        </button>
+                      )}
+                      {automation.mapEnabled && (
+                        <button type="button" className="btn-combat-entry btn-map-entry" disabled={!room.map} onClick={() => setMapOpen(true)}>
+                          <span className="btn-combat-entry__title">地图</span>
+                        </button>
+                      )}
+                    </>
+                  ) : undefined
                 }
               />
               <CountdownTracker
@@ -1005,7 +1021,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
             onAddIndicator={(character, name, value) => submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id: crypto.randomUUID(), indicatorName: name, value })}
             onAdjustIndicator={(character, id, delta) => submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id, delta })}
             onQuickRollStat={quickRollStat}
-            bindingEnabled={automation.enabled && (automation.mapCombatBinding || automation.damagePromptOnHit || automation.actionEditor)}
+            bindingEnabled={automation.mapEnabled && automation.enabled && (automation.mapCombatBinding || (automation.enemyEnabled && automation.damagePromptOnHit) || automation.actionEditor)}
             bindings={room.characterBindings}
             playerId={session.playerId}
             isGm={isGm}
@@ -1039,7 +1055,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     </div>
 
     {/* 底部敌人手牌 & 杀戮尖塔式瞄准箭头 */}
-    {room && (
+    {room && automation.enemyEnabled && (
       <>
         <EnemyHandDock
           hand={enemyHand}
@@ -1083,7 +1099,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       </>
     )}
 
-    {mapOpen && room?.map && <MapPanel
+    {mapOpen && automation.mapEnabled && room?.map && <MapPanel
       map={room.map}
       sync={sync}
       pending={sync.pending()}
@@ -1161,7 +1177,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       } catch (cause) { if (action === 'ignore') setDamagePrompt(null); else sync.ui.setNotice(cause instanceof Error ? cause.message : '伤害确认失败') }
     }} />}
 
-    {combatDialogOpen && (
+    {combatDialogOpen && automation.enemyEnabled && (
       <EnemyLibraryDialog
         library={enemyLibrary}
         handCount={enemyHand.length}

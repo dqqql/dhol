@@ -14,7 +14,7 @@ const ORDER: Resource[] = ['hope', 'armor', 'stress', 'hp']
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function tokenStatusBars(token: MapToken, automation: RoomAutomationSettings, isGm: boolean, characters: CharacterSummary[], enemyHand: EnemyHandCard[], geometry?: TokenStatusGeometry): StatusBar[] {
-  if (!automation.enabled) return []
+  if (!automation.enabled || !automation.mapEnabled) return []
   const bars: Array<Omit<StatusBar, 'polygons'>> = []
   if (token.binding?.kind === 'character' && automation.playerTokenStatus.enabled) {
     const characterName = token.binding.characterName
@@ -31,7 +31,7 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
       const config = automation.playerTokenStatus[resource]
       if (config.enabled && values[resource].total > 0) bars.push({ resource, side: config.side, ...values[resource] })
     }
-  } else if (token.binding?.kind === 'enemy' && automation.enemyTokenStatus.enabled && (isGm || automation.enemyTokenStatus.visibleToPlayers)) {
+  } else if (token.binding?.kind === 'enemy' && automation.enemyEnabled && automation.enemyTokenStatus.enabled && (isGm || automation.enemyTokenStatus.visibleToPlayers)) {
     const enemyId = token.binding.enemyId
     const card = isGm ? enemyHand.find(item => item.instanceId === enemyId) : undefined
     const status = card ?? token.enemyStatus

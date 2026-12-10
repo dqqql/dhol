@@ -19,14 +19,18 @@ import {
   type StatusPolarity,
 } from '@dhgc/shared/desktop'
 import { runActionScript, type DryRunStep } from './action-runner'
+import ActionDryRunMap from './ActionDryRunMap'
 import {
-  actionPrimaryRange,
   BLOCK_CATALOG,
   BLOCK_META_MAP,
   cloneBlockDeep,
+  computeDryRunPreview,
   createBlankAction,
   createDefaultBlock,
+  createInitialSimTokens,
   defaultCondition,
+  defaultRangeForBlock,
+  DRY_RUN_GRID_SIZE,
   EXPIRY_OPTIONS,
   instantiatePreset,
   newId,
@@ -35,12 +39,40 @@ import {
   RANGE_OPTIONS,
   RESOURCE_OPTIONS,
   ROLL_TRAIT_OPTIONS,
+  syncActionBlocksRange,
   TRAIT_OPTIONS,
+  actionPrimaryRange,
+  type SimToken,
 } from './action-editor-helpers'
 import './action-editor.css'
 
 const MAX_EQUIPPED = 6
 const MAX_ACTIONS = 24
+
+function actionDraftStorageKey(room: RoomV2Model, characterName: string): string {
+  const roomCode = room.inviteCode || room.roomId
+  return `dhol-action-draft-${roomCode}-${encodeURIComponent(characterName)}`
+}
+
+function loadLocalActionDraft(key: string): ActionScript[] | null {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { actions?: unknown } | null
+    if (!parsed || !Array.isArray(parsed.actions)) return null
+    const validShape = parsed.actions.every(
+      item =>
+        item &&
+        typeof item === 'object' &&
+        typeof (item as ActionScript).id === 'string' &&
+        typeof (item as ActionScript).name === 'string' &&
+        Array.isArray((item as ActionScript).body)
+    )
+    return validShape ? (parsed.actions as ActionScript[]) : null
+  } catch {
+    return null
+  }
+}
 
 const MOCK_TARGET_STATUS_OPTIONS: Array<{ statusId: 'vulnerable' | 'hidden'; label: string }> = [
   { statusId: 'vulnerable', label: '脆弱（打他优势）' },
@@ -62,12 +94,14 @@ function BlockListEditor({
   depth,
   character,
   actionRange,
+  onManualRangeEdit,
   onChange,
 }: {
   blocks: ActionBlock[]
   depth: number
   character: CharacterSummary
   actionRange?: ActionRange
+  onManualRangeEdit?: (blockId: string) => void
   onChange: (next: ActionBlock[]) => void
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null)
@@ -98,7 +132,7 @@ function BlockListEditor({
   }
 
   const append = (kind: ActionBlock['kind']) => {
-    onChange([...blocks, createDefaultBlock(kind)])
+    onChange([...blocks, createDefaultBlock(kind, actionRange)])
     setPickerOpen(false)
   }
 
@@ -143,7 +177,7 @@ function BlockListEditor({
               </div>
             </div>
             <div className="ae-block__body">
-              <BlockFields block={block} depth={depth} character={character} actionRange={actionRange} onChange={updated => updateAt(index, updated)} />
+              <BlockFields block={block} depth={depth} character={character} actionRange={actionRange} onManualRangeEdit={onManualRangeEdit} onChange={updated => updateAt(index, updated)} />
             </div>
           </div>
         )
@@ -299,12 +333,14 @@ function BlockFields({
   depth,
   character,
   actionRange,
+  onManualRangeEdit,
   onChange,
 }: {
   block: ActionBlock
   depth: number
   character: CharacterSummary
   actionRange?: ActionRange
+  onManualRangeEdit?: (blockId: string) => void
   onChange: (next: ActionBlock) => void
 }) {
   switch (block.kind) {
@@ -352,10 +388,21 @@ function BlockFields({
         <div className="ae-field-row">
           <label className="ae-field">
             <span>模式</span>
-            <select value={block.mode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
+            <select
+              value={block.mode}
+              onChange={e => {
+                const mode = e.target.value as typeof block.mode
+                onChange({
+                  ...block,
+                  mode,
+                  aoeRadius: mode === 'area_around_target' ? (block.aoeRadius ?? 'very_close') : undefined,
+                })
+              }}
+            >
               <option value="single">单体目标</option>
               <option value="multi">多个目标</option>
               <option value="area_around_self">自身周围区域</option>
+              <option value="area_around_target">目标及其周围</option>
               <option value="self">仅自身</option>
             </select>
           </label>
@@ -369,10 +416,29 @@ function BlockFields({
           </label>
           <label className="ae-field">
             <span>射程</span>
-            <select value={block.range} onChange={e => onChange({ ...block, range: e.target.value as ActionRange })}>
+            <select
+              value={block.range}
+              onChange={e => {
+                onManualRangeEdit?.(block.id)
+                onChange({ ...block, range: e.target.value as ActionRange })
+              }}
+            >
               {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </label>
+          {block.mode === 'area_around_target' && (
+            <label className="ae-field">
+              <span>波及范围</span>
+              <select
+                value={block.aoeRadius ?? 'very_close'}
+                onChange={e => onChange({ ...block, aoeRadius: e.target.value as ActionRange })}
+              >
+                {RANGE_OPTIONS.filter(o => o.value !== 'self').map(o => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
           {block.mode === 'multi' && (
             <label className="ae-field ae-field--num">
               <span>上限</span>
@@ -646,11 +712,11 @@ function BlockFields({
           <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
           <div className="ae-cblock__branch">
             <div className="ae-cblock__label">满足条件时执行</div>
-            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} character={character} actionRange={actionRange} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
+            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} character={character} actionRange={actionRange} onManualRangeEdit={onManualRangeEdit} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
           </div>
           <div className="ae-cblock__branch">
             <div className="ae-cblock__label">否则执行（可选）</div>
-            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} character={character} actionRange={actionRange} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
+            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} character={character} actionRange={actionRange} onManualRangeEdit={onManualRangeEdit} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
           </div>
         </div>
       )
@@ -700,6 +766,7 @@ function BlockFields({
                 depth={depth + 1}
                 character={character}
                 actionRange={actionRange}
+                onManualRangeEdit={onManualRangeEdit}
                 onChange={optBlocks => {
                   const next = [...block.options]
                   next[idx] = { ...opt, blocks: optBlocks }
@@ -716,7 +783,7 @@ function BlockFields({
           <label className="ae-field">
             <span>目标对象</span>
             <select value={block.target} onChange={e => onChange(e.target.value === 'area'
-              ? { kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: actionRange === 'very_far' ? 'far' : actionRange && actionRange !== 'self' ? actionRange : 'close', faction: 'all', collision: 'pass_through' }
+              ? { kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: defaultRangeForBlock('move_token_area', actionRange), faction: 'all', collision: 'pass_through' }
               : { kind: 'move_token', id: block.id, target: 'targets', direction: block.direction, cells: block.cells ?? 2 })}>
               <option value="targets">已选目标</option>
               <option value="area">范围内目标</option>
@@ -735,7 +802,13 @@ function BlockFields({
           </label>}
           {block.target === 'area' && <label className="ae-field">
             <span>范围</span>
-            <select value={block.range} onChange={e => onChange({ ...block, range: e.target.value as typeof block.range })}>
+            <select
+              value={block.range}
+              onChange={e => {
+                onManualRangeEdit?.(block.id)
+                onChange({ ...block, range: e.target.value as typeof block.range })
+              }}
+            >
               {RANGE_OPTIONS.filter(o => o.value !== 'self').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </label>}
@@ -824,16 +897,40 @@ export default function ActionEditorDialog({
     return () => { if (node?.open) node.close() }
   }, [])
 
-  const [actions, setActions] = useState<ActionScript[]>(() => structuredClone(initialActions))
-  const [selectedId, setSelectedId] = useState<string | null>(() => initialActions[0]?.id ?? null)
+  const draftKey = useMemo(() => actionDraftStorageKey(room, character.name), [room, character.name])
+  const initialSerialized = useMemo(() => JSON.stringify(initialActions), [initialActions])
+  const [initialRecovery] = useState(() => {
+    const local = loadLocalActionDraft(draftKey)
+    if (local && JSON.stringify(local) !== initialSerialized) {
+      return { actions: local, restored: true }
+    }
+    try { localStorage.removeItem(draftKey) } catch { /* storage may be unavailable */ }
+    return { actions: structuredClone(initialActions), restored: false }
+  })
+
+  const [actions, setActions] = useState<ActionScript[]>(initialRecovery.actions)
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialRecovery.actions[0]?.id ?? null)
   const [presetOpen, setPresetOpen] = useState(false)
   const [jsonModalOpen, setJsonModalOpen] = useState(false)
   const [jsonText, setJsonText] = useState('')
   const [jsonError, setJsonError] = useState('')
-  const [saveMessage, setSaveMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [saveMessage, setSaveMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    initialRecovery.restored ? { kind: 'ok', text: '已自动恢复本地未同步草稿' } : null
+  )
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
+  const [manualRangeBlocks, setManualRangeBlocks] = useState<Set<string>>(() => new Set())
 
-  // Dry-run mock target state
+  useEffect(() => {
+    try {
+      if (JSON.stringify(actions) === initialSerialized) {
+        localStorage.removeItem(draftKey)
+      } else {
+        localStorage.setItem(draftKey, JSON.stringify({ actions, updatedAt: Date.now() }))
+      }
+    } catch { /* storage may be unavailable */ }
+  }, [actions, draftKey, initialSerialized])
+
+  // Dry-run mock target & 7x7 minimap state
   const [mockDefense, setMockDefense] = useState(12)
   const [mockMajor, setMockMajor] = useState(7)
   const [mockSevere, setMockSevere] = useState(14)
@@ -841,6 +938,20 @@ export default function ActionEditorDialog({
   const [dryTrace, setDryTrace] = useState<DryRunStep[] | null>(null)
   const [dryError, setDryError] = useState<string | null>(null)
   const [dryRunning, setDryRunning] = useState(false)
+  const [simTokens, setSimTokens] = useState<SimToken[]>(() => createInitialSimTokens(character.name))
+  const [primaryTargetId, setPrimaryTargetId] = useState('sim-enemy-1')
+  const [activeEditTokenId, setActiveEditTokenId] = useState('sim-enemy-1')
+  const [simStatuses, setSimStatuses] = useState<ActorStatus[]>([])
+  const [hasRunSim, setHasRunSim] = useState(false)
+
+  const markManualRange = (blockId: string) => {
+    setManualRangeBlocks(prev => {
+      if (prev.has(blockId)) return prev
+      const next = new Set(prev)
+      next.add(blockId)
+      return next
+    })
+  }
 
   const equippedActions = useMemo(() => actions.filter(a => a.equipped), [actions])
   const draftActions = useMemo(() => actions.filter(a => !a.equipped), [actions])
@@ -922,7 +1033,21 @@ export default function ActionEditorDialog({
     return renderActionSummaryZh(selectedAction)
   }, [selectedAction])
 
-  const handleSaveAll = () => {
+  const hasUnsyncedChanges = useMemo(
+    () => JSON.stringify(actions) !== initialSerialized,
+    [actions, initialSerialized]
+  )
+
+  const handleSaveAndClose = () => {
+    if (!hasUnsyncedChanges) {
+      try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
+      onClose()
+      return
+    }
+    if (!ready) {
+      onClose()
+      return
+    }
     try {
       const validated = validateActionPackJson(actions)
       if (validated.filter(a => a.equipped).length > MAX_EQUIPPED) {
@@ -930,50 +1055,78 @@ export default function ActionEditorDialog({
         return
       }
       onSave(validated)
-      setSaveMessage({ kind: 'ok', text: '已保存全部行动' })
+      try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
+      onClose()
     } catch (err) {
       setSaveMessage({ kind: 'error', text: `校验失败：${err instanceof Error ? err.message : '请检查行动配置'}` })
     }
   }
+
+  const mockTargetStatuses = useMemo<ActorStatus[]>(() => {
+    const primary = simTokens.find(t => t.id === primaryTargetId)
+    const actorKey = primary?.binding?.kind === 'character'
+      ? (`pc:${primary.binding.characterName}` as const)
+      : (`enemy:${primary?.binding?.kind === 'enemy' ? primary.binding.enemyId : primaryTargetId}` as const)
+    return mockStatusIds.flatMap(statusId => {
+      const preset = BUILTIN_STATUS_PRESETS.find(p => p.statusId === statusId)
+      if (!preset) return []
+      return [{
+        id: `mock-${statusId}`,
+        actorKey,
+        statusId: preset.statusId,
+        label: preset.label,
+        polarity: preset.polarity,
+        stacks: 1,
+        visibility: 'public' as const,
+        expiresOn: 'manual' as const,
+        effects: preset.effects.map(e => ({ ...e })),
+      }]
+    })
+  }, [mockStatusIds, primaryTargetId, simTokens])
+
+  const displayedSimStatuses = hasRunSim ? simStatuses : mockTargetStatuses
 
   const handleDryRun = async () => {
     if (!selectedAction) return
     setDryRunning(true)
     setDryError(null)
     try {
-      const mockStatuses: ActorStatus[] = mockStatusIds.flatMap(statusId => {
-        const preset = BUILTIN_STATUS_PRESETS.find(p => p.statusId === statusId)
-        if (!preset) return []
-        return [{
-          id: `mock-${statusId}`,
-          actorKey: 'enemy:mock-target' as const,
-          statusId: preset.statusId,
-          label: preset.label,
-          polarity: preset.polarity,
-          stacks: 1,
-          visibility: 'public' as const,
-          expiresOn: 'manual' as const,
-          effects: preset.effects.map(e => ({ ...e })),
-        }]
-      })
+      const preview = computeDryRunPreview(selectedAction, simTokens, primaryTargetId)
+      const simTargets = preview.resolvedTargets.map(token => ({
+        name: token.name,
+        actor: token.binding?.kind === 'character'
+          ? { kind: 'character' as const, name: token.binding.characterName, generation: 1, tokenId: token.id }
+          : { kind: 'enemy' as const, instanceId: token.binding?.kind === 'enemy' ? token.binding.enemyId : token.id, enemyName: token.name, tokenId: token.id },
+        defense: mockDefense,
+        thresholdMajor: mockMajor,
+        thresholdSevere: mockSevere,
+        statuses: token.id === primaryTargetId ? mockTargetStatuses : [],
+      }))
+      const simRoom: RoomV2Model = {
+        ...room,
+        statuses: mockTargetStatuses,
+        map: { tokens: simTokens.map(t => ({ ...t })), strokes: [] },
+      }
       const result = await runActionScript({
         mode: 'dry_run',
         script: selectedAction,
-        actor: { kind: 'character', name: character.name, generation: character.generation },
-        room,
-        mockTarget: {
-          name: '木桩目标',
-          actor: { kind: 'enemy', instanceId: 'mock-target', enemyName: '木桩目标' },
-          defense: mockDefense,
-          thresholdMajor: mockMajor,
-          thresholdSevere: mockSevere,
-          statuses: mockStatuses,
-        },
+        actor: { kind: 'character', name: character.name, generation: character.generation, tokenId: 'sim-caster' },
+        room: simRoom,
+        targets: simTargets,
+        mapSize: DRY_RUN_GRID_SIZE,
       })
       setDryTrace(result.trace)
+      if (result.mapTokens) {
+        setSimTokens(prev => prev.map(token => {
+          const next = result.mapTokens!.find(item => item.id === token.id)
+          return next ? { ...token, x: next.x, y: next.y } : token
+        }))
+      }
+      setSimStatuses(result.statuses)
+      setHasRunSim(true)
     } catch (err) {
       setDryTrace(null)
-      setDryError(err instanceof Error ? err.message : '模拟试跑失败')
+      setDryError(err instanceof Error ? err.message : '模拟运行失败')
     } finally {
       setDryRunning(false)
     }
@@ -996,7 +1149,7 @@ export default function ActionEditorDialog({
       setActions(validated)
       setSelectedId(validated[0]?.id ?? null)
       setJsonModalOpen(false)
-      setSaveMessage({ kind: 'ok', text: `已导入 ${validated.length} 个行动（请点击「保存全部行动」同步）` })
+      setSaveMessage({ kind: 'ok', text: `已导入 ${validated.length} 个行动（关闭时将自动保存同步）` })
     } catch (err) {
       setJsonError(`JSON 校验失败：${err instanceof Error ? err.message : '格式无效'}`)
     }
@@ -1007,7 +1160,7 @@ export default function ActionEditorDialog({
       ref={dialogRef}
       className="ae-dialog"
       aria-labelledby="ae-dialog-title"
-      onCancel={e => { e.preventDefault(); onClose() }}
+      onCancel={e => { e.preventDefault(); handleSaveAndClose() }}
     >
       <header className="ae-header">
         <div className="ae-header__title">
@@ -1019,11 +1172,17 @@ export default function ActionEditorDialog({
               {saveMessage.text}
             </span>
           )}
-          <button type="button" className="ae-btn ae-btn--primary" disabled={!ready} onClick={handleSaveAll}>
-            保存全部行动
+          <button
+            type="button"
+            className="ae-btn ae-btn--primary"
+            disabled={hasUnsyncedChanges && !ready}
+            title={hasUnsyncedChanges && !ready ? '连接未就绪，改动已暂存本地' : undefined}
+            onClick={handleSaveAndClose}
+          >
+            保存并关闭
           </button>
-          <button type="button" className="ae-btn" aria-label="关闭行动编辑器" onClick={onClose}>
-            ✕ 关闭
+          <button type="button" className="ae-btn" aria-label="保存并关闭行动编辑器" onClick={handleSaveAndClose}>
+            ✕
           </button>
         </div>
       </header>
@@ -1033,7 +1192,7 @@ export default function ActionEditorDialog({
           编辑流程
         </button>
         <button type="button" role="tab" aria-selected={mobileTab === 'preview'} className={mobileTab === 'preview' ? 'is-active' : ''} onClick={() => setMobileTab('preview')}>
-          规则预览与试跑
+          中文转译与模拟运行
         </button>
       </div>
 
@@ -1077,13 +1236,17 @@ export default function ActionEditorDialog({
                     <li key={action.id} className={`ae-action-item ${selectedId === action.id ? 'is-selected' : ''}`}>
                       <button type="button" className="ae-action-item__main" onClick={() => setSelectedId(action.id)}>
                         <span className="ae-action-item__name">{action.name}</span>
-                        <span className="ae-action-item__tags">
+                      </button>
+                      <div className="ae-action-item__meta">
+                        <span className="ae-action-item__tags" onClick={() => setSelectedId(action.id)}>
                           {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
                           {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
                         </span>
-                      </button>
-                      <div className="ae-action-item__ops">
-                        <button type="button" onClick={() => toggleEquip(action.id, false)}>移回草稿</button>
+                        <div className="ae-action-item__ops">
+                          <button type="button" onClick={() => toggleEquip(action.id, false)}>移回草稿</button>
+                          <button type="button" onClick={() => duplicateAction(action.id)}>复制</button>
+                          <button type="button" className="is-danger" onClick={() => deleteAction(action.id)}>删除</button>
+                        </div>
                       </div>
                     </li>
                   )
@@ -1109,22 +1272,24 @@ export default function ActionEditorDialog({
                     <li key={action.id} className={`ae-action-item ${selectedId === action.id ? 'is-selected' : ''}`}>
                       <button type="button" className="ae-action-item__main" onClick={() => setSelectedId(action.id)}>
                         <span className="ae-action-item__name">{action.name}</span>
-                        <span className="ae-action-item__tags">
+                      </button>
+                      <div className="ae-action-item__meta">
+                        <span className="ae-action-item__tags" onClick={() => setSelectedId(action.id)}>
                           {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
                           {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
                         </span>
-                      </button>
-                      <div className="ae-action-item__ops">
-                        <button
-                          type="button"
-                          disabled={equippedActions.length >= MAX_EQUIPPED}
-                          title={equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '装配到地图快捷栏'}
-                          onClick={() => toggleEquip(action.id, true)}
-                        >
-                          装配
-                        </button>
-                        <button type="button" onClick={() => duplicateAction(action.id)}>复制</button>
-                        <button type="button" className="is-danger" onClick={() => deleteAction(action.id)}>删除</button>
+                        <div className="ae-action-item__ops">
+                          <button
+                            type="button"
+                            disabled={equippedActions.length >= MAX_EQUIPPED}
+                            title={equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '装配到地图快捷栏'}
+                            onClick={() => toggleEquip(action.id, true)}
+                          >
+                            装配
+                          </button>
+                          <button type="button" onClick={() => duplicateAction(action.id)}>复制</button>
+                          <button type="button" className="is-danger" onClick={() => deleteAction(action.id)}>删除</button>
+                        </div>
                       </div>
                     </li>
                   )
@@ -1157,35 +1322,19 @@ export default function ActionEditorDialog({
                   <select
                     aria-label="行动射程"
                     value={selectedAction.range ?? ''}
-                    onChange={e => updateSelected(a => ({ ...a, range: (e.target.value || undefined) as ActionRange | undefined }))}
+                    onChange={e => {
+                      const nextRange = (e.target.value || undefined) as ActionRange | undefined
+                      updateSelected(a => ({
+                        ...a,
+                        range: nextRange,
+                        body: syncActionBlocksRange(a.body, a.range, nextRange, manualRangeBlocks),
+                      }))
+                    }}
                   >
                     <option value="">自动/未指定</option>
                     {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                 </label>
-                <div className="ae-field">
-                  <span>分区</span>
-                  <div className="ae-segmented" role="group" aria-label="行动分区">
-                    <button
-                      type="button"
-                      aria-pressed={!selectedAction.equipped}
-                      className={!selectedAction.equipped ? 'is-active' : ''}
-                      onClick={() => toggleEquip(selectedAction.id, false)}
-                    >
-                      草稿区
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={selectedAction.equipped}
-                      className={selectedAction.equipped ? 'is-active' : ''}
-                      disabled={!selectedAction.equipped && equippedActions.length >= MAX_EQUIPPED}
-                      title={!selectedAction.equipped && equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '移入装配区'}
-                      onClick={() => toggleEquip(selectedAction.id, true)}
-                    >
-                      装配区
-                    </button>
-                  </div>
-                </div>
               </div>
 
               <div className="ae-palette" aria-label="积木面板">
@@ -1196,7 +1345,7 @@ export default function ActionEditorDialog({
                         key={item.kind}
                         type="button"
                         className={`ae-palette-chip ae-palette-chip--${cat}`}
-                        onClick={() => updateSelected(a => ({ ...a, body: [...a.body, createDefaultBlock(item.kind)] }))}
+                        onClick={() => updateSelected(a => ({ ...a, body: [...a.body, createDefaultBlock(item.kind, a.range)] }))}
                       >
                         + {item.label}
                       </button>
@@ -1211,6 +1360,7 @@ export default function ActionEditorDialog({
                   depth={0}
                   character={character}
                   actionRange={selectedAction.range}
+                  onManualRangeEdit={markManualRange}
                   onChange={body => updateSelected(a => ({ ...a, body }))}
                 />
               </div>
@@ -1218,11 +1368,11 @@ export default function ActionEditorDialog({
           )}
         </section>
 
-        {/* 右侧栏：实时中文规则卡 + 模拟试跑 */}
-        <aside className="ae-right" aria-label="规则预览与模拟试跑">
+        {/* 右侧栏：中文转译 + 模拟运行 */}
+        <aside className="ae-right" aria-label="中文转译与模拟运行">
           <div className="ae-card">
             <div className="ae-card__head">
-              <h3>实时中文规则卡</h3>
+              <h3>中文转译</h3>
               {selectedAction && (
                 <span className={`ae-valid-pill ${validationError ? 'is-error' : 'is-ok'}`}>
                   {validationError ? '校验异常' : '格式有效'}
@@ -1249,7 +1399,7 @@ export default function ActionEditorDialog({
 
           <div className="ae-card">
             <div className="ae-card__head">
-              <h3>模拟试跑</h3>
+              <h3>模拟运行</h3>
             </div>
             <div className="ae-card__body ae-dryrun">
               <div className="ae-dryrun__inputs">
@@ -1274,7 +1424,10 @@ export default function ActionEditorDialog({
                       <input
                         type="checkbox"
                         checked={mockStatusIds.includes(p.statusId)}
-                        onChange={e => setMockStatusIds(prev => e.target.checked ? [...prev, p.statusId] : prev.filter(id => id !== p.statusId))}
+                        onChange={e => {
+                          setHasRunSim(false)
+                          setMockStatusIds(prev => e.target.checked ? [...prev, p.statusId] : prev.filter(id => id !== p.statusId))
+                        }}
                       />
                       <span>{p.label}</span>
                     </label>
@@ -1287,11 +1440,11 @@ export default function ActionEditorDialog({
                 disabled={!selectedAction || dryRunning}
                 onClick={() => void handleDryRun()}
               >
-                {dryRunning ? '试跑中…' : '▶ 试跑一次'}
+                {dryRunning ? '运行中…' : '▶ 模拟运行'}
               </button>
               {dryError && <p className="ae-error-box" role="alert">{dryError}</p>}
               {dryTrace && (
-                <ol className="ae-trace-list" aria-label="试跑结果步骤">
+                <ol className="ae-trace-list" aria-label="模拟运行步骤">
                   {dryTrace.length === 0 ? (
                     <li className="ae-muted">无执行步骤</li>
                   ) : dryTrace.map((step, idx) => (
@@ -1302,6 +1455,28 @@ export default function ActionEditorDialog({
                   ))}
                 </ol>
               )}
+              <ActionDryRunMap
+                action={selectedAction}
+                tokens={simTokens}
+                primaryTargetId={primaryTargetId}
+                activeEditTokenId={activeEditTokenId}
+                statuses={displayedSimStatuses}
+                onSelectToken={tokenId => {
+                  setActiveEditTokenId(tokenId)
+                  const picked = simTokens.find(t => t.id === tokenId)
+                  if (picked?.role === 'enemy') setPrimaryTargetId(tokenId)
+                }}
+                onMoveTokenToCell={(x, y) => {
+                  setSimTokens(prev => prev.map(t => (t.id === activeEditTokenId ? { ...t, x, y } : t)))
+                }}
+                onReset={() => {
+                  setSimTokens(createInitialSimTokens(character.name))
+                  setPrimaryTargetId('sim-enemy-1')
+                  setActiveEditTokenId('sim-enemy-1')
+                  setSimStatuses([])
+                  setHasRunSim(false)
+                }}
+              />
             </div>
           </div>
         </aside>

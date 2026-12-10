@@ -75,6 +75,36 @@ describe('player action contract', () => {
     expect(allLines.join('\n')).toContain('上次检定总值')
     expect(allLines.join('\n')).toContain('移除全部负面状态')
   })
+  it('validates area_around_target mode and renders Chinese summary with aoeRadius', () => {
+    const fireball = validateActionScript({
+      schemaVersion: 1,
+      id: 'fireball',
+      name: '火球术',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'enemy', range: 'far', aoeRadius: 'very_close' }],
+    })
+    expect(renderActionSummaryZh(fireball)[0]).toBe('选择目标及其邻近范围内的敌方目标（施法射程：远距离）')
+    const defaultAoe = validateActionScript({
+      schemaVersion: 1,
+      id: 'fireball-default',
+      name: '火球术默认',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'any', range: 'close' }],
+    })
+    expect(renderActionSummaryZh(defaultAoe)[0]).toBe('选择目标及其邻近范围内的任意目标（施法射程：近距离）')
+    expect(() => validateActionScript({
+      ...fireball,
+      body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'enemy', range: 'far', aoeRadius: 'very_far' }],
+    })).toThrow()
+    expect(() => validateActionScript({
+      ...fireball,
+      body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'enemy', range: 'far', aoeRadius: 'self' }],
+    })).toThrow()
+  })
   it('rejects invalid dice formulas and excessive nesting', () => {
     const preset = PLAYER_ACTION_PRESETS[0]
     expect(() => validateActionScript({...preset, body:[{kind:'deal_damage',id:'bad',formula:'process.exit()',damageType:'magic'}]})).toThrow()
