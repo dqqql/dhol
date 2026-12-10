@@ -709,13 +709,24 @@
 }
 .ae-bonus-row button:hover { background: #E6332A; color: white; }
 .ae-dynamic { min-width: 96px; }
-.ae-dynamic.is-dynamic { min-width: 210px; }
+.ae-dynamic.is-dynamic { min-width: 248px; }
 .ae-dynamic__control { display: flex; border: 1px solid #111; height: 30px; }
 .ae-dynamic__control input, .ae-dynamic__control select {
   min-width: 0;
   flex: 1;
   border: 0;
   height: 28px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ae-dynamic__control select.ae-dynamic__minimum {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  border-left: 1px solid #D0D0C8;
   padding: 2px 6px;
   font: inherit;
   font-size: 12px;
@@ -750,17 +761,6 @@
   font-weight: 800;
 }
 .ae-dynamic.is-dynamic .ae-dynamic__toggle, .ae-dynamic.is-dynamic .ae-dynamic__toggle:hover { background: #004BD6; color: white; }
-.ae-dynamic__control .ae-dynamic__minimum {
-  min-width: 36px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  text-align: center;
-  font-size: 10px;
-  font-weight: 800;
-}
 .ae-move-fields { display: grid; gap: 8px; }
 .ae-move-fields__secondary { border-top: 1px solid #D0D0C8; padding-top: 6px; }
 .ae-move-switch { display: inline-flex; gap: 0; }

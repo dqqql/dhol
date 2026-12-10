@@ -947,4 +947,51 @@ describe('ActionEditorDialog', () => {
     expect(traceText).not.toContain('基础 ')
     expect(traceText).not.toContain('半伤')
   })
+
+  it('switches DynamicIntInput floor between 至少 1, 至少 2, and 不设保底 via select dropdown', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const onSave = vi.fn()
+    const action: ActionScript = {
+      schemaVersion: 1,
+      id: 'dyn_floor',
+      name: '动态保底测试',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'modify_resource', id: 'mod', target: 'self', resource: 'indicator', indicatorName: '剑意', mode: 'add', amount: 1 },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[action]} room={room} ready onSave={onSave} onClose={() => undefined} />)
+    })
+
+    const toggleBtn = container.querySelector('button[aria-label="数量改为引用属性"]') as HTMLButtonElement
+    await act(async () => { toggleBtn.click() })
+
+    const floorSel = container.querySelector('select[aria-label="数量保底"]') as HTMLSelectElement
+    expect(floorSel).toBeTruthy()
+    expect(Array.from(floorSel.options).map(o => o.textContent)).toEqual(['至少 1', '至少 2', '不设保底'])
+    expect(floorSel.value).toBe('1')
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(floorSel, '2')
+      floorSel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('（至少 2）')
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(floorSel, '')
+      floorSel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('（至少')
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '保存并关闭') as HTMLButtonElement
+    await act(async () => { saveBtn.click() })
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const savedBlock = onSave.mock.calls[0][0][0].body[0]
+    expect(savedBlock.amount).toEqual({ kind: 'stat', stat: 'agility' })
+  })
 })

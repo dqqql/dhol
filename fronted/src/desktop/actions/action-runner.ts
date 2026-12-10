@@ -198,6 +198,43 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     }
     character.resources[resource] = track
   }
+  const applyCharacterIndicator = (
+    characterName: string,
+    indicatorName: string | undefined,
+    mode: 'heal' | 'mark' | 'add' | 'subtract',
+    amount: number,
+  ) => {
+    const targetName = indicatorName?.trim()
+    if (!targetName || amount <= 0) return
+    const character = room.characters.find(c => c.name === characterName)
+    if (!character) return
+    const indicators = character.resources.indicators ?? (character.resources.indicators = [])
+    const indicator = indicators.find(item => item.name === targetName)
+    const isAdd = mode === 'add' || mode === 'heal'
+    if (indicator) {
+      const delta = isAdd ? 1 : -1
+      const applied = isAdd ? Math.min(amount, 999 - indicator.value) : Math.min(amount, indicator.value)
+      for (let n = 0; n < applied; n++) {
+        submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id: indicator.id, delta })
+      }
+      indicator.value += delta * applied
+      if (indicator.value <= 0) {
+        const idx = indicators.indexOf(indicator)
+        if (idx >= 0) indicators.splice(idx, 1)
+      }
+      if (applied > 0) {
+        undo.push({ name: character.name, resource: `indicator:${indicator.name}`, delta: -delta * applied })
+      }
+      return
+    }
+    if (isAdd && indicators.length < 6) {
+      const id = crypto.randomUUID()
+      const createdValue = Math.min(999, amount)
+      submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id, indicatorName: targetName, value: createdValue })
+      indicators.push({ id, name: targetName, value: createdValue })
+      undo.push({ name: character.name, resource: `indicator:${targetName}`, delta: -createdValue })
+    }
+  }
   const condition = (c: ActionCondition, targetOverride?: ActionTarget): boolean => {
     if (c.kind === 'last_roll') return c.outcome === lastRoll.outcome || c.outcome === 'hit' && lastRoll.outcome === 'critical' || c.outcome === lastRoll.hopeOrFear
     if (c.kind === 'has_status') { const target = targetOverride ?? targets[0]; const key = c.target === 'self' ? toActorKey(options.actor) : target?.actor ? toActorKey(target.actor) : `pc:${target?.name ?? ''}`; const found = [...statuses, ...(target?.statuses ?? [])].some(s => s.actorKey === key && s.statusId === c.statusId); return c.negated ? !found : found }
@@ -410,7 +447,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             if (block.resource==='hp'||block.resource==='stress'||block.resource==='armor') applyTrack(actorName,block.resource,amount.value,marked)
             else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===actorName); if(character) for(let n=0;n<amount.value;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name:actorName,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name:actorName,resource:'hope',delta:-delta}) } }
             else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*amount.value; undo.push({name:'room',resource:'fear',delta:-delta*amount.value}) }
-            else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===actorName); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:character.name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*amount.value; undo.push({name:actorName,resource:`indicator:${indicator.name}`,delta:-delta*amount.value}) } }
+            else if (block.resource==='indicator') applyCharacterIndicator(actorName, block.indicatorName, block.mode, amount.value)
           } else {
             for (const target of targets) {
               const name = target.name
@@ -426,7 +463,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               else if (block.resource==='armor') applyTrack(name,block.resource,amount.value,marked)
               else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===name); if(character) for(let n=0;n<amount.value;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name,resource:'hope',delta:-delta}) } }
               else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*amount.value; undo.push({name:'room',resource:'fear',delta:-delta*amount.value}) }
-              else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===name); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:character.name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*amount.value; undo.push({name,resource:`indicator:${indicator.name}`,delta:-delta*amount.value}) } }
+              else if (block.resource==='indicator') applyCharacterIndicator(name, block.indicatorName, block.mode, amount.value)
             }
           }
           const enemySuffix = enemyNotes.length > 0 ? `：${enemyNotes.join('、')}` : ''

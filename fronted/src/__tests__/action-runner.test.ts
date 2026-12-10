@@ -437,4 +437,55 @@ describe('action runner', () => {
     expect(res.trace[0].text).toBe('将自身移向目标至近战')
     expect(res.trace[1].total).toBe(15)
   })
+  it('auto-creates missing indicators on add/heal for self and targets and exposes them to subsequent steps', async () => {
+    const state = room()
+    state.characters.push({ ...structuredClone(character), name: 'Ally', resources: { ...structuredClone(character.resources), indicators: [] } })
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'modify_resource' as const, id: 'add_self', target: 'self' as const, resource: 'indicator' as const, indicatorName: '剑意', mode: 'add' as const, amount: 2 },
+        {
+          kind: 'if_else' as const,
+          id: 'chk',
+          condition: { kind: 'resource_check' as const, target: 'self' as const, resource: 'indicator' as const, indicatorName: '剑意', op: 'gte' as const, value: 2 },
+          thenBlocks: [{ kind: 'broadcast_log' as const, id: 'ok', text: '剑意充足' }],
+        },
+        { kind: 'modify_resource' as const, id: 'heal_ally', target: 'targets' as const, resource: 'indicator' as const, indicatorName: '守护印记', mode: 'heal' as const, amount: 1 },
+        { kind: 'modify_resource' as const, id: 'sub_missing', target: 'self' as const, resource: 'indicator' as const, indicatorName: '不存在', mode: 'subtract' as const, amount: 1 },
+      ],
+    }
+    const dryRes = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: 'Ally', actor: { kind: 'character', name: 'Ally' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+    })
+    expect(dryRes.trace.some(s => s.text === '剑意充足')).toBe(true)
+    expect(dryRes.undo).toEqual(expect.arrayContaining([
+      { name: 'Hero', resource: 'indicator:剑意', delta: -2 },
+      { name: 'Ally', resource: 'indicator:守护印记', delta: -1 },
+    ]))
+
+    const submitted: Array<{ type: string; commands?: Array<{ type: string; name?: string; indicatorName?: string; value?: number }> }> = []
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: 'Ally', actor: { kind: 'character', name: 'Ally' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: {
+        submit(command) {
+          submitted.push(command as typeof submitted[number])
+          return 'id'
+        },
+      },
+    })
+    const batchCommands = submitted.flatMap(entry => entry.commands ?? [])
+    expect(batchCommands).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'character.addIndicator', name: 'Hero', indicatorName: '剑意', value: 2 }),
+      expect.objectContaining({ type: 'character.addIndicator', name: 'Ally', indicatorName: '守护印记', value: 1 }),
+    ]))
+    expect(batchCommands.some(c => c.indicatorName === '不存在')).toBe(false)
+  })
 })

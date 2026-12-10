@@ -92,7 +92,22 @@ function DynamicIntInput({label,value,onChange,character,min,max,positive=false}
         <select aria-label={`${label}引用属性`} value={value.stat} onChange={e=>onChange({...value,stat:e.target.value as DynamicStatRef})}>
           {DYNAMIC_STATS.map(stat=>{const v=currentDynamicStatValue(character,stat.value);return <option key={stat.value} value={stat.value}>{stat.label}{stat.value==='spellcast'&&character.spellcastTrait?`·${DYNAMIC_STATS.find(item=>item.value===character.spellcastTrait)?.label??''}`:''}（当前 {v>=0?'+':''}{v}）</option>})}
         </select>
-        <button type="button" className="ae-dynamic__minimum" onClick={()=>onChange({...value,min:value.min===1?2:value.min===2?undefined:1})}>{value.min===undefined?'不限':`≥${value.min}`}</button>
+        <select
+          aria-label={`${label}保底`}
+          className="ae-dynamic__minimum"
+          value={value.min === undefined ? '' : String(value.min)}
+          onChange={e => {
+            const nextMin = e.target.value === '' ? undefined : Number(e.target.value)
+            onChange({ ...value, min: nextMin })
+          }}
+        >
+          <option value="1">至少 1</option>
+          <option value="2">至少 2</option>
+          <option value="">不设保底</option>
+          {value.min !== undefined && value.min !== 1 && value.min !== 2 && (
+            <option value={String(value.min)}>至少 {value.min}</option>
+          )}
+        </select>
       </> : <input aria-label={label} type="number" min={min} max={max} value={value} onChange={e=>{const next=Math.max(min,Math.min(max,Number(e.target.value)||0));setLastFixed(next);onChange(next)}} />}
       <button type="button" className="ae-dynamic__toggle" aria-label={dynamic?`${label}改为固定数字`:`${label}改为引用属性`} onClick={()=>{if(dynamic)onChange(lastFixed);else{setLastFixed(value);onChange({kind:'stat',stat:'agility',...(positive?{min:1}:{})})}}}>{dynamic?'属':'数'}</button>
     </div>
