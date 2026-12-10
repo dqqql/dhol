@@ -767,13 +767,15 @@ describe('Room V2 workerd integration', () => {
     expect(removed?.status).toBe(200)
   })
   it('persists action packs and filtered statuses, rolls batches back, and resolves interactions once', async () => {
-    const { stub } = await createRoom('ACTION7')
+    const { stub } = await createRoom('BDG666')
     await runInDurableObject(stub, async (_, state) => {
       const db = new RoomV2Storage(state.storage)
       const sheet = { ruleSetId: 'daggerheart' as const, name: 'Hero', hope: 2, hp: [true, false], stress: [false], armorBoxes: [false], cards: [] }
       const resources = {hope:2,hopeMax:6,hp:[true,false],stress:[false],armor:[false]}
       db.saveCharacter('Hero',1,0,sheet,summaryFromSheet(sheet,resources,1,0),resources)
+      db.saveCharacterBindings({ Hero: 'player-b' })
       const commands = new RoomV2Commands(db, () => undefined)
+      await commands.mutate('player-a','甲',parseMutationCommand({type:'room.updateAutomation',protocolVersion:2,requestId:'enable-actions',patch:{enabled:true,actionEditor:true}}))
       await commands.mutate('player-b','乙',parseMutationCommand({type:'character.saveActions',protocolVersion:2,requestId:'save-actions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS}))
       expect(db.snapshot('player-b',[])?.room.characterActions?.Hero).toHaveLength(6)
       const status={id:'secret',actorKey:'pc:Hero',statusId:'hidden',label:'隐匿',polarity:'buff',stacks:1,visibility:'gm_only',expiresOn:'on_hp_cleared'}
@@ -797,6 +799,16 @@ describe('Room V2 workerd integration', () => {
       await expect(commands.mutate('player-b','乙',parseMutationCommand({type:'action.resolveInteraction',protocolVersion:2,requestId:'resolve-again',interactionId:'reaction',outcome:'fail'}))).rejects.toMatchObject({code:'INVALID_COMMAND'})
       await commands.mutate('player-a','甲',parseMutationCommand({type:'character.delete',protocolVersion:2,requestId:'delete-hero',name:'Hero',generation:1}))
       expect(db.snapshot('player-a',[])?.room.characterActions).toEqual({})
+    })
+  })
+  it('keeps ordinary rooms on the released modules and rejects action writes', async () => {
+    const { stub } = await createRoom('WRKBET')
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const commands = new RoomV2Commands(db, () => undefined)
+      const change = await commands.mutate('player-a', '甲', parseMutationCommand({ type: 'room.updateAutomation', protocolVersion: 2, requestId: 'gate', patch: { enabled: true, actionEditor: true, mapEnabled: false, enemyEnabled: false } }))
+      expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { actionEditor: false, mapEnabled: true, enemyEnabled: true } })
+      await expect(commands.mutate('player-a', '甲', parseMutationCommand({ type: 'status.remove', protocolVersion: 2, requestId: 'blocked', actorKey: 'pc:Hero', statusId: 'burning' }))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
     })
   })
 })

@@ -42,8 +42,9 @@ const PRESETS: Array<{ label: string; color: string }> = [
   { label: '全自动', color: '#0A0A0A' },
 ]
 
-export default function AutomationDialog({ automation, ready, onChange, onClose }: {
+export default function AutomationDialog({ automation, ready, onChange, onClose, betaRoom = false }: {
   automation: RoomAutomationSettings
+  betaRoom?: boolean
   ready: boolean
   onChange: (patch: RoomAutomationPatch) => void
   onClose: () => void
@@ -107,7 +108,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
             : <button key={preset.label} type="button" className={index === presetIndex ? 'is-active' : ''} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, color: index === presetIndex ? preset.color : undefined }} disabled={!ready} onClick={() => selectPreset(index)}>{preset.label}</button>)}</div>
         </div>
       </div>
-      <section className="automation-section" aria-labelledby="automation-base-title">
+      {betaRoom && <section className="automation-section" aria-labelledby="automation-base-title">
         <div className="automation-section__head">
           <h3 id="automation-base-title">00 / 基础桌面模块</h3>
         </div>
@@ -115,7 +116,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <div><strong>{option.title}</strong><p>{option.description}</p></div>
           {toggle(automation[option.key], () => onChange({ [option.key]: !automation[option.key] }), option.title)}
         </div>)}
-      </section>
+      </section>}
       <section className="automation-section" aria-labelledby="automation-dice-title">
         <div className="automation-section__head">
           <h3 id="automation-dice-title">01 / 主界面与二元骰</h3>
@@ -169,7 +170,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
         </div>
         {automation.enabled && automation.mapEnabled && automation.enemyEnabled && automation.enemyTokenStatus.enabled && resourceRows('enemyTokenStatus')}
       </section>
-      <section className="automation-section" aria-labelledby="automation-action-title">
+      {betaRoom && <section className="automation-section" aria-labelledby="automation-action-title">
         <div className="automation-section__head">
           <h3 id="automation-action-title">03 / 行动编辑器</h3>
           {toggle(allActionOptions, () => onChange(allActionOptions
@@ -184,7 +185,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           </div>
           {toggle(automation.actionEditor, () => onChange({ actionEditor: !automation.actionEditor }), '启用行动编辑器', !automation.enabled)}
         </div>
-      </section>
+      </section>}
     </div>
   </dialog>
 }

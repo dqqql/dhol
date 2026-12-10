@@ -1,4 +1,4 @@
-import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, isActionEditorBetaRoom, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -189,6 +189,8 @@ export class RoomV2Commands {
       const requestId = command.requestId
       const metaForGate = this.db.metaRow()
       const roomMetaForGate = metaForGate ? JSON.parse(metaForGate.room_json) as StoredMeta : null
+      const beta = isActionEditorBetaRoom(roomMetaForGate?.inviteCode)
+      if (!beta && ['character.saveActions', 'status.apply', 'status.remove', 'action.sendInteraction', 'action.resolveInteraction'].includes(command.type)) throw new CommandFailure('INVALID_COMMAND', '行动编辑器仅在灰度房间开放')
       if (command.type === 'room.appendLog') {
         const entry = { id: crypto.randomUUID(), text: command.text, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname, ...(command.tag ? { tag: command.tag } : {}) }
         return { event: { type: 'room.logAppended', requestId, seq, entry }, write: () => this.db.saveRoomLog(seq, entry) }
@@ -363,7 +365,7 @@ export class RoomV2Commands {
       if (command.type === 'room.updateAutomation') {
         if (!currentGmId() || actor !== currentGmId()) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可修改自动化设置')
         const previous = normalizeRoomAutomation(meta.automation_json ? JSON.parse(meta.automation_json) : null)
-        const automation = mergeRoomAutomation(previous, command.patch)
+        const automation = mergeRoomAutomation(previous, beta ? command.patch : { ...command.patch, actionEditor: false, mapEnabled: true, enemyEnabled: true })
         if (JSON.stringify(previous) === JSON.stringify(automation)) return { event: null, write: () => undefined }
         return { event: { type: 'room.automationChanged', requestId, seq, automation }, write: () => undefined }
       }
