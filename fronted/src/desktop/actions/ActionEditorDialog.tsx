@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent
 import {
   BUILTIN_STATUS_PRESETS,
   effectiveDamageScaleStat,
+  MAX_ACTION_PACK_BYTES,
   MAX_ACTIONS_PER_CHARACTER,
   MAX_DEPTH,
   PLAYER_ACTION_PRESETS,
@@ -25,6 +26,7 @@ import {
 } from '@dhgc/shared/desktop'
 import { resolveDynamicInt, runActionScript, type DryRunStep } from './action-runner'
 import ActionDryRunMap from './ActionDryRunMap'
+import { ActionGuideDialog } from './ActionGuideDialog'
 import {
   BLOCK_CATALOG,
   BLOCK_META_MAP,
@@ -1240,9 +1242,12 @@ export default function ActionEditorDialog({
   const [actions, setActions] = useState<ActionScript[]>(initialRecovery.actions)
   const [selectedId, setSelectedId] = useState<string | null>(() => initialRecovery.actions[0]?.id ?? null)
   const [presetOpen, setPresetOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [jsonModalOpen, setJsonModalOpen] = useState(false)
+  const [jsonModalMode, setJsonModalMode] = useState<'import' | 'export'>('import')
   const [jsonText, setJsonText] = useState('')
   const [jsonError, setJsonError] = useState('')
+  const [jsonCopied, setJsonCopied] = useState(false)
   const [saveMessage, setSaveMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
     initialRecovery.restored ? { kind: 'ok', text: '已自动恢复本地未同步草稿' } : null
   )
@@ -1724,24 +1729,58 @@ export default function ActionEditorDialog({
     }
   }
 
-  const openJsonModal = () => {
-    setJsonText(JSON.stringify(actions, null, 2))
+  const openJsonModal = (mode: 'import' | 'export') => {
+    setJsonModalMode(mode)
+    setJsonText(mode === 'export' ? JSON.stringify(actions, null, 2) : '')
     setJsonError('')
+    setJsonCopied(false)
     setJsonModalOpen(true)
   }
 
-  const handleImportJson = () => {
+  const handleImportJson = (mode: 'replace' | 'append') => {
     try {
       const parsed = JSON.parse(jsonText)
-      const validated = validateActionPackJson(parsed)
-      if (validated.filter(a => a.equipped).length > MAX_EQUIPPED) {
-        setJsonError(`装配区行动超过上限（最多 ${MAX_EQUIPPED} 个）`)
+      const incoming = Array.isArray(parsed)
+        ? validateActionPackJson(parsed)
+        : [validateActionScript(parsed)]
+      if (incoming.length === 0) {
+        setJsonError('JSON 中不包含任何行动')
         return
       }
-      setActions(validated)
-      setSelectedId(validated[0]?.id ?? null)
+      if (mode === 'replace') {
+        if (incoming.filter(a => a.equipped).length > MAX_EQUIPPED) {
+          setJsonError(`装配区行动超过上限（最多 ${MAX_EQUIPPED} 个）`)
+          return
+        }
+        setActions(incoming)
+        setSelectedId(incoming[0]?.id ?? null)
+        setJsonModalOpen(false)
+        setSaveMessage({ kind: 'ok', text: `已导入 ${incoming.length} 个行动（关闭时将自动保存同步）` })
+        return
+      }
+      if (actions.length + incoming.length > MAX_ACTIONS) {
+        setJsonError(`行动总数超过上限（最多 ${MAX_ACTIONS} 个）`)
+        return
+      }
+      const usedIds = new Set(actions.map(a => a.id))
+      const appended = incoming.map(item => {
+        let nextId = item.id
+        let suffix = 2
+        while (usedIds.has(nextId)) {
+          nextId = `${item.id}_${suffix++}`
+        }
+        usedIds.add(nextId)
+        return { ...item, id: nextId, equipped: false }
+      })
+      const nextActions = [...actions, ...appended]
+      if (new TextEncoder().encode(JSON.stringify(nextActions)).length > MAX_ACTION_PACK_BYTES) {
+        setJsonError('导入后总大小超过 128KB 上限')
+        return
+      }
+      setActions(nextActions)
+      setSelectedId(appended[0]?.id ?? selectedId)
       setJsonModalOpen(false)
-      setSaveMessage({ kind: 'ok', text: `已导入 ${validated.length} 个行动（关闭时将自动保存同步）` })
+      setSaveMessage({ kind: 'ok', text: `已追加 ${appended.length} 个行动到草稿区（关闭时将自动保存同步）` })
     } catch (err) {
       setJsonError(`JSON 校验失败：${err instanceof Error ? err.message : '格式无效'}`)
     }
@@ -1792,23 +1831,29 @@ export default function ActionEditorDialog({
         {/* 左侧栏：装配区 + 草稿区 */}
         <aside className="ae-sidebar">
           <div className="ae-sidebar__tools">
-            <button type="button" className="ae-btn ae-btn--primary" onClick={addBlank}>+ 空白行动</button>
-            <div className="ae-preset-wrap">
-              <button type="button" className="ae-btn" aria-expanded={presetOpen} onClick={() => setPresetOpen(o => !o)}>
-                从模板新建 ▾
-              </button>
-              {presetOpen && (
-                <div className="ae-preset-menu" role="menu" aria-label="行动预设模板">
-                  {PLAYER_ACTION_PRESETS.map(preset => (
-                    <button key={preset.id} type="button" role="menuitem" onClick={() => addFromPreset(preset)}>
-                      <strong>{preset.name}</strong>
-                      {preset.groupName && <small>{preset.groupName}</small>}
-                    </button>
-                  ))}
-                </div>
-              )}
+            <div className="ae-sidebar__tools-row ae-sidebar__tools-row--primary">
+              <button type="button" className="ae-btn ae-btn--primary" onClick={addBlank}>+ 空白行动</button>
+              <div className="ae-preset-wrap">
+                <button type="button" className="ae-btn" aria-expanded={presetOpen} onClick={() => setPresetOpen(o => !o)}>
+                  从模板新建 ▾
+                </button>
+                {presetOpen && (
+                  <div className="ae-preset-menu" role="menu" aria-label="行动预设模板">
+                    {PLAYER_ACTION_PRESETS.map(preset => (
+                      <button key={preset.id} type="button" role="menuitem" onClick={() => addFromPreset(preset)}>
+                        <strong>{preset.name}</strong>
+                        {preset.groupName && <small>{preset.groupName}</small>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-            <button type="button" className="ae-btn" onClick={openJsonModal}>导入 / 导出 JSON</button>
+            <div className="ae-sidebar__tools-row ae-sidebar__tools-row--secondary">
+              <button type="button" className="ae-btn ae-btn--tool" onClick={() => openJsonModal('import')}>导入 JSON</button>
+              <button type="button" className="ae-btn ae-btn--tool" onClick={() => openJsonModal('export')}>导出 JSON</button>
+              <button type="button" className="ae-btn ae-btn--tool ae-btn--guide" onClick={() => setGuideOpen(true)}>使用指南</button>
+            </div>
           </div>
 
           <section className="ae-zone" aria-label="装配区">
@@ -2045,34 +2090,52 @@ export default function ActionEditorDialog({
 
       {/* 导入 / 导出 JSON 覆层 */}
       {jsonModalOpen && (
-        <div className="ae-json-overlay" role="dialog" aria-modal="true" aria-label="导入或导出行动 JSON">
+        <div className="ae-json-overlay" role="dialog" aria-modal="true" aria-label={jsonModalMode === 'export' ? '导出行动 JSON' : '导入行动 JSON'}>
           <div className="ae-json-box">
             <div className="ae-json-box__head">
-              <h3>导入 / 导出行动 JSON</h3>
+              <h3>{jsonModalMode === 'export' ? '导出行动 JSON' : '导入行动 JSON'}</h3>
               <button type="button" className="ae-btn-sm" onClick={() => setJsonModalOpen(false)}>关闭</button>
             </div>
             <textarea
               className="ae-json-textarea"
               aria-label="行动包 JSON"
+              readOnly={jsonModalMode === 'export'}
+              placeholder={jsonModalMode === 'import' ? '请粘贴单条行动 JSON（{...}）或行动包 JSON 数组（[...]）' : undefined}
               value={jsonText}
-              onChange={e => { setJsonText(e.target.value); setJsonError('') }}
+              onChange={e => {
+                if (jsonModalMode === 'export') return
+                setJsonText(e.target.value)
+                setJsonError('')
+              }}
             />
             {jsonError && <p className="ae-error-box" role="alert">{jsonError}</p>}
             <div className="ae-json-box__actions">
-              <button
-                type="button"
-                className="ae-btn"
-                onClick={() => { void navigator.clipboard?.writeText(jsonText) }}
-              >
-                复制到剪贴板
-              </button>
-              <button type="button" className="ae-btn ae-btn--primary" onClick={handleImportJson}>
-                校验并导入覆盖
-              </button>
+              {jsonModalMode === 'export' ? (
+                <button
+                  type="button"
+                  className="ae-btn ae-btn--primary"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(jsonText).then(() => setJsonCopied(true)).catch(() => undefined)
+                  }}
+                >
+                  {jsonCopied ? '已复制到剪贴板' : '复制到剪贴板'}
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="ae-btn" onClick={() => handleImportJson('append')}>
+                    追加到草稿区
+                  </button>
+                  <button type="button" className="ae-btn ae-btn--primary" onClick={() => handleImportJson('replace')}>
+                    校验并导入覆盖
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
       )}
+
+      {guideOpen && <ActionGuideDialog onClose={() => setGuideOpen(false)} />}
     </dialog>
   )
 }

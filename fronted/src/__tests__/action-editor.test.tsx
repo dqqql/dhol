@@ -11,7 +11,12 @@ import {
   moveBlockInTree,
   ROOT_CONTAINER_TARGET,
 } from '../desktop/actions/action-editor-helpers'
-import type { ActionBlock, ActionScript } from '@dhgc/shared/desktop'
+import { validateActionScript, type ActionBlock, type ActionScript } from '@dhgc/shared/desktop'
+import {
+  GUIDE_AI_EXAMPLE_AOE_SPELL,
+  GUIDE_AI_EXAMPLE_DASH_STRIKE,
+  GUIDE_AI_PROMPT,
+} from '../desktop/actions/action-guide-content'
 
 describe('ActionEditorDialog', () => {
   let container: HTMLDivElement
@@ -899,8 +904,8 @@ describe('ActionEditorDialog', () => {
       root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={onSave} onClose={() => undefined} />)
     })
 
-    const importExportBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('导入 / 导出 JSON')) as HTMLButtonElement
-    await act(async () => { importExportBtn.click() })
+    const importBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '导入 JSON') as HTMLButtonElement
+    await act(async () => { importBtn.click() })
     const textarea = container.querySelector('textarea[aria-label="行动包 JSON"]') as HTMLTextAreaElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, JSON.stringify(pack37))
@@ -993,5 +998,105 @@ describe('ActionEditorDialog', () => {
     expect(onSave).toHaveBeenCalledTimes(1)
     const savedBlock = onSave.mock.calls[0][0][0].body[0]
     expect(savedBlock.amount).toEqual({ kind: 'stat', stat: 'agility' })
+  })
+
+  it('lays out sidebar tools in two rows, appends single AI JSON to drafts, and opens read-only guide dialog with TOC and clipboard prompt', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    // Sidebar two-row layout check
+    const toolRows = container.querySelectorAll('.ae-sidebar__tools-row')
+    expect(toolRows).toHaveLength(2)
+    expect(Array.from(toolRows[0].querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['+ 空白行动', '从模板新建 ▾'])
+    expect(Array.from(toolRows[1].querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['导入 JSON', '导出 JSON', '使用指南'])
+
+    // Open read-only guide dialog
+    const guideBtn = Array.from(toolRows[1].querySelectorAll('button')).find(b => b.textContent?.trim() === '使用指南') as HTMLButtonElement
+    await act(async () => { guideBtn.click() })
+
+    const guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
+    expect(guideDialog).toBeTruthy()
+    expect(guideDialog.hasAttribute('open')).toBe(true)
+    expect(guideDialog.textContent).toContain('内置文档 · 只读')
+    expect(guideDialog.textContent).toContain('第一章：新手使用指南')
+    expect(guideDialog.textContent).toContain('第二章：AI 帮写提示词（复制即用）')
+    // Read-only: no save button and no textarea/input inside guide dialog
+    expect(Array.from(guideDialog.querySelectorAll('button')).some(b => b.textContent?.trim() === '保存')).toBe(false)
+    expect(guideDialog.querySelectorAll('textarea, input')).toHaveLength(0)
+
+    // TOC items and smooth jump
+    const tocItems = Array.from(guideDialog.querySelectorAll('.ae-guide-toc__item')) as HTMLButtonElement[]
+    expect(tocItems.map(item => item.textContent?.trim())).toEqual([
+      '第一章：新手使用指南',
+      '1.1 快速上手',
+      '1.2 13 种积木速查',
+      '1.3 试跑、指示物联动与导入导出',
+      '第二章：AI 帮写提示词（复制即用）',
+      '2.1 使用步骤',
+      '2.2 完整系统提示词',
+    ])
+    const sec22 = guideDialog.querySelector('#guide-2-2') as HTMLElement
+    const scrollIntoViewMock = vi.fn()
+    sec22.scrollIntoView = scrollIntoViewMock
+    const toc22 = tocItems.find(item => item.textContent?.trim() === '2.2 完整系统提示词')!
+    await act(async () => { toc22.click() })
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1)
+    expect(toc22.classList.contains('is-active')).toBe(true)
+
+    // Copy AI prompt button
+    const copyPromptBtn = Array.from(guideDialog.querySelectorAll('button')).find(b => b.textContent?.trim() === '一键复制提示词') as HTMLButtonElement
+    await act(async () => { copyPromptBtn.click() })
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith(GUIDE_AI_PROMPT)
+    expect(guideDialog.textContent).toContain('已复制到剪贴板')
+
+    // Latest DSL keywords and valid embedded JSON examples
+    expect(GUIDE_AI_PROMPT).toContain('schemaVersion')
+    expect(GUIDE_AI_PROMPT).toContain('MAX_DEPTH = 3')
+    expect(GUIDE_AI_PROMPT).toContain('MAX_BLOCKS = 60')
+    expect(GUIDE_AI_PROMPT).toContain('area_around_target')
+    expect(GUIDE_AI_PROMPT).toContain('aoeRadius')
+    expect(GUIDE_AI_PROMPT).toContain('scaleByStat')
+    expect(GUIDE_AI_PROMPT).toContain('conditionalBonuses')
+    expect(GUIDE_AI_PROMPT).toContain('distanceMode')
+    expect(GUIDE_AI_PROMPT).toContain('skippable')
+    expect(GUIDE_AI_PROMPT).toContain('not_full')
+    expect(GUIDE_AI_PROMPT).toContain('vulnerable')
+    expect(GUIDE_AI_PROMPT).toContain('restrained')
+    expect(GUIDE_AI_PROMPT).toContain('hidden')
+    expect(() => validateActionScript(GUIDE_AI_EXAMPLE_AOE_SPELL)).not.toThrow()
+    expect(() => validateActionScript(GUIDE_AI_EXAMPLE_DASH_STRIKE)).not.toThrow()
+
+    // Fallback message when clipboard API fails
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    await act(async () => { copyPromptBtn.click() })
+    expect(guideDialog.textContent).toContain('请按 Ctrl+C 手动全选复制下方提示词')
+
+    // Close guide dialog and verify appending single AI example JSON to drafts works
+    const closeGuideBtn = Array.from(guideDialog.querySelectorAll('.notes-dialog__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
+    await act(async () => { closeGuideBtn.click() })
+    expect(container.querySelector('.ae-guide-dialog')).toBeNull()
+
+    const importBtn = Array.from(toolRows[1].querySelectorAll('button')).find(b => b.textContent?.trim() === '导入 JSON') as HTMLButtonElement
+    await act(async () => { importBtn.click() })
+    const textarea = container.querySelector('textarea[aria-label="行动包 JSON"]') as HTMLTextAreaElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, JSON.stringify(GUIDE_AI_EXAMPLE_AOE_SPELL))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      textarea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const appendBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '追加到草稿区') as HTMLButtonElement
+    await act(async () => { appendBtn.click() })
+    expect(container.textContent).toContain('草稿区 (1)')
+    expect(container.textContent).toContain('星陨震爆')
   })
 })
