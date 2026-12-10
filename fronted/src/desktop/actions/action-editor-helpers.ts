@@ -360,35 +360,11 @@ export interface DryRunMapPreview {
 }
 
 function findPreviewSelectBlock(blocks: ActionBlock[]): Extract<ActionBlock, { kind: 'select_targets' }> | null {
-  for (const block of blocks) {
-    if (block.kind === 'select_targets') return block
-    if (block.kind === 'if_else') {
-      const nested = findPreviewSelectBlock(block.thenBlocks) ?? (block.elseBlocks ? findPreviewSelectBlock(block.elseBlocks) : null)
-      if (nested) return nested
-    } else if (block.kind === 'prompt_choice') {
-      for (const opt of block.options) {
-        const nested = findPreviewSelectBlock(opt.blocks)
-        if (nested) return nested
-      }
-    }
-  }
-  return null
+  return blocks.find((block): block is Extract<ActionBlock, { kind: 'select_targets' }> => block.kind === 'select_targets') ?? null
 }
 
 function findPreviewAreaMoveBlock(blocks: ActionBlock[]): Extract<ActionBlock, { kind: 'move_token'; target: 'area' }> | null {
-  for (const block of blocks) {
-    if (block.kind === 'move_token' && block.target === 'area') return block
-    if (block.kind === 'if_else') {
-      const nested = findPreviewAreaMoveBlock(block.thenBlocks) ?? (block.elseBlocks ? findPreviewAreaMoveBlock(block.elseBlocks) : null)
-      if (nested) return nested
-    } else if (block.kind === 'prompt_choice') {
-      for (const opt of block.options) {
-        const nested = findPreviewAreaMoveBlock(opt.blocks)
-        if (nested) return nested
-      }
-    }
-  }
-  return null
+  return blocks.find((block): block is Extract<ActionBlock, { kind: 'move_token'; target: 'area' }> => block.kind === 'move_token' && block.target === 'area') ?? null
 }
 
 function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 'all'): boolean {

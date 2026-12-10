@@ -146,7 +146,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const trait = block.trait === 'primary_weapon' ? actor?.primaryWeaponTrait : block.trait === 'secondary_weapon' ? actor?.secondaryWeaponTrait : block.trait === 'spellcast' ? actor?.spellcastTrait : block.trait
           const traitBonus=number(trait ? actor?.attributes[trait as keyof typeof actor.attributes] : null)
           const total=a+b+bonus+traitBonus+(block.modifier ?? 0)
-          const difficulty=block.difficulty === 'target_defense' ? targets[0]?.defense ?? 0 : block.difficulty ?? 0
+          const difficulty=block.difficulty === 'target_defense' ? (targets[0]?.defense ?? options.mockTarget?.defense ?? 0) : block.difficulty ?? 0
           lastRoll={total,outcome:a===b?'critical':total>=difficulty?'hit':'miss',critical:a===b,hopeOrFear:a===b?'critical':a>b?'hope':'fear'}
           step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
           const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+(block.modifier ?? 0),dice:[]}})
@@ -216,8 +216,22 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character')))
               .sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
             : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is typeof source => !!token)
+          const tokenHasPreventMovement = (token: MapToken): boolean => {
+            const keys = new Set<string>()
+            if (token.binding?.kind === 'character') keys.add(`pc:${token.binding.characterName}`)
+            else if (token.binding?.kind === 'enemy') keys.add(`enemy:${token.binding.enemyId}`)
+            else {
+              keys.add(`enemy:${token.id}`)
+              keys.add(`enemy:unbound:${token.id}`)
+            }
+            const matchedTarget = targets.find(t => t.actor?.tokenId === token.id)
+            if (matchedTarget?.actor) keys.add(toActorKey(matchedTarget.actor))
+            const pool = matchedTarget?.statuses?.length ? [...statuses, ...matchedTarget.statuses] : statuses
+            return pool.some(s => keys.has(s.actorKey) && s.effects?.some(e => e.kind === 'prevent_movement'))
+          }
           for(const token of moving) {
             if(token.id === source.id) continue
+            if(tokenHasPreventMovement(token)) continue
             const dx=token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2
             const dy=token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2
             const dist=Math.hypot(dx,dy)

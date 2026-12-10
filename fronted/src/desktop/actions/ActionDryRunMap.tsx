@@ -1,6 +1,35 @@
+import { memo, useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { ActionScript, ActorStatus } from '@dhgc/shared/desktop'
-import { statusBadgeVisual } from '../map/TokenStatusBadges'
+import { statusBadgeVisual, type BadgeVisual } from '../map/TokenStatusBadges'
 import { computeDryRunPreview, DRY_RUN_GRID_SIZE, type SimToken } from './action-editor-helpers'
+
+const DRAG_THRESHOLD_PX = 4
+
+const DRY_RUN_GRID_CELLS = Array.from({ length: DRY_RUN_GRID_SIZE * DRY_RUN_GRID_SIZE }, (_, idx) => {
+  const cx = idx % DRY_RUN_GRID_SIZE
+  const cy = Math.floor(idx / DRY_RUN_GRID_SIZE)
+  return { cx, cy, key: `${cx}-${cy}` }
+})
+
+const DryRunGridCells = memo(function DryRunGridCells() {
+  return (
+    <g>
+      {DRY_RUN_GRID_CELLS.map(cell => (
+        <rect
+          key={cell.key}
+          x={cell.cx}
+          y={cell.cy}
+          width={1}
+          height={1}
+          fill="transparent"
+          stroke="#D0D0C8"
+          strokeWidth={0.03}
+          data-grid-cell={`${cell.cx},${cell.cy}`}
+        />
+      ))}
+    </g>
+  )
+})
 
 function actorKeyForSimToken(token: SimToken): string {
   if (token.binding?.kind === 'character') return `pc:${token.binding.characterName}`
@@ -8,26 +37,141 @@ function actorKeyForSimToken(token: SimToken): string {
   return `enemy:${token.id}`
 }
 
-export default function ActionDryRunMap({
+function clampGridCoord(value: number): number {
+  return Math.max(0, Math.min(DRY_RUN_GRID_SIZE - 1, value))
+}
+
+interface DragSession {
+  tokenId: string
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  originX: number
+  originY: number
+  dragged: boolean
+}
+
+interface DragVisual {
+  tokenId: string
+  x: number
+  y: number
+  cellX: number
+  cellY: number
+}
+
+const ActionDryRunMap = memo(function ActionDryRunMap({
   action,
   tokens,
   primaryTargetId,
-  activeEditTokenId,
   statuses,
   onSelectToken,
-  onMoveTokenToCell,
+  onMoveToken,
   onReset,
 }: {
   action: ActionScript | null
   tokens: SimToken[]
   primaryTargetId: string
-  activeEditTokenId: string
   statuses: ActorStatus[]
   onSelectToken: (tokenId: string) => void
-  onMoveTokenToCell: (x: number, y: number) => void
+  onMoveToken: (tokenId: string, x: number, y: number) => void
   onReset: () => void
 }) {
-  const preview = computeDryRunPreview(action, tokens, primaryTargetId)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const dragRef = useRef<DragSession | null>(null)
+  const [dragVisual, setDragVisual] = useState<DragVisual | null>(null)
+
+  const preview = useMemo(
+    () => computeDryRunPreview(action, tokens, primaryTargetId),
+    [action, tokens, primaryTargetId]
+  )
+
+  const badgesByTokenId = useMemo(() => {
+    const map = new Map<string, BadgeVisual[]>()
+    for (const token of tokens) {
+      const key = actorKeyForSimToken(token)
+      const list = statuses.filter(s => s.actorKey === key).slice(0, 3).map(statusBadgeVisual)
+      if (list.length > 0) map.set(token.id, list)
+    }
+    return map
+  }, [tokens, statuses])
+
+  const pointToGrid = useCallback((clientX: number, clientY: number) => {
+    const svg = svgRef.current
+    if (!svg) return null
+    const rect = svg.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const gx = ((clientX - rect.left) / rect.width) * DRY_RUN_GRID_SIZE
+    const gy = ((clientY - rect.top) / rect.height) * DRY_RUN_GRID_SIZE
+    return {
+      x: clampGridCoord(gx - 0.5),
+      y: clampGridCoord(gy - 0.5),
+      cellX: clampGridCoord(Math.floor(gx)),
+      cellY: clampGridCoord(Math.floor(gy)),
+    }
+  }, [])
+
+  const handleTokenPointerDown = useCallback((token: SimToken, event: ReactPointerEvent<SVGGElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    event.stopPropagation()
+    dragRef.current = {
+      tokenId: token.id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      originX: token.x,
+      originY: token.y,
+      dragged: false,
+    }
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    } catch { /* ignore unsupported capture in test environments */ }
+  }, [])
+
+  const handleSvgPointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+    const session = dragRef.current
+    if (!session || session.pointerId !== event.pointerId) return
+    const dist = Math.hypot(event.clientX - session.startClientX, event.clientY - session.startClientY)
+    if (!session.dragged && dist < DRAG_THRESHOLD_PX) return
+    session.dragged = true
+    const pos = pointToGrid(event.clientX, event.clientY)
+    if (pos) {
+      setDragVisual({
+        tokenId: session.tokenId,
+        x: pos.x,
+        y: pos.y,
+        cellX: pos.cellX,
+        cellY: pos.cellY,
+      })
+    }
+  }, [pointToGrid])
+
+  const finishDrag = useCallback((event: ReactPointerEvent<SVGSVGElement>, cancelled: boolean) => {
+    const session = dragRef.current
+    if (!session || session.pointerId !== event.pointerId) return
+    dragRef.current = null
+    setDragVisual(null)
+    if (cancelled) return
+
+    if (session.dragged) {
+      const pos = pointToGrid(event.clientX, event.clientY)
+      if (!pos) return
+      const occupied = tokens.some(t => t.id !== session.tokenId && t.x === pos.cellX && t.y === pos.cellY)
+      if (!occupied && (pos.cellX !== session.originX || pos.cellY !== session.originY)) {
+        onMoveToken(session.tokenId, pos.cellX, pos.cellY)
+      }
+      return
+    }
+
+    const clickedToken = tokens.find(t => t.id === session.tokenId)
+    if (clickedToken && clickedToken.role !== 'caster') {
+      onSelectToken(clickedToken.id)
+    }
+  }, [onMoveToken, onSelectToken, pointToGrid, tokens])
+
+  const dragTargetOccupied = useMemo(() => {
+    if (!dragVisual) return false
+    return tokens.some(t => t.id !== dragVisual.tokenId && t.x === dragVisual.cellX && t.y === dragVisual.cellY)
+  }, [dragVisual, tokens])
 
   return (
     <div className="ae-minimap" aria-label="战术小地图预览">
@@ -39,10 +183,14 @@ export default function ActionDryRunMap({
       </div>
       <div className="ae-minimap__board-wrap">
         <svg
+          ref={svgRef}
           className="ae-minimap__svg"
           viewBox={`0 0 ${DRY_RUN_GRID_SIZE} ${DRY_RUN_GRID_SIZE}`}
           role="img"
           aria-label="模拟运行 7×7 战术网格"
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={e => finishDrag(e, false)}
+          onPointerCancel={e => finishDrag(e, true)}
         >
           <defs>
             <clipPath id="ae-minimap-clip">
@@ -51,29 +199,21 @@ export default function ActionDryRunMap({
           </defs>
           <rect width={DRY_RUN_GRID_SIZE} height={DRY_RUN_GRID_SIZE} fill="#FAF9F6" />
 
-          {Array.from({ length: DRY_RUN_GRID_SIZE * DRY_RUN_GRID_SIZE }, (_, idx) => {
-            const cx = idx % DRY_RUN_GRID_SIZE
-            const cy = Math.floor(idx / DRY_RUN_GRID_SIZE)
-            const occupant = tokens.find(t => t.x === cx && t.y === cy)
-            const isTargetCell = occupant ? preview.selectedTokenIds.has(occupant.id) : false
-            return (
-              <rect
-                key={`${cx}-${cy}`}
-                x={cx}
-                y={cy}
-                width={1}
-                height={1}
-                fill={isTargetCell ? 'rgba(230, 51, 42, 0.14)' : 'transparent'}
-                stroke="#D0D0C8"
-                strokeWidth={0.03}
-                className={occupant ? undefined : 'ae-minimap__cell'}
-                data-grid-cell={`${cx},${cy}`}
-                onClick={() => {
-                  if (!occupant) onMoveTokenToCell(cx, cy)
-                }}
-              />
-            )
-          })}
+          <DryRunGridCells />
+
+          {dragVisual && (
+            <rect
+              x={dragVisual.cellX + 0.04}
+              y={dragVisual.cellY + 0.04}
+              width={0.92}
+              height={0.92}
+              fill={dragTargetOccupied ? 'rgba(230, 51, 42, 0.12)' : 'rgba(0, 75, 214, 0.1)'}
+              stroke={dragTargetOccupied ? '#E6332A' : '#004BD6'}
+              strokeWidth={0.05}
+              strokeDasharray="0.12 0.08"
+              pointerEvents="none"
+            />
+          )}
 
           <g clipPath="url(#ae-minimap-clip)" pointerEvents="none">
             {preview.castRing && (
@@ -102,50 +242,36 @@ export default function ActionDryRunMap({
           </g>
 
           {tokens.map(token => {
-            const isSelectedTarget = preview.selectedTokenIds.has(token.id)
-            const isPrimary = token.id === primaryTargetId
-            const isActiveEdit = token.id === activeEditTokenId
-            const key = actorKeyForSimToken(token)
-            const tokenStatuses = statuses.filter(s => s.actorKey === key)
-            const visibleBadges = tokenStatuses.slice(0, 3).map(statusBadgeVisual)
+            const isSelected = token.role !== 'caster' && token.id === primaryTargetId
+            const isDragging = dragVisual?.tokenId === token.id
+            const renderX = isDragging ? dragVisual.x : token.x
+            const renderY = isDragging ? dragVisual.y : token.y
+            const visibleBadges = badgesByTokenId.get(token.id)
 
             return (
               <g
                 key={token.id}
-                className={`ae-minimap__token ${token.role !== 'caster' ? 'is-clickable' : ''}`}
+                className={`ae-minimap__token ${token.role !== 'caster' ? 'is-clickable' : ''} ${isDragging ? 'is-dragging' : ''}`}
                 data-sim-token={token.id}
                 data-cell={`${token.x},${token.y}`}
-                data-selected-target={isSelectedTarget ? 'true' : undefined}
+                data-selected-target={isSelected ? 'true' : undefined}
                 style={{
-                  transform: `translate(${token.x}px, ${token.y}px)`,
-                  transition: 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+                  transform: `translate(${renderX}px, ${renderY}px)`,
+                  transition: isDragging ? 'none' : 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
-                onClick={() => {
-                  if (token.role !== 'caster') onSelectToken(token.id)
-                }}
+                onPointerDown={e => handleTokenPointerDown(token, e)}
               >
                 <title>{token.name}</title>
-                {isSelectedTarget && (
+                {isSelected && (
                   <rect
                     x={0.05}
                     y={0.05}
                     width={0.9}
                     height={0.9}
+                    rx={0.16}
                     fill="none"
-                    stroke={isPrimary ? '#E6332A' : '#004BD6'}
-                    strokeWidth={0.07}
-                  />
-                )}
-                {isActiveEdit && !isSelectedTarget && (
-                  <rect
-                    x={0.06}
-                    y={0.06}
-                    width={0.88}
-                    height={0.88}
-                    fill="none"
-                    stroke="#111111"
-                    strokeWidth={0.04}
-                    strokeDasharray="0.12 0.08"
+                    stroke="#E6332A"
+                    strokeWidth={0.08}
                   />
                 )}
                 <rect
@@ -153,9 +279,8 @@ export default function ActionDryRunMap({
                   y={0.14}
                   width={0.72}
                   height={0.72}
+                  rx={0.14}
                   fill={token.labelColor}
-                  stroke="#111111"
-                  strokeWidth={0.04}
                 />
                 <text
                   x={0.5}
@@ -167,7 +292,7 @@ export default function ActionDryRunMap({
                 >
                   {token.shortLabel}
                 </text>
-                {visibleBadges.map((badge, index) => {
+                {visibleBadges?.map((badge, index) => {
                   const bx = 0.72 - index * 0.24
                   return (
                     <g key={badge.id} data-sim-badge={badge.glyph}>
@@ -205,8 +330,10 @@ export default function ActionDryRunMap({
         <span><i style={{ background: '#004BD6' }} />施法者</span>
         <span><i style={{ background: '#E6332A' }} />敌人</span>
         <span><i style={{ background: '#15803D' }} />友方</span>
-        <span className="ae-minimap__hint">点击敌人设主目标 · 点空格移位</span>
+        <span className="ae-minimap__hint">点击角色选中目标，拖动可自由调整站位</span>
       </div>
     </div>
   )
-}
+})
+
+export default ActionDryRunMap

@@ -108,6 +108,8 @@ describe('ActionEditorDialog', () => {
     expect(container.textContent).not.toContain('结算模式')
     expect(Array.from(container.querySelectorAll('option')).some(o => o.value === 'very_far')).toBe(false)
     expect(Array.from(container.querySelectorAll('option')).find(o => o.value === 'target_defense')?.textContent).toBe('目标难度')
+    const headerRangeSelect = container.querySelector('select[aria-label="行动射程"]') as HTMLSelectElement
+    expect(Array.from(headerRangeSelect.options).find(o => o.value === '')?.textContent).toBe('不定')
 
     // Live Chinese translation renders immediately without English DSL tokens
     expect(container.textContent).toContain('中文转译')
@@ -171,42 +173,62 @@ describe('ActionEditorDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('auto-saves drafts to localStorage, skips network save when unchanged, restores uncommitted draft, and clears after save', async () => {
-    const room = createRoomV2Fixture()
-    const character = room.characters[0]
-    const draftKey = `dhol-action-draft-${room.inviteCode}-${encodeURIComponent(character.name)}`
-    const onSave = vi.fn()
-    const onClose = vi.fn()
+  it('debounces localStorage draft saves by 300ms, skips writes on selection switch, flushes on close, restores uncommitted draft, and clears after save', async () => {
+    vi.useFakeTimers()
+    try {
+      const room = createRoomV2Fixture()
+      const character = room.characters[0]
+      const draftKey = `dhol-action-draft-${room.inviteCode}-${encodeURIComponent(character.name)}`
+      const onSave = vi.fn()
+      const onClose = vi.fn()
+      const initialTwo: ActionScript[] = [
+        { schemaVersion: 1, id: 'a1', name: '行动一', scope: 'character', equipped: false, range: 'melee', trigger: { kind: 'on_manual_cast' }, body: [] },
+        { schemaVersion: 1, id: 'a2', name: '行动二', scope: 'character', equipped: false, range: 'close', trigger: { kind: 'on_manual_cast' }, body: [] },
+      ]
 
-    await act(async () => {
-      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={onSave} onClose={onClose} />)
-    })
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
 
-    // Closing unchanged does not call onSave
-    const closeBtn = container.querySelector('button[aria-label="保存并关闭行动编辑器"]') as HTMLButtonElement
-    await act(async () => { closeBtn.click() })
-    expect(onSave).not.toHaveBeenCalled()
-    expect(onClose).toHaveBeenCalledTimes(1)
-    expect(localStorage.getItem(draftKey)).toBeNull()
+      await act(async () => {
+        root.render(<ActionEditorDialog character={character} initialActions={initialTwo} room={room} ready onSave={onSave} onClose={onClose} />)
+      })
 
-    // Add a blank action -> auto-saved in localStorage
-    const addBlankBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('空白行动'))!
-    await act(async () => { addBlankBtn.click() })
-    expect(localStorage.getItem(draftKey)).toBeTruthy()
+      // Switching selected action must not trigger localStorage.setItem
+      setItemSpy.mockClear()
+      const secondCardBtn = Array.from(container.querySelectorAll('.ae-action-item__main')).find(b => b.textContent?.includes('行动二')) as HTMLButtonElement
+      await act(async () => { secondCardBtn.click() })
+      await act(async () => { vi.advanceTimersByTime(400) })
+      expect(setItemSpy).not.toHaveBeenCalled()
 
-    // Re-mount dialog simulating reopen without having saved online
-    await act(async () => root.render(<div />))
-    await act(async () => {
-      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={onSave} onClose={onClose} />)
-    })
-    expect(container.textContent).toContain('已自动恢复本地未同步草稿')
-    expect(container.textContent).toContain('新行动')
+      // Closing unchanged does not call onSave
+      const closeBtn = container.querySelector('button[aria-label="保存并关闭行动编辑器"]') as HTMLButtonElement
+      await act(async () => { closeBtn.click() })
+      expect(onSave).not.toHaveBeenCalled()
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem(draftKey)).toBeNull()
 
-    // Click 保存并关闭 -> sends onSave and clears localStorage draft
-    const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '保存并关闭')!
-    await act(async () => { saveBtn.click() })
-    expect(onSave).toHaveBeenCalledTimes(1)
-    expect(localStorage.getItem(draftKey)).toBeNull()
+      // Add a blank action -> debounced 300ms before writing localStorage
+      const addBlankBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('空白行动'))!
+      await act(async () => { addBlankBtn.click() })
+      expect(localStorage.getItem(draftKey)).toBeNull()
+      await act(async () => { vi.advanceTimersByTime(310) })
+      expect(localStorage.getItem(draftKey)).toBeTruthy()
+
+      // Re-mount dialog simulating reopen without having saved online
+      await act(async () => root.render(<div />))
+      await act(async () => {
+        root.render(<ActionEditorDialog character={character} initialActions={initialTwo} room={room} ready onSave={onSave} onClose={onClose} />)
+      })
+      expect(container.textContent).toContain('已自动恢复本地未同步草稿')
+      expect(container.textContent).toContain('新行动')
+
+      // Click 保存并关闭 -> sends onSave and clears localStorage draft
+      const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '保存并关闭')!
+      await act(async () => { saveBtn.click() })
+      expect(onSave).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem(draftKey)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('supports area_around_target mode, header range sync, and minimap movement/status simulation', async () => {
@@ -260,5 +282,94 @@ describe('ActionEditorDialog', () => {
     await act(async () => { resetBtn.click() })
     expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-cell')).toBe('4,3')
     expect(container.querySelector('[data-sim-token="sim-enemy-1"] [data-sim-badge="束"]')).toBeNull()
+  })
+
+  it('does not move minimap enemies when if_else(hit) misses during dry-run (e.g. 护身爆发)', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const blast: ActionScript = {
+      schemaVersion: 1,
+      id: 'preservation-blast',
+      name: '护身爆发',
+      scope: 'character',
+      equipped: true,
+      range: 'melee',
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'select_targets', id: 'sel', mode: 'area_around_self', faction: 'enemy', range: 'melee' },
+        { kind: 'roll_action_check', id: 'roll', trait: 'spellcast', advantage: 'normal', difficulty: 'target_defense' },
+        {
+          kind: 'if_else',
+          id: 'ifhit',
+          condition: { kind: 'last_roll', outcome: 'hit' },
+          thenBlocks: [
+            { kind: 'move_token', id: 'push', target: 'area', direction: 'knockback', range: 'far', faction: 'enemy' },
+            { kind: 'deal_damage', id: 'dmg', formula: '1d8+3', damageType: 'magic' },
+          ],
+        },
+      ],
+    }
+
+    // Force dual-12 roll to be non-critical miss (a=2, b=3 -> total 5 < 12)
+    let call = 0
+    const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => (call++ % 2 === 0 ? 0.1 : 0.2))
+    try {
+      await act(async () => {
+        root.render(<ActionEditorDialog character={character} initialActions={[blast]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+      })
+
+      const dryRunBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 模拟运行'))!
+      await act(async () => { dryRunBtn.click() })
+
+      const traceText = container.querySelector('.ae-trace-list')?.textContent ?? ''
+      expect(traceText).toContain('未命中')
+      expect(traceText).toContain('不满足')
+      expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-cell')).toBe('4,3')
+      expect(container.querySelector('[data-sim-token="sim-enemy-2"]')?.getAttribute('data-cell')).toBe('5,2')
+    } finally {
+      randomSpy.mockRestore()
+    }
+  })
+
+  it('supports pointer click selection and drag-to-move on the 7x7 dry-run minimap', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    expect(container.textContent).toContain('点击角色选中目标，拖动可自由调整站位')
+
+    const svg = container.querySelector('.ae-minimap__svg') as SVGSVGElement
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 280,
+      height: 280,
+      right: 280,
+      bottom: 280,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    const enemy2 = container.querySelector('[data-sim-token="sim-enemy-2"]')!
+    // Click (< 4px movement) selects sim-enemy-2 with red border
+    await act(async () => {
+      enemy2.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, button: 0, clientX: 220, clientY: 100 }))
+      svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, button: 0, clientX: 221, clientY: 101 }))
+    })
+    expect(container.querySelector('[data-sim-token="sim-enemy-2"]')?.getAttribute('data-selected-target')).toBe('true')
+    expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-selected-target')).toBeNull()
+
+    // Drag (>= 4px movement) moves sim-enemy-1 from (4,3) to (1,1) without changing selection away from sim-enemy-2
+    const enemy1 = container.querySelector('[data-sim-token="sim-enemy-1"]')!
+    await act(async () => {
+      enemy1.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 2, button: 0, clientX: 180, clientY: 140 }))
+      svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 60, clientY: 60 }))
+      svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, button: 0, clientX: 60, clientY: 60 }))
+    })
+    expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-cell')).toBe('1,1')
+    expect(container.querySelector('[data-sim-token="sim-enemy-2"]')?.getAttribute('data-selected-target')).toBe('true')
   })
 })

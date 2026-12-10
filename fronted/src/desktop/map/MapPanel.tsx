@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { BUILTIN_STATUS_PRESETS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorKey, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
-import { actionCostBadge, actionPrimaryRange, RANGE_LABELS, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
+import { actionCostBadge, actionPrimaryRange, actionRangeRadius, RANGE_LABELS, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
 import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
@@ -1427,8 +1427,7 @@ export default function MapPanel({
               if (selectBlock && selectBlock.mode !== 'self') {
                 let preselected: string[] = []
                 if (selectBlock.mode === 'area_around_self') {
-                  const rIdx = RANGE_TO_INDEX[selectBlock.range] ?? 0
-                  const radius = rIdx > 0 ? MAP_RANGES[rIdx - 1].radius : 3
+                  const radius = actionRangeRadius(selectBlock.range)
                   preselected = [...projected.tokens.values()]
                     .filter(t => t.id !== sourceToken.id && tokenTouchesRange(sourceToken, radius, t))
                     .filter(t => selectBlock.faction === 'any' || (selectBlock.faction === 'enemy' ? t.binding?.kind === 'enemy' : t.binding?.kind === 'character'))

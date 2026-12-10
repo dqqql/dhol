@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BUILTIN_STATUS_PRESETS,
   MAX_DEPTH,
@@ -48,9 +48,15 @@ import './action-editor.css'
 
 const MAX_EQUIPPED = 6
 const MAX_ACTIONS = 24
+const DRAFT_SAVE_DEBOUNCE_MS = 300
+const EMPTY_STATUSES: ActorStatus[] = []
+const PALETTE_GROUPS = (['blue', 'red', 'yellow', 'slate'] as const).map(cat => ({
+  cat,
+  items: BLOCK_CATALOG.filter(item => item.category === cat),
+}))
+const INLINE_PICKER_LEAF = BLOCK_CATALOG.filter(item => item.kind !== 'if_else' && item.kind !== 'prompt_choice')
 
-function actionDraftStorageKey(room: RoomV2Model, characterName: string): string {
-  const roomCode = room.inviteCode || room.roomId
+function actionDraftStorageKey(roomCode: string, characterName: string): string {
   return `dhol-action-draft-${roomCode}-${encodeURIComponent(characterName)}`
 }
 
@@ -89,7 +95,7 @@ function extractWeaponFormula(raw: string | null | undefined): string | null {
   return match[2] && match[3] ? `${diceOrNum}${match[2]}${match[3]}` : diceOrNum
 }
 
-function BlockListEditor({
+const BlockListEditor = memo(function BlockListEditor({
   blocks,
   depth,
   character,
@@ -189,7 +195,7 @@ function BlockListEditor({
           </button>
           {pickerOpen && (
             <div className="ae-inline-picker">
-              {BLOCK_CATALOG.filter(item => depth < MAX_DEPTH || (item.kind !== 'if_else' && item.kind !== 'prompt_choice')).map(item => (
+              {(depth < MAX_DEPTH ? BLOCK_CATALOG : INLINE_PICKER_LEAF).map(item => (
                 <button
                   key={item.kind}
                   type="button"
@@ -205,7 +211,99 @@ function BlockListEditor({
       )}
     </div>
   )
-}
+})
+
+const ActionSidebarCard = memo(function ActionSidebarCard({
+  action,
+  isSelected,
+  equipped,
+  equipDisabled,
+  equipDisabledTitle,
+  onSelect,
+  onToggleEquip,
+  onDuplicate,
+  onDelete,
+}: {
+  action: ActionScript
+  isSelected: boolean
+  equipped: boolean
+  equipDisabled: boolean
+  equipDisabledTitle?: string
+  onSelect: (id: string) => void
+  onToggleEquip: (id: string, nextEquipped: boolean) => void
+  onDuplicate: (id: string) => void
+  onDelete: (id: string) => void
+}) {
+  const range = actionPrimaryRange(action)
+  return (
+    <li className={`ae-action-item ${isSelected ? 'is-selected' : ''}`}>
+      <button type="button" className="ae-action-item__main" onClick={() => onSelect(action.id)}>
+        <span className="ae-action-item__name">{action.name}</span>
+      </button>
+      <div className="ae-action-item__meta">
+        <span className="ae-action-item__tags" onClick={() => onSelect(action.id)}>
+          {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
+          {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
+        </span>
+        <div className="ae-action-item__ops">
+          {equipped ? (
+            <button type="button" onClick={() => onToggleEquip(action.id, false)}>移回草稿</button>
+          ) : (
+            <button
+              type="button"
+              disabled={equipDisabled}
+              title={equipDisabledTitle}
+              onClick={() => onToggleEquip(action.id, true)}
+            >
+              装配
+            </button>
+          )}
+          <button type="button" onClick={() => onDuplicate(action.id)}>复制</button>
+          <button type="button" className="is-danger" onClick={() => onDelete(action.id)}>删除</button>
+        </div>
+      </div>
+    </li>
+  )
+})
+
+const ActionSummaryCard = memo(function ActionSummaryCard({
+  hasSelectedAction,
+  validationError,
+  summaryLines,
+}: {
+  hasSelectedAction: boolean
+  validationError: string | null
+  summaryLines: string[]
+}) {
+  return (
+    <div className="ae-card">
+      <div className="ae-card__head">
+        <h3>中文转译</h3>
+        {hasSelectedAction && (
+          <span className={`ae-valid-pill ${validationError ? 'is-error' : 'is-ok'}`}>
+            {validationError ? '校验异常' : '格式有效'}
+          </span>
+        )}
+      </div>
+      <div className="ae-card__body">
+        {!hasSelectedAction ? (
+          <p className="ae-muted">未选择行动</p>
+        ) : (
+          <>
+            {validationError && <p className="ae-error-box" role="alert">{validationError}</p>}
+            {summaryLines.length === 0 ? (
+              <p className="ae-muted">当前行动尚未添加积木步骤。</p>
+            ) : (
+              <ol className="ae-summary-list">
+                {summaryLines.map((line, idx) => <li key={idx}>{line}</li>)}
+              </ol>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+})
 
 function ConditionEditor({
   condition,
@@ -897,7 +995,8 @@ export default function ActionEditorDialog({
     return () => { if (node?.open) node.close() }
   }, [])
 
-  const draftKey = useMemo(() => actionDraftStorageKey(room, character.name), [room, character.name])
+  const roomCode = room.inviteCode || room.roomId
+  const draftKey = useMemo(() => actionDraftStorageKey(roomCode, character.name), [roomCode, character.name])
   const initialSerialized = useMemo(() => JSON.stringify(initialActions), [initialActions])
   const [initialRecovery] = useState(() => {
     const local = loadLocalActionDraft(draftKey)
@@ -920,15 +1019,66 @@ export default function ActionEditorDialog({
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
   const [manualRangeBlocks, setManualRangeBlocks] = useState<Set<string>>(() => new Set())
 
+  const latestActionsRef = useRef(actions)
+  const selectedIdRef = useRef(selectedId)
+  const draftKeyRef = useRef(draftKey)
+  const initialSerializedRef = useRef(initialSerialized)
+  const lastSyncedActionsRef = useRef<ActionScript[]>(initialRecovery.actions)
+  const draftTimerRef = useRef<number | null>(null)
+  const hasPendingDraftWriteRef = useRef(false)
+  const skipUnmountFlushRef = useRef(false)
+  const equippedCountRef = useRef(0)
+
   useEffect(() => {
+    latestActionsRef.current = actions
+    selectedIdRef.current = selectedId
+    draftKeyRef.current = draftKey
+    initialSerializedRef.current = initialSerialized
+  }, [actions, selectedId, draftKey, initialSerialized])
+
+  const clearDraftTimer = useCallback(() => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
+  }, [])
+
+  const writeDraftNow = useCallback((targetActions: ActionScript[], key: string, baselineSerialized: string) => {
     try {
-      if (JSON.stringify(actions) === initialSerialized) {
-        localStorage.removeItem(draftKey)
+      if (JSON.stringify(targetActions) === baselineSerialized) {
+        localStorage.removeItem(key)
       } else {
-        localStorage.setItem(draftKey, JSON.stringify({ actions, updatedAt: Date.now() }))
+        localStorage.setItem(key, JSON.stringify({ actions: targetActions, updatedAt: Date.now() }))
       }
     } catch { /* storage may be unavailable */ }
-  }, [actions, draftKey, initialSerialized])
+  }, [])
+
+  const flushDraftNow = useCallback(() => {
+    if (!hasPendingDraftWriteRef.current) return
+    clearDraftTimer()
+    hasPendingDraftWriteRef.current = false
+    writeDraftNow(latestActionsRef.current, draftKeyRef.current, initialSerializedRef.current)
+  }, [clearDraftTimer, writeDraftNow])
+
+  useEffect(() => {
+    if (actions === lastSyncedActionsRef.current) return
+    lastSyncedActionsRef.current = actions
+    hasPendingDraftWriteRef.current = true
+    clearDraftTimer()
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null
+      hasPendingDraftWriteRef.current = false
+      writeDraftNow(latestActionsRef.current, draftKeyRef.current, initialSerializedRef.current)
+    }, DRAFT_SAVE_DEBOUNCE_MS)
+  }, [actions, clearDraftTimer, writeDraftNow])
+
+  useEffect(() => () => {
+    clearDraftTimer()
+    if (!skipUnmountFlushRef.current && hasPendingDraftWriteRef.current) {
+      hasPendingDraftWriteRef.current = false
+      writeDraftNow(latestActionsRef.current, draftKeyRef.current, initialSerializedRef.current)
+    }
+  }, [clearDraftTimer, writeDraftNow])
 
   // Dry-run mock target & 7x7 minimap state
   const [mockDefense, setMockDefense] = useState(12)
@@ -940,28 +1090,40 @@ export default function ActionEditorDialog({
   const [dryRunning, setDryRunning] = useState(false)
   const [simTokens, setSimTokens] = useState<SimToken[]>(() => createInitialSimTokens(character.name))
   const [primaryTargetId, setPrimaryTargetId] = useState('sim-enemy-1')
-  const [activeEditTokenId, setActiveEditTokenId] = useState('sim-enemy-1')
   const [simStatuses, setSimStatuses] = useState<ActorStatus[]>([])
   const [hasRunSim, setHasRunSim] = useState(false)
 
-  const markManualRange = (blockId: string) => {
+  const markManualRange = useCallback((blockId: string) => {
     setManualRangeBlocks(prev => {
       if (prev.has(blockId)) return prev
       const next = new Set(prev)
       next.add(blockId)
       return next
     })
-  }
+  }, [])
 
   const equippedActions = useMemo(() => actions.filter(a => a.equipped), [actions])
   const draftActions = useMemo(() => actions.filter(a => !a.equipped), [actions])
   const selectedAction = useMemo(() => actions.find(a => a.id === selectedId) ?? null, [actions, selectedId])
 
-  const updateSelected = (updater: (current: ActionScript) => ActionScript) => {
-    if (!selectedId) return
-    setActions(prev => prev.map(a => (a.id === selectedId ? updater(a) : a)))
+  useEffect(() => {
+    equippedCountRef.current = equippedActions.length
+  }, [equippedActions.length])
+
+  const updateSelected = useCallback((updater: (current: ActionScript) => ActionScript) => {
+    const id = selectedIdRef.current
+    if (!id) return
+    setActions(prev => prev.map(a => (a.id === id ? updater(a) : a)))
     setSaveMessage(null)
-  }
+  }, [])
+
+  const handleBodyChange = useCallback((body: ActionBlock[]) => {
+    updateSelected(a => ({ ...a, body }))
+  }, [updateSelected])
+
+  const handleSelectAction = useCallback((id: string) => {
+    setSelectedId(id)
+  }, [])
 
   const addBlank = () => {
     if (actions.length >= MAX_ACTIONS) {
@@ -986,37 +1148,38 @@ export default function ActionEditorDialog({
     setSaveMessage(null)
   }
 
-  const toggleEquip = (id: string, nextEquipped: boolean) => {
-    if (nextEquipped && equippedActions.length >= MAX_EQUIPPED) {
+  const toggleEquip = useCallback((id: string, nextEquipped: boolean) => {
+    if (nextEquipped && equippedCountRef.current >= MAX_EQUIPPED) {
       setSaveMessage({ kind: 'error', text: `装配区最多可装配 ${MAX_EQUIPPED} 个行动` })
       return
     }
     setActions(prev => prev.map(a => (a.id === id ? { ...a, equipped: nextEquipped } : a)))
     setSaveMessage(null)
-  }
+  }, [])
 
-  const duplicateAction = (id: string) => {
-    if (actions.length >= MAX_ACTIONS) {
+  const duplicateAction = useCallback((id: string) => {
+    const currentActions = latestActionsRef.current
+    if (currentActions.length >= MAX_ACTIONS) {
       setSaveMessage({ kind: 'error', text: `最多只能保存 ${MAX_ACTIONS} 个行动` })
       return
     }
-    const target = actions.find(a => a.id === id)
+    const target = currentActions.find(a => a.id === id)
     if (!target) return
     const copy = instantiatePreset(target, false)
     copy.name = `${target.name} 副本`.slice(0, 48)
     setActions(prev => [...prev, copy])
     setSelectedId(copy.id)
     setSaveMessage(null)
-  }
+  }, [])
 
-  const deleteAction = (id: string) => {
+  const deleteAction = useCallback((id: string) => {
     setActions(prev => {
       const next = prev.filter(a => a.id !== id)
-      if (selectedId === id) setSelectedId(next[0]?.id ?? null)
+      if (selectedIdRef.current === id) setSelectedId(next[0]?.id ?? null)
       return next
     })
     setSaveMessage(null)
-  }
+  }, [])
 
   const validationError = useMemo(() => {
     if (!selectedAction) return null
@@ -1040,11 +1203,15 @@ export default function ActionEditorDialog({
 
   const handleSaveAndClose = () => {
     if (!hasUnsyncedChanges) {
+      clearDraftTimer()
+      hasPendingDraftWriteRef.current = false
+      skipUnmountFlushRef.current = true
       try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
       onClose()
       return
     }
     if (!ready) {
+      flushDraftNow()
       onClose()
       return
     }
@@ -1055,6 +1222,9 @@ export default function ActionEditorDialog({
         return
       }
       onSave(validated)
+      clearDraftTimer()
+      hasPendingDraftWriteRef.current = false
+      skipUnmountFlushRef.current = true
       try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
       onClose()
     } catch (err) {
@@ -1063,6 +1233,7 @@ export default function ActionEditorDialog({
   }
 
   const mockTargetStatuses = useMemo<ActorStatus[]>(() => {
+    if (mockStatusIds.length === 0) return EMPTY_STATUSES
     const primary = simTokens.find(t => t.id === primaryTargetId)
     const actorKey = primary?.binding?.kind === 'character'
       ? (`pc:${primary.binding.characterName}` as const)
@@ -1086,6 +1257,21 @@ export default function ActionEditorDialog({
 
   const displayedSimStatuses = hasRunSim ? simStatuses : mockTargetStatuses
 
+  const handleSelectSimToken = useCallback((tokenId: string) => {
+    setPrimaryTargetId(prev => (prev === tokenId ? '' : tokenId))
+  }, [])
+
+  const handleMoveSimToken = useCallback((tokenId: string, x: number, y: number) => {
+    setSimTokens(prev => prev.map(t => (t.id === tokenId ? { ...t, x, y } : t)))
+  }, [])
+
+  const handleResetSim = useCallback(() => {
+    setSimTokens(createInitialSimTokens(character.name))
+    setPrimaryTargetId('sim-enemy-1')
+    setSimStatuses(EMPTY_STATUSES)
+    setHasRunSim(false)
+  }, [character.name])
+
   const handleDryRun = async () => {
     if (!selectedAction) return
     setDryRunning(true)
@@ -1100,7 +1286,6 @@ export default function ActionEditorDialog({
         defense: mockDefense,
         thresholdMajor: mockMajor,
         thresholdSevere: mockSevere,
-        statuses: token.id === primaryTargetId ? mockTargetStatuses : [],
       }))
       const simRoom: RoomV2Model = {
         ...room,
@@ -1113,6 +1298,7 @@ export default function ActionEditorDialog({
         actor: { kind: 'character', name: character.name, generation: character.generation, tokenId: 'sim-caster' },
         room: simRoom,
         targets: simTargets,
+        mockTarget: { name: '模拟目标', defense: mockDefense, thresholdMajor: mockMajor, thresholdSevere: mockSevere },
         mapSize: DRY_RUN_GRID_SIZE,
       })
       setDryTrace(result.trace)
@@ -1230,27 +1416,19 @@ export default function ActionEditorDialog({
               <div className="ae-zone__empty">暂未装配行动</div>
             ) : (
               <ul className="ae-action-list">
-                {equippedActions.map(action => {
-                  const range = actionPrimaryRange(action)
-                  return (
-                    <li key={action.id} className={`ae-action-item ${selectedId === action.id ? 'is-selected' : ''}`}>
-                      <button type="button" className="ae-action-item__main" onClick={() => setSelectedId(action.id)}>
-                        <span className="ae-action-item__name">{action.name}</span>
-                      </button>
-                      <div className="ae-action-item__meta">
-                        <span className="ae-action-item__tags" onClick={() => setSelectedId(action.id)}>
-                          {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
-                          {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
-                        </span>
-                        <div className="ae-action-item__ops">
-                          <button type="button" onClick={() => toggleEquip(action.id, false)}>移回草稿</button>
-                          <button type="button" onClick={() => duplicateAction(action.id)}>复制</button>
-                          <button type="button" className="is-danger" onClick={() => deleteAction(action.id)}>删除</button>
-                        </div>
-                      </div>
-                    </li>
-                  )
-                })}
+                {equippedActions.map(action => (
+                  <ActionSidebarCard
+                    key={action.id}
+                    action={action}
+                    isSelected={selectedId === action.id}
+                    equipped={true}
+                    equipDisabled={false}
+                    onSelect={handleSelectAction}
+                    onToggleEquip={toggleEquip}
+                    onDuplicate={duplicateAction}
+                    onDelete={deleteAction}
+                  />
+                ))}
               </ul>
             )}
           </section>
@@ -1266,34 +1444,20 @@ export default function ActionEditorDialog({
               <div className="ae-zone__empty">草稿区为空</div>
             ) : (
               <ul className="ae-action-list">
-                {draftActions.map(action => {
-                  const range = actionPrimaryRange(action)
-                  return (
-                    <li key={action.id} className={`ae-action-item ${selectedId === action.id ? 'is-selected' : ''}`}>
-                      <button type="button" className="ae-action-item__main" onClick={() => setSelectedId(action.id)}>
-                        <span className="ae-action-item__name">{action.name}</span>
-                      </button>
-                      <div className="ae-action-item__meta">
-                        <span className="ae-action-item__tags" onClick={() => setSelectedId(action.id)}>
-                          {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
-                          {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
-                        </span>
-                        <div className="ae-action-item__ops">
-                          <button
-                            type="button"
-                            disabled={equippedActions.length >= MAX_EQUIPPED}
-                            title={equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '装配到地图快捷栏'}
-                            onClick={() => toggleEquip(action.id, true)}
-                          >
-                            装配
-                          </button>
-                          <button type="button" onClick={() => duplicateAction(action.id)}>复制</button>
-                          <button type="button" className="is-danger" onClick={() => deleteAction(action.id)}>删除</button>
-                        </div>
-                      </div>
-                    </li>
-                  )
-                })}
+                {draftActions.map(action => (
+                  <ActionSidebarCard
+                    key={action.id}
+                    action={action}
+                    isSelected={selectedId === action.id}
+                    equipped={false}
+                    equipDisabled={equippedActions.length >= MAX_EQUIPPED}
+                    equipDisabledTitle={equippedActions.length >= MAX_EQUIPPED ? `装配区已满（最多 ${MAX_EQUIPPED} 个）` : '装配到地图快捷栏'}
+                    onSelect={handleSelectAction}
+                    onToggleEquip={toggleEquip}
+                    onDuplicate={duplicateAction}
+                    onDelete={deleteAction}
+                  />
+                ))}
               </ul>
             )}
           </section>
@@ -1331,16 +1495,16 @@ export default function ActionEditorDialog({
                       }))
                     }}
                   >
-                    <option value="">自动/未指定</option>
+                    <option value="">不定</option>
                     {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                 </label>
               </div>
 
               <div className="ae-palette" aria-label="积木面板">
-                {(['blue', 'red', 'yellow', 'slate'] as const).map(cat => (
+                {PALETTE_GROUPS.map(({ cat, items }) => (
                   <div key={cat} className="ae-palette__group">
-                    {BLOCK_CATALOG.filter(item => item.category === cat).map(item => (
+                    {items.map(item => (
                       <button
                         key={item.kind}
                         type="button"
@@ -1361,7 +1525,7 @@ export default function ActionEditorDialog({
                   character={character}
                   actionRange={selectedAction.range}
                   onManualRangeEdit={markManualRange}
-                  onChange={body => updateSelected(a => ({ ...a, body }))}
+                  onChange={handleBodyChange}
                 />
               </div>
             </>
@@ -1370,32 +1534,11 @@ export default function ActionEditorDialog({
 
         {/* 右侧栏：中文转译 + 模拟运行 */}
         <aside className="ae-right" aria-label="中文转译与模拟运行">
-          <div className="ae-card">
-            <div className="ae-card__head">
-              <h3>中文转译</h3>
-              {selectedAction && (
-                <span className={`ae-valid-pill ${validationError ? 'is-error' : 'is-ok'}`}>
-                  {validationError ? '校验异常' : '格式有效'}
-                </span>
-              )}
-            </div>
-            <div className="ae-card__body">
-              {!selectedAction ? (
-                <p className="ae-muted">未选择行动</p>
-              ) : (
-                <>
-                  {validationError && <p className="ae-error-box" role="alert">{validationError}</p>}
-                  {summaryLines.length === 0 ? (
-                    <p className="ae-muted">当前行动尚未添加积木步骤。</p>
-                  ) : (
-                    <ol className="ae-summary-list">
-                      {summaryLines.map((line, idx) => <li key={idx}>{line}</li>)}
-                    </ol>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+          <ActionSummaryCard
+            hasSelectedAction={Boolean(selectedAction)}
+            validationError={validationError}
+            summaryLines={summaryLines}
+          />
 
           <div className="ae-card">
             <div className="ae-card__head">
@@ -1459,23 +1602,10 @@ export default function ActionEditorDialog({
                 action={selectedAction}
                 tokens={simTokens}
                 primaryTargetId={primaryTargetId}
-                activeEditTokenId={activeEditTokenId}
                 statuses={displayedSimStatuses}
-                onSelectToken={tokenId => {
-                  setActiveEditTokenId(tokenId)
-                  const picked = simTokens.find(t => t.id === tokenId)
-                  if (picked?.role === 'enemy') setPrimaryTargetId(tokenId)
-                }}
-                onMoveTokenToCell={(x, y) => {
-                  setSimTokens(prev => prev.map(t => (t.id === activeEditTokenId ? { ...t, x, y } : t)))
-                }}
-                onReset={() => {
-                  setSimTokens(createInitialSimTokens(character.name))
-                  setPrimaryTargetId('sim-enemy-1')
-                  setActiveEditTokenId('sim-enemy-1')
-                  setSimStatuses([])
-                  setHasRunSim(false)
-                }}
+                onSelectToken={handleSelectSimToken}
+                onMoveToken={handleMoveSimToken}
+                onReset={handleResetSim}
               />
             </div>
           </div>

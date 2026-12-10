@@ -135,4 +135,104 @@ describe('action runner', () => {
     expect(result.mapTokens?.find(t => t.id === 'e1')?.x).toBe(5)
     expect(result.mapTokens?.find(t => t.id === 'e2')?.x).toBe(6)
   })
+  it('does not trigger move_token inside if_else(hit) when roll_action_check misses in dry_run or live', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '木桩敌1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '木桩敌1' } },
+      ],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      name: '护身爆发',
+      body: [
+        { kind: 'select_targets' as const, id: 'sel', mode: 'area_around_self' as const, faction: 'enemy' as const, range: 'melee' as const },
+        { kind: 'roll_action_check' as const, id: 'roll', trait: 'spellcast' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+        {
+          kind: 'if_else' as const,
+          id: 'ifhit',
+          condition: { kind: 'last_roll' as const, outcome: 'hit' as const },
+          thenBlocks: [
+            { kind: 'move_token' as const, id: 'push', target: 'area' as const, direction: 'knockback' as const, range: 'far' as const, faction: 'enemy' as const },
+            { kind: 'deal_damage' as const, id: 'dmg', formula: '1d8+3', damageType: 'magic' as const },
+          ],
+        },
+      ],
+    }
+    const rolls = [2, 3]
+    let rollIdx = 0
+    const dryResult = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: '木桩敌1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 14, thresholdMajor: 7, thresholdSevere: 14 }],
+      roll: () => rolls[rollIdx++ % rolls.length],
+      mapSize: 7,
+    })
+    expect(dryResult.trace.some(s => s.kind === 'move_token')).toBe(false)
+    expect(dryResult.mapTokens?.find(t => t.id === 'e1')).toMatchObject({ x: 4, y: 3 })
+
+    const liveMoves: unknown[] = []
+    rollIdx = 0
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      targets: [{ name: '木桩敌1', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e1' }, defense: 14, thresholdMajor: 7, thresholdSevere: 14 }],
+      roll: () => rolls[rollIdx++ % rolls.length],
+      sync: {
+        submit(command) {
+          const batch = command as { commands?: Array<{ type: string }> }
+          liveMoves.push(...(batch.commands ?? []).filter(c => c.type === 'map.token.update'))
+          return 'req'
+        },
+      },
+    })
+    expect(liveMoves).toHaveLength(0)
+  })
+  it('blocks move_token for tokens with prevent_movement status in both dry_run and live', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e1', image: 'golem', name: '木桩敌1', labelColor: '#E6332A', x: 4, y: 3, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '木桩敌1' } },
+      ],
+      strokes: [],
+    }
+    state.statuses = [
+      { id: 'rest-1', actorKey: 'enemy:e1', statusId: 'restrained', label: '束缚', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'prevent_movement' }] },
+    ]
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'move_token' as const, id: 'push', target: 'area' as const, direction: 'knockback' as const, range: 'close' as const, faction: 'enemy' as const }],
+    }
+    const dryResult = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      mapSize: 7,
+    })
+    expect(dryResult.mapTokens?.find(t => t.id === 'e1')).toMatchObject({ x: 4, y: 3 })
+
+    const liveMoves: unknown[] = []
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero', tokenId: 'self' },
+      room: state,
+      sync: {
+        submit(command) {
+          const batch = command as { commands?: Array<{ type: string }> }
+          liveMoves.push(...(batch.commands ?? []).filter(c => c.type === 'map.token.update'))
+          return 'req'
+        },
+      },
+    })
+    expect(liveMoves).toHaveLength(0)
+  })
 })
