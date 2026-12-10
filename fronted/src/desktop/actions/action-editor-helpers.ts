@@ -1,5 +1,6 @@
 import {
   BUILTIN_STATUS_PRESETS,
+  MAX_DEPTH,
   type ActionBlock,
   type ActionCondition,
   type ActionRange,
@@ -239,6 +240,300 @@ export function cloneBlockDeep(block: ActionBlock): ActionBlock {
     return b
   }
   return reid(copy)
+}
+
+export type BlockContainerTarget =
+  | { kind: 'root' }
+  | { kind: 'if_then'; blockId: string }
+  | { kind: 'if_else'; blockId: string }
+  | { kind: 'choice_option'; blockId: string; optionId: string }
+
+export type DragBlockSource =
+  | { kind: 'existing'; blockId: string }
+  | { kind: 'palette'; blockKind: ActionBlock['kind'] }
+
+export const ROOT_CONTAINER_TARGET: BlockContainerTarget = { kind: 'root' }
+
+export function containerTargetKey(target: BlockContainerTarget): string {
+  switch (target.kind) {
+    case 'root':
+      return 'root'
+    case 'if_then':
+      return `if_then:${target.blockId}`
+    case 'if_else':
+      return `if_else:${target.blockId}`
+    case 'choice_option':
+      return `choice_option:${target.blockId}:${target.optionId}`
+  }
+}
+
+export function sameContainerTarget(a: BlockContainerTarget, b: BlockContainerTarget): boolean {
+  return containerTargetKey(a) === containerTargetKey(b)
+}
+
+export function blockNestingHeight(block: ActionBlock): number {
+  if (block.kind === 'if_else') {
+    const childMax = Math.max(
+      0,
+      ...block.thenBlocks.map(blockNestingHeight),
+      ...(block.elseBlocks ?? []).map(blockNestingHeight)
+    )
+    return 1 + childMax
+  }
+  if (block.kind === 'prompt_choice') {
+    const childMax = Math.max(
+      0,
+      ...block.options.flatMap(opt => opt.blocks.map(blockNestingHeight))
+    )
+    return 1 + childMax
+  }
+  return 0
+}
+
+export function blockKindNestingHeight(kind: ActionBlock['kind']): number {
+  return kind === 'if_else' || kind === 'prompt_choice' ? 1 : 0
+}
+
+export interface FoundBlockLocation {
+  block: ActionBlock
+  container: BlockContainerTarget
+  index: number
+  depth: number
+}
+
+export function findBlockInTree(
+  blocks: ActionBlock[],
+  blockId: string,
+  container: BlockContainerTarget = ROOT_CONTAINER_TARGET,
+  depth = 0
+): FoundBlockLocation | null {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]
+    if (block.id === blockId) {
+      return { block, container, index: i, depth }
+    }
+    if (block.kind === 'if_else') {
+      const inThen = findBlockInTree(block.thenBlocks, blockId, { kind: 'if_then', blockId: block.id }, depth + 1)
+      if (inThen) return inThen
+      if (block.elseBlocks) {
+        const inElse = findBlockInTree(block.elseBlocks, blockId, { kind: 'if_else', blockId: block.id }, depth + 1)
+        if (inElse) return inElse
+      }
+    } else if (block.kind === 'prompt_choice') {
+      for (const opt of block.options) {
+        const inOpt = findBlockInTree(
+          opt.blocks,
+          blockId,
+          { kind: 'choice_option', blockId: block.id, optionId: opt.id },
+          depth + 1
+        )
+        if (inOpt) return inOpt
+      }
+    }
+  }
+  return null
+}
+
+export function findContainerDepth(
+  blocks: ActionBlock[],
+  target: BlockContainerTarget,
+  depth = 0
+): number | null {
+  if (target.kind === 'root') return 0
+  for (const block of blocks) {
+    if (block.kind === 'if_else') {
+      if ((target.kind === 'if_then' || target.kind === 'if_else') && block.id === target.blockId) {
+        return depth + 1
+      }
+      const inThen = findContainerDepth(block.thenBlocks, target, depth + 1)
+      if (inThen !== null) return inThen
+      if (block.elseBlocks) {
+        const inElse = findContainerDepth(block.elseBlocks, target, depth + 1)
+        if (inElse !== null) return inElse
+      }
+    } else if (block.kind === 'prompt_choice') {
+      if (
+        target.kind === 'choice_option' &&
+        block.id === target.blockId &&
+        block.options.some(opt => opt.id === target.optionId)
+      ) {
+        return depth + 1
+      }
+      for (const opt of block.options) {
+        const inOpt = findContainerDepth(opt.blocks, target, depth + 1)
+        if (inOpt !== null) return inOpt
+      }
+    }
+  }
+  return null
+}
+
+function subtreeContainsBlockId(block: ActionBlock, targetBlockId: string): boolean {
+  if (block.id === targetBlockId) return true
+  if (block.kind === 'if_else') {
+    return (
+      block.thenBlocks.some(b => subtreeContainsBlockId(b, targetBlockId)) ||
+      (block.elseBlocks ?? []).some(b => subtreeContainsBlockId(b, targetBlockId))
+    )
+  }
+  if (block.kind === 'prompt_choice') {
+    return block.options.some(opt => opt.blocks.some(b => subtreeContainsBlockId(b, targetBlockId)))
+  }
+  return false
+}
+
+export function isBlockDescendantOrSelf(
+  blocks: ActionBlock[],
+  ancestorId: string,
+  target: BlockContainerTarget
+): boolean {
+  if (target.kind === 'root') return false
+  if (target.blockId === ancestorId) return true
+  const found = findBlockInTree(blocks, ancestorId)
+  if (!found) return false
+  return subtreeContainsBlockId(found.block, target.blockId)
+}
+
+export type DropValidationResult =
+  | { ok: true; targetDepth: number }
+  | { ok: false; reason: 'missing_target' | 'self_or_descendant' | 'max_depth'; message: string }
+
+export function canDropBlock(
+  blocks: ActionBlock[],
+  source: DragBlockSource,
+  target: BlockContainerTarget
+): DropValidationResult {
+  const targetDepth = findContainerDepth(blocks, target)
+  if (targetDepth === null) {
+    return { ok: false, reason: 'missing_target', message: '目标分支不存在' }
+  }
+  if (source.kind === 'existing') {
+    const found = findBlockInTree(blocks, source.blockId)
+    if (!found) {
+      return { ok: false, reason: 'missing_target', message: '未找到被拖动积木' }
+    }
+    if (isBlockDescendantOrSelf(blocks, source.blockId, target)) {
+      return { ok: false, reason: 'self_or_descendant', message: '不能将积木拖入自身或子分支内' }
+    }
+    if (targetDepth + blockNestingHeight(found.block) > MAX_DEPTH) {
+      return { ok: false, reason: 'max_depth', message: `最多支持 ${MAX_DEPTH} 层嵌套，无法放入此处` }
+    }
+    return { ok: true, targetDepth }
+  }
+  if (targetDepth + blockKindNestingHeight(source.blockKind) > MAX_DEPTH) {
+    return { ok: false, reason: 'max_depth', message: `最多支持 ${MAX_DEPTH} 层嵌套，无法放入此处` }
+  }
+  return { ok: true, targetDepth }
+}
+
+function removeBlockRecursive(blocks: ActionBlock[], blockId: string): ActionBlock[] {
+  const result: ActionBlock[] = []
+  for (const block of blocks) {
+    if (block.id === blockId) continue
+    if (block.kind === 'if_else') {
+      result.push({
+        ...block,
+        thenBlocks: removeBlockRecursive(block.thenBlocks, blockId),
+        elseBlocks: block.elseBlocks ? removeBlockRecursive(block.elseBlocks, blockId) : undefined,
+      })
+    } else if (block.kind === 'prompt_choice') {
+      result.push({
+        ...block,
+        options: block.options.map(opt => ({
+          ...opt,
+          blocks: removeBlockRecursive(opt.blocks, blockId),
+        })),
+      })
+    } else {
+      result.push(block)
+    }
+  }
+  return result
+}
+
+function insertIntoList(list: ActionBlock[], index: number, block: ActionBlock): ActionBlock[] {
+  const clamped = Math.max(0, Math.min(list.length, index))
+  const next = [...list]
+  next.splice(clamped, 0, block)
+  return next
+}
+
+function insertBlockRecursive(
+  blocks: ActionBlock[],
+  target: BlockContainerTarget,
+  insertIndex: number,
+  newBlock: ActionBlock
+): ActionBlock[] {
+  if (target.kind === 'root') {
+    return insertIntoList(blocks, insertIndex, newBlock)
+  }
+  return blocks.map(block => {
+    if (block.kind === 'if_else') {
+      if (block.id === target.blockId) {
+        if (target.kind === 'if_then') {
+          return { ...block, thenBlocks: insertIntoList(block.thenBlocks, insertIndex, newBlock) }
+        }
+        if (target.kind === 'if_else') {
+          return { ...block, elseBlocks: insertIntoList(block.elseBlocks ?? [], insertIndex, newBlock) }
+        }
+      }
+      return {
+        ...block,
+        thenBlocks: insertBlockRecursive(block.thenBlocks, target, insertIndex, newBlock),
+        elseBlocks: block.elseBlocks
+          ? insertBlockRecursive(block.elseBlocks, target, insertIndex, newBlock)
+          : undefined,
+      }
+    }
+    if (block.kind === 'prompt_choice') {
+      return {
+        ...block,
+        options: block.options.map(opt => {
+          if (target.kind === 'choice_option' && block.id === target.blockId && opt.id === target.optionId) {
+            return { ...opt, blocks: insertIntoList(opt.blocks, insertIndex, newBlock) }
+          }
+          return {
+            ...opt,
+            blocks: insertBlockRecursive(opt.blocks, target, insertIndex, newBlock),
+          }
+        }),
+      }
+    }
+    return block
+  })
+}
+
+export function moveBlockInTree(
+  blocks: ActionBlock[],
+  blockId: string,
+  target: BlockContainerTarget,
+  insertIndex: number
+): ActionBlock[] {
+  const check = canDropBlock(blocks, { kind: 'existing', blockId }, target)
+  if (!check.ok) return blocks
+  const found = findBlockInTree(blocks, blockId)
+  if (!found) return blocks
+
+  let adjustedIndex = insertIndex
+  if (sameContainerTarget(found.container, target)) {
+    if (insertIndex === found.index || insertIndex === found.index + 1) return blocks
+    if (found.index < insertIndex) adjustedIndex = insertIndex - 1
+  }
+
+  const withoutSource = removeBlockRecursive(blocks, blockId)
+  return insertBlockRecursive(withoutSource, target, adjustedIndex, found.block)
+}
+
+export function insertBlockInTree(
+  blocks: ActionBlock[],
+  newBlock: ActionBlock,
+  target: BlockContainerTarget,
+  insertIndex: number
+): ActionBlock[] {
+  const targetDepth = findContainerDepth(blocks, target)
+  if (targetDepth === null) return blocks
+  if (targetDepth + blockNestingHeight(newBlock) > MAX_DEPTH) return blocks
+  return insertBlockRecursive(blocks, target, insertIndex, newBlock)
 }
 
 export function createBlankAction(equipped = false): ActionScript {

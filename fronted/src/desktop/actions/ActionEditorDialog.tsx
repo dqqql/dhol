@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import {
   BUILTIN_STATUS_PRESETS,
   MAX_DEPTH,
@@ -23,8 +23,10 @@ import ActionDryRunMap from './ActionDryRunMap'
 import {
   BLOCK_CATALOG,
   BLOCK_META_MAP,
+  canDropBlock,
   cloneBlockDeep,
   computeDryRunPreview,
+  containerTargetKey,
   createBlankAction,
   createDefaultBlock,
   createInitialSimTokens,
@@ -32,16 +34,21 @@ import {
   defaultRangeForBlock,
   DRY_RUN_GRID_SIZE,
   EXPIRY_OPTIONS,
+  insertBlockInTree,
   instantiatePreset,
+  moveBlockInTree,
   newId,
   POLARITY_OPTIONS,
   RANGE_LABELS,
   RANGE_OPTIONS,
   RESOURCE_OPTIONS,
   ROLL_TRAIT_OPTIONS,
+  ROOT_CONTAINER_TARGET,
   syncActionBlocksRange,
   TRAIT_OPTIONS,
   actionPrimaryRange,
+  type BlockContainerTarget,
+  type DragBlockSource,
   type SimToken,
 } from './action-editor-helpers'
 import './action-editor.css'
@@ -95,23 +102,77 @@ function extractWeaponFormula(raw: string | null | undefined): string | null {
   return match[2] && match[3] ? `${diceOrNum}${match[2]}${match[3]}` : diceOrNum
 }
 
+interface DropIndicatorState {
+  containerKey: string
+  index: number
+  valid: boolean
+  message?: string
+}
+
+interface BlockDragHandlers {
+  onStartExistingDrag: (blockId: string, event: ReactDragEvent<HTMLElement>) => void
+  onStartPaletteDrag: (blockKind: ActionBlock['kind'], event: ReactDragEvent<HTMLElement>) => void
+  onDragOverBlock: (container: BlockContainerTarget, index: number, event: ReactDragEvent<HTMLElement>) => void
+  onDropOnBlock: (container: BlockContainerTarget, index: number, event: ReactDragEvent<HTMLElement>) => void
+  onDragOverContainer: (container: BlockContainerTarget, count: number, event: ReactDragEvent<HTMLElement>) => void
+  onDragLeaveContainer: (container: BlockContainerTarget, event: ReactDragEvent<HTMLElement>) => void
+  onDropOnContainer: (container: BlockContainerTarget, count: number, event: ReactDragEvent<HTMLElement>) => void
+  onEndDrag: () => void
+}
+
+function DropPreviewLine({ lineKey }: { lineKey: string }) {
+  return (
+    <div className="ae-drop-line" aria-hidden="true" data-drop-line={lineKey}>
+      <span className="ae-drop-line__anchor" />
+    </div>
+  )
+}
+
 const BlockListEditor = memo(function BlockListEditor({
   blocks,
+  container,
   depth,
   character,
   actionRange,
+  draggingBlockId,
+  dropIndicator,
+  dragHandlers,
   onManualRangeEdit,
   onChange,
 }: {
   blocks: ActionBlock[]
+  container: BlockContainerTarget
   depth: number
   character: CharacterSummary
   actionRange?: ActionRange
+  draggingBlockId: string | null
+  dropIndicator: DropIndicatorState | null
+  dragHandlers: BlockDragHandlers
   onManualRangeEdit?: (blockId: string) => void
   onChange: (next: ActionBlock[]) => void
 }) {
-  const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const containerKey = containerTargetKey(container)
+  const isContainerTarget = dropIndicator?.containerKey === containerKey
+  const isEmptyDropOk = blocks.length === 0 && isContainerTarget && Boolean(dropIndicator?.valid)
+  const isEmptyDropInvalid = blocks.length === 0 && isContainerTarget && dropIndicator?.valid === false
+  const isListDropInvalid = blocks.length > 0 && isContainerTarget && dropIndicator?.valid === false
+  const isBranchTailTarget =
+    depth > 0 &&
+    blocks.length > 0 &&
+    isContainerTarget &&
+    Boolean(dropIndicator?.valid) &&
+    dropIndicator?.index === blocks.length
+
+  const draggedIndexInList = draggingBlockId ? blocks.findIndex(b => b.id === draggingBlockId) : -1
+  const showLineAt = (lineIndex: number) =>
+    Boolean(
+      isContainerTarget &&
+      dropIndicator?.valid &&
+      blocks.length > 0 &&
+      dropIndicator.index === lineIndex &&
+      (draggedIndexInList === -1 || (lineIndex !== draggedIndexInList && lineIndex !== draggedIndexInList + 1))
+    )
 
   const updateAt = (index: number, patch: ActionBlock) => {
     const next = [...blocks]
@@ -143,51 +204,74 @@ const BlockListEditor = memo(function BlockListEditor({
   }
 
   return (
-    <div className={`ae-block-list ae-block-list--depth-${depth}`}>
+    <div
+      className={`ae-block-list ae-block-list--depth-${depth} ${isBranchTailTarget ? 'is-branch-drop-active' : ''} ${isListDropInvalid ? 'is-drop-invalid' : ''}`}
+      data-block-container={containerKey}
+      onDragOver={e => dragHandlers.onDragOverContainer(container, blocks.length, e)}
+      onDragLeave={e => dragHandlers.onDragLeaveContainer(container, e)}
+      onDrop={e => dragHandlers.onDropOnContainer(container, blocks.length, e)}
+    >
       {blocks.length === 0 && (
-        <div className="ae-block-empty">暂无积木 — 点击下方或上方积木面板添加</div>
+        <div
+          className={`ae-block-empty ${isEmptyDropOk ? 'is-drop-target' : ''} ${isEmptyDropInvalid ? 'is-drop-invalid' : ''}`}
+          data-empty-drop={containerKey}
+        >
+          {isEmptyDropOk
+            ? '松手放入此处'
+            : isEmptyDropInvalid
+              ? (dropIndicator?.message ?? '无法放入此处')
+              : '暂无积木 — 点击下方或上方积木面板添加，或直接拖入此处'}
+        </div>
       )}
       {blocks.map((block, index) => {
         const meta = BLOCK_META_MAP[block.kind]
+        const isDragging = draggingBlockId === block.id
         return (
-          <div
-            key={block.id}
-            className={`ae-block ae-block--${meta.category} ${dragIndex === index ? 'is-dragging' : ''}`}
-            draggable
-            onDragStart={e => {
-              e.stopPropagation()
-              setDragIndex(index)
-              e.dataTransfer.effectAllowed = 'move'
-            }}
-            onDragOver={e => {
-              e.preventDefault()
-              e.stopPropagation()
-            }}
-            onDrop={e => {
-              e.preventDefault()
-              e.stopPropagation()
-              if (dragIndex !== null && dragIndex !== index) move(dragIndex, index)
-              setDragIndex(null)
-            }}
-            onDragEnd={() => setDragIndex(null)}
-          >
-            <div className="ae-block__head">
-              <span className="ae-block__drag" title="拖拽排序" aria-hidden="true">⋮⋮</span>
-              <strong className="ae-block__title">{meta.label}</strong>
-              <span className="ae-block__cat">{meta.categoryLabel}</span>
-              <div className="ae-block__controls">
-                <button type="button" aria-label="上移积木" disabled={index === 0} onClick={() => move(index, index - 1)}>↑</button>
-                <button type="button" aria-label="下移积木" disabled={index === blocks.length - 1} onClick={() => move(index, index + 1)}>↓</button>
-                <button type="button" aria-label="复制积木" onClick={() => duplicate(index)}>复制</button>
-                <button type="button" className="is-danger" aria-label="删除积木" onClick={() => remove(index)}>×</button>
+          <div key={block.id} className="ae-block-slot">
+            {showLineAt(index) && <DropPreviewLine lineKey={`${containerKey}:${index}`} />}
+            <div
+              className={`ae-block ae-block--${meta.category} ${isDragging ? 'is-dragging' : ''}`}
+              data-block-id={block.id}
+              draggable
+              onDragStart={e => dragHandlers.onStartExistingDrag(block.id, e)}
+              onDragOver={e => dragHandlers.onDragOverBlock(container, index, e)}
+              onDrop={e => dragHandlers.onDropOnBlock(container, index, e)}
+              onDragEnd={dragHandlers.onEndDrag}
+            >
+              <div className="ae-block__head">
+                <span className="ae-block__drag" title="拖拽排序或拖入分支" aria-hidden="true">⋮⋮</span>
+                <strong className="ae-block__title">{meta.label}</strong>
+                <span className="ae-block__cat">{meta.categoryLabel}</span>
+                <div className="ae-block__controls">
+                  <button type="button" aria-label="上移积木" disabled={index === 0} onClick={() => move(index, index - 1)}>↑</button>
+                  <button type="button" aria-label="下移积木" disabled={index === blocks.length - 1} onClick={() => move(index, index + 1)}>↓</button>
+                  <button type="button" aria-label="复制积木" onClick={() => duplicate(index)}>复制</button>
+                  <button type="button" className="is-danger" aria-label="删除积木" onClick={() => remove(index)}>×</button>
+                </div>
               </div>
-            </div>
-            <div className="ae-block__body">
-              <BlockFields block={block} depth={depth} character={character} actionRange={actionRange} onManualRangeEdit={onManualRangeEdit} onChange={updated => updateAt(index, updated)} />
+              <div className="ae-block__body">
+                <BlockFields
+                  block={block}
+                  depth={depth}
+                  character={character}
+                  actionRange={actionRange}
+                  draggingBlockId={draggingBlockId}
+                  dropIndicator={dropIndicator}
+                  dragHandlers={dragHandlers}
+                  onManualRangeEdit={onManualRangeEdit}
+                  onChange={updated => updateAt(index, updated)}
+                />
+              </div>
             </div>
           </div>
         )
       })}
+      {showLineAt(blocks.length) && <DropPreviewLine lineKey={`${containerKey}:${blocks.length}`} />}
+      {isListDropInvalid && (
+        <div className="ae-drop-invalid-tip" role="status">
+          {dropIndicator?.message ?? '无法放入此处'}
+        </div>
+      )}
       {depth > 0 && (
         <div className="ae-inline-add">
           <button type="button" className="ae-inline-add__btn" onClick={() => setPickerOpen(o => !o)}>
@@ -199,8 +283,11 @@ const BlockListEditor = memo(function BlockListEditor({
                 <button
                   key={item.kind}
                   type="button"
+                  draggable
                   className={`ae-palette-chip ae-palette-chip--${item.category}`}
                   onClick={() => append(item.kind)}
+                  onDragStart={e => dragHandlers.onStartPaletteDrag(item.kind, e)}
+                  onDragEnd={dragHandlers.onEndDrag}
                 >
                   {item.label}
                 </button>
@@ -431,6 +518,9 @@ function BlockFields({
   depth,
   character,
   actionRange,
+  draggingBlockId,
+  dropIndicator,
+  dragHandlers,
   onManualRangeEdit,
   onChange,
 }: {
@@ -438,6 +528,9 @@ function BlockFields({
   depth: number
   character: CharacterSummary
   actionRange?: ActionRange
+  draggingBlockId: string | null
+  dropIndicator: DropIndicatorState | null
+  dragHandlers: BlockDragHandlers
   onManualRangeEdit?: (blockId: string) => void
   onChange: (next: ActionBlock) => void
 }) {
@@ -810,11 +903,33 @@ function BlockFields({
           <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
           <div className="ae-cblock__branch">
             <div className="ae-cblock__label">满足条件时执行</div>
-            <BlockListEditor blocks={block.thenBlocks} depth={depth + 1} character={character} actionRange={actionRange} onManualRangeEdit={onManualRangeEdit} onChange={thenBlocks => onChange({ ...block, thenBlocks })} />
+            <BlockListEditor
+              blocks={block.thenBlocks}
+              container={{ kind: 'if_then', blockId: block.id }}
+              depth={depth + 1}
+              character={character}
+              actionRange={actionRange}
+              draggingBlockId={draggingBlockId}
+              dropIndicator={dropIndicator}
+              dragHandlers={dragHandlers}
+              onManualRangeEdit={onManualRangeEdit}
+              onChange={thenBlocks => onChange({ ...block, thenBlocks })}
+            />
           </div>
           <div className="ae-cblock__branch">
             <div className="ae-cblock__label">否则执行（可选）</div>
-            <BlockListEditor blocks={block.elseBlocks ?? []} depth={depth + 1} character={character} actionRange={actionRange} onManualRangeEdit={onManualRangeEdit} onChange={elseBlocks => onChange({ ...block, elseBlocks })} />
+            <BlockListEditor
+              blocks={block.elseBlocks ?? []}
+              container={{ kind: 'if_else', blockId: block.id }}
+              depth={depth + 1}
+              character={character}
+              actionRange={actionRange}
+              draggingBlockId={draggingBlockId}
+              dropIndicator={dropIndicator}
+              dragHandlers={dragHandlers}
+              onManualRangeEdit={onManualRangeEdit}
+              onChange={elseBlocks => onChange({ ...block, elseBlocks })}
+            />
           </div>
         </div>
       )
@@ -861,9 +976,13 @@ function BlockFields({
               </div>
               <BlockListEditor
                 blocks={opt.blocks}
+                container={{ kind: 'choice_option', blockId: block.id, optionId: opt.id }}
                 depth={depth + 1}
                 character={character}
                 actionRange={actionRange}
+                draggingBlockId={draggingBlockId}
+                dropIndicator={dropIndicator}
+                dragHandlers={dragHandlers}
                 onManualRangeEdit={onManualRangeEdit}
                 onChange={optBlocks => {
                   const next = [...block.options]
@@ -1106,9 +1225,16 @@ export default function ActionEditorDialog({
   const draftActions = useMemo(() => actions.filter(a => !a.equipped), [actions])
   const selectedAction = useMemo(() => actions.find(a => a.id === selectedId) ?? null, [actions, selectedId])
 
+  const [dragSource, setDragSource] = useState<DragBlockSource | null>(null)
+  const [dropIndicator, setDropIndicator] = useState<DropIndicatorState | null>(null)
+  const dragSourceRef = useRef<DragBlockSource | null>(null)
+  const dropIndicatorRef = useRef<DropIndicatorState | null>(null)
+  const selectedBodyRef = useRef<ActionBlock[]>([])
+
   useEffect(() => {
     equippedCountRef.current = equippedActions.length
-  }, [equippedActions.length])
+    selectedBodyRef.current = selectedAction?.body ?? []
+  }, [equippedActions.length, selectedAction])
 
   const updateSelected = useCallback((updater: (current: ActionScript) => ActionScript) => {
     const id = selectedIdRef.current
@@ -1116,6 +1242,147 @@ export default function ActionEditorDialog({
     setActions(prev => prev.map(a => (a.id === id ? updater(a) : a)))
     setSaveMessage(null)
   }, [])
+
+  const updateDropIndicator = useCallback((next: DropIndicatorState | null) => {
+    const prev = dropIndicatorRef.current
+    if (
+      prev?.containerKey === next?.containerKey &&
+      prev?.index === next?.index &&
+      prev?.valid === next?.valid &&
+      prev?.message === next?.message
+    ) {
+      return
+    }
+    dropIndicatorRef.current = next
+    setDropIndicator(next)
+  }, [])
+
+  const clearDragState = useCallback(() => {
+    dragSourceRef.current = null
+    dropIndicatorRef.current = null
+    setDragSource(null)
+    setDropIndicator(null)
+  }, [])
+
+  const resolveDragSource = useCallback((event?: ReactDragEvent<HTMLElement>): DragBlockSource | null => {
+    if (dragSourceRef.current) return dragSourceRef.current
+    const raw = event?.dataTransfer?.getData('application/x-dhol-block')
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as DragBlockSource
+        if (parsed && (parsed.kind === 'existing' || parsed.kind === 'palette')) return parsed
+      } catch { /* ignore invalid payload */ }
+    }
+    return null
+  }, [])
+
+  const computeDropIndicator = useCallback((
+    container: BlockContainerTarget,
+    insertIndex: number,
+    source: DragBlockSource
+  ): DropIndicatorState => {
+    const containerKey = containerTargetKey(container)
+    const check = canDropBlock(selectedBodyRef.current, source, container)
+    if (!check.ok) {
+      return { containerKey, index: insertIndex, valid: false, message: check.message }
+    }
+    return { containerKey, index: insertIndex, valid: true }
+  }, [])
+
+  const commitDrop = useCallback((
+    container: BlockContainerTarget,
+    insertIndex: number,
+    event: ReactDragEvent<HTMLElement>
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const source = resolveDragSource(event)
+    clearDragState()
+    if (!source) return
+    const check = canDropBlock(selectedBodyRef.current, source, container)
+    if (!check.ok) {
+      setSaveMessage({ kind: 'error', text: check.message })
+      return
+    }
+    if (source.kind === 'existing') {
+      updateSelected(a => ({ ...a, body: moveBlockInTree(a.body, source.blockId, container, insertIndex) }))
+    } else {
+      updateSelected(a => ({
+        ...a,
+        body: insertBlockInTree(a.body, createDefaultBlock(source.blockKind, a.range), container, insertIndex),
+      }))
+    }
+  }, [clearDragState, resolveDragSource, updateSelected])
+
+  const dragHandlers = useMemo<BlockDragHandlers>(() => ({
+    onStartExistingDrag(blockId, event) {
+      event.stopPropagation()
+      const source: DragBlockSource = { kind: 'existing', blockId }
+      dragSourceRef.current = source
+      setDragSource(source)
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('application/x-dhol-block', JSON.stringify(source))
+        event.dataTransfer.setData('text/plain', blockId)
+      }
+    },
+    onStartPaletteDrag(blockKind, event) {
+      event.stopPropagation()
+      const source: DragBlockSource = { kind: 'palette', blockKind }
+      dragSourceRef.current = source
+      setDragSource(source)
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'copyMove'
+        event.dataTransfer.setData('application/x-dhol-block', JSON.stringify(source))
+        event.dataTransfer.setData('text/plain', blockKind)
+      }
+    },
+    onDragOverBlock(container, index, event) {
+      event.preventDefault()
+      event.stopPropagation()
+      const source = resolveDragSource(event)
+      if (!source) return
+      const rect = event.currentTarget.getBoundingClientRect()
+      const insertIndex = rect.height > 0 && event.clientY < rect.top + rect.height / 2 ? index : index + 1
+      const next = computeDropIndicator(container, insertIndex, source)
+      if (event.dataTransfer) event.dataTransfer.dropEffect = next.valid ? 'move' : 'none'
+      updateDropIndicator(next)
+    },
+    onDropOnBlock(container, index, event) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const containerKey = containerTargetKey(container)
+      const insertIndex = rect.height > 0
+        ? (event.clientY < rect.top + rect.height / 2 ? index : index + 1)
+        : (dropIndicatorRef.current?.containerKey === containerKey ? dropIndicatorRef.current.index : index + 1)
+      commitDrop(container, insertIndex, event)
+    },
+    onDragOverContainer(container, count, event) {
+      event.preventDefault()
+      event.stopPropagation()
+      const source = resolveDragSource(event)
+      if (!source) return
+      const next = computeDropIndicator(container, count, source)
+      if (event.dataTransfer) event.dataTransfer.dropEffect = next.valid ? 'move' : 'none'
+      updateDropIndicator(next)
+    },
+    onDragLeaveContainer(container, event) {
+      const related = event.relatedTarget as Node | null
+      if (related && event.currentTarget.contains(related)) return
+      if (dropIndicatorRef.current?.containerKey === containerTargetKey(container)) {
+        updateDropIndicator(null)
+      }
+    },
+    onDropOnContainer(container, count, event) {
+      const containerKey = containerTargetKey(container)
+      const insertIndex = dropIndicatorRef.current?.containerKey === containerKey
+        ? dropIndicatorRef.current.index
+        : count
+      commitDrop(container, insertIndex, event)
+    },
+    onEndDrag() {
+      clearDragState()
+    },
+  }), [clearDragState, commitDrop, computeDropIndicator, resolveDragSource, updateDropIndicator])
 
   const handleBodyChange = useCallback((body: ActionBlock[]) => {
     updateSelected(a => ({ ...a, body }))
@@ -1508,8 +1775,11 @@ export default function ActionEditorDialog({
                       <button
                         key={item.kind}
                         type="button"
+                        draggable
                         className={`ae-palette-chip ae-palette-chip--${cat}`}
                         onClick={() => updateSelected(a => ({ ...a, body: [...a.body, createDefaultBlock(item.kind, a.range)] }))}
+                        onDragStart={e => dragHandlers.onStartPaletteDrag(item.kind, e)}
+                        onDragEnd={dragHandlers.onEndDrag}
                       >
                         + {item.label}
                       </button>
@@ -1521,9 +1791,13 @@ export default function ActionEditorDialog({
               <div className="ae-canvas-scroll">
                 <BlockListEditor
                   blocks={selectedAction.body}
+                  container={ROOT_CONTAINER_TARGET}
                   depth={0}
                   character={character}
                   actionRange={selectedAction.range}
+                  draggingBlockId={dragSource?.kind === 'existing' ? dragSource.blockId : null}
+                  dropIndicator={dropIndicator}
+                  dragHandlers={dragHandlers}
                   onManualRangeEdit={markManualRange}
                   onChange={handleBodyChange}
                 />

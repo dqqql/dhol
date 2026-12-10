@@ -4,7 +4,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import ActionEditorDialog from '../desktop/actions/ActionEditorDialog'
-import type { ActionScript } from '@dhgc/shared/desktop'
+import {
+  blockNestingHeight,
+  canDropBlock,
+  insertBlockInTree,
+  moveBlockInTree,
+  ROOT_CONTAINER_TARGET,
+} from '../desktop/actions/action-editor-helpers'
+import type { ActionBlock, ActionScript } from '@dhgc/shared/desktop'
 
 describe('ActionEditorDialog', () => {
   let container: HTMLDivElement
@@ -371,5 +378,210 @@ describe('ActionEditorDialog', () => {
     })
     expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-cell')).toBe('1,1')
     expect(container.querySelector('[data-sim-token="sim-enemy-2"]')?.getAttribute('data-selected-target')).toBe('true')
+  })
+
+  it('moves blocks across root, if_else branches, and prompt_choice options while enforcing self-nesting and MAX_DEPTH=2 guards', () => {
+    const leaf1: ActionBlock = { kind: 'broadcast_log', id: 'log1', text: 'A' }
+    const leaf2: ActionBlock = { kind: 'broadcast_log', id: 'log2', text: 'B' }
+    const innerIf: ActionBlock = {
+      kind: 'if_else',
+      id: 'if_inner',
+      condition: { kind: 'last_roll', outcome: 'critical' },
+      thenBlocks: [],
+      elseBlocks: [],
+    }
+    const outerIf: ActionBlock = {
+      kind: 'if_else',
+      id: 'if_outer',
+      condition: { kind: 'last_roll', outcome: 'hit' },
+      thenBlocks: [innerIf],
+      elseBlocks: [],
+    }
+    const choice: ActionBlock = {
+      kind: 'prompt_choice',
+      id: 'ch1',
+      title: '选择',
+      options: [
+        { id: 'opt1', label: '一', blocks: [] },
+        { id: 'opt2', label: '二', blocks: [] },
+      ],
+    }
+
+    const initial: ActionBlock[] = [leaf1, leaf2, outerIf, choice]
+    expect(blockNestingHeight(leaf1)).toBe(0)
+    expect(blockNestingHeight(innerIf)).toBe(1)
+    expect(blockNestingHeight(outerIf)).toBe(2)
+
+    // Root -> if_else.thenBlocks
+    const movedToThen = moveBlockInTree(initial, 'log1', { kind: 'if_then', blockId: 'if_outer' }, 0)
+    expect(movedToThen.map(b => b.id)).toEqual(['log2', 'if_outer', 'ch1'])
+    const outerAfterThen = movedToThen.find(b => b.id === 'if_outer') as Extract<ActionBlock, { kind: 'if_else' }>
+    expect(outerAfterThen.thenBlocks.map(b => b.id)).toEqual(['log1', 'if_inner'])
+
+    // if_else.thenBlocks -> if_else.elseBlocks
+    const movedToElse = moveBlockInTree(movedToThen, 'log1', { kind: 'if_else', blockId: 'if_outer' }, 0)
+    const outerAfterElse = movedToElse.find(b => b.id === 'if_outer') as Extract<ActionBlock, { kind: 'if_else' }>
+    expect(outerAfterElse.thenBlocks.map(b => b.id)).toEqual(['if_inner'])
+    expect(outerAfterElse.elseBlocks?.map(b => b.id)).toEqual(['log1'])
+
+    // if_else.elseBlocks -> prompt_choice.options[1].blocks
+    const movedToOpt = moveBlockInTree(movedToElse, 'log1', { kind: 'choice_option', blockId: 'ch1', optionId: 'opt2' }, 0)
+    const choiceAfter = movedToOpt.find(b => b.id === 'ch1') as Extract<ActionBlock, { kind: 'prompt_choice' }>
+    expect(choiceAfter.options[1].blocks.map(b => b.id)).toEqual(['log1'])
+
+    // Branch -> root
+    const movedToRoot = moveBlockInTree(movedToOpt, 'log1', ROOT_CONTAINER_TARGET, 1)
+    expect(movedToRoot.map(b => b.id)).toEqual(['log2', 'log1', 'if_outer', 'ch1'])
+
+    // Self-nesting / descendant-nesting rejected
+    const selfCheck = canDropBlock(movedToRoot, { kind: 'existing', blockId: 'if_outer' }, { kind: 'if_then', blockId: 'if_outer' })
+    expect(selfCheck.ok).toBe(false)
+    if (!selfCheck.ok) expect(selfCheck.reason).toBe('self_or_descendant')
+
+    const descCheck = canDropBlock(movedToRoot, { kind: 'existing', blockId: 'if_outer' }, { kind: 'if_then', blockId: 'if_inner' })
+    expect(descCheck.ok).toBe(false)
+    if (!descCheck.ok) expect(descCheck.reason).toBe('self_or_descendant')
+
+    expect(moveBlockInTree(movedToRoot, 'if_outer', { kind: 'if_then', blockId: 'if_inner' }, 0)).toBe(movedToRoot)
+
+    // Depth > MAX_DEPTH (2) rejected: cannot put container into depth-2 innerIf.thenBlocks, nor depth-2 outerIf into depth-1 ch1.opt1
+    const depthCheck1 = canDropBlock(movedToRoot, { kind: 'palette', blockKind: 'if_else' }, { kind: 'if_then', blockId: 'if_inner' })
+    expect(depthCheck1.ok).toBe(false)
+    if (!depthCheck1.ok) expect(depthCheck1.reason).toBe('max_depth')
+
+    const depthCheck2 = canDropBlock(movedToRoot, { kind: 'existing', blockId: 'if_outer' }, { kind: 'choice_option', blockId: 'ch1', optionId: 'opt1' })
+    expect(depthCheck2.ok).toBe(false)
+    if (!depthCheck2.ok) expect(depthCheck2.reason).toBe('max_depth')
+
+    // Leaf block IS allowed inside depth-2 innerIf.thenBlocks (depth 2 + 0 <= 2)
+    const leafDepthCheck = canDropBlock(movedToRoot, { kind: 'existing', blockId: 'log1' }, { kind: 'if_then', blockId: 'if_inner' })
+    expect(leafDepthCheck.ok).toBe(true)
+    const insertedLeaf = insertBlockInTree(movedToRoot, { kind: 'broadcast_log', id: 'new_leaf', text: 'X' }, { kind: 'if_then', blockId: 'if_inner' }, 0)
+    const outerInserted = insertedLeaf.find(b => b.id === 'if_outer') as Extract<ActionBlock, { kind: 'if_else' }>
+    const innerInserted = outerInserted.thenBlocks[0] as Extract<ActionBlock, { kind: 'if_else' }>
+    expect(innerInserted.thenBlocks.map(b => b.id)).toEqual(['new_leaf'])
+  })
+
+  it('supports interactive cross-branch drag-and-drop with insertion preview line, empty branch highlight, and depth/self-nesting rejection', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const action: ActionScript = {
+      schemaVersion: 1,
+      id: 'dnd-test',
+      name: '跨分支拖拽测试',
+      scope: 'character',
+      equipped: false,
+      range: 'melee',
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'broadcast_log', id: 'log_root', text: '根播报' },
+        {
+          kind: 'if_else',
+          id: 'if1',
+          condition: { kind: 'last_roll', outcome: 'hit' },
+          thenBlocks: [],
+          elseBlocks: [{ kind: 'broadcast_log', id: 'log_else', text: '否则播报' }],
+        },
+      ],
+    }
+
+    const makeDataTransfer = () => {
+      const store = new Map<string, string>()
+      return {
+        effectAllowed: 'all',
+        dropEffect: 'move',
+        setData: (type: string, val: string) => store.set(type, val),
+        getData: (type: string) => store.get(type) ?? '',
+      }
+    }
+
+    const fireDrag = (el: Element, type: string, dt: ReturnType<typeof makeDataTransfer>, clientY = 0) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }) as Event & {
+        dataTransfer: ReturnType<typeof makeDataTransfer>
+        clientY: number
+      }
+      ev.dataTransfer = dt
+      ev.clientY = clientY
+      el.dispatchEvent(ev)
+    }
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[action]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    // 1. Drag root block 'log_root' over empty if_else.thenBlocks -> highlights empty container and shows '松手放入此处', no preview line on root
+    const dt1 = makeDataTransfer()
+    const rootLogBlock = container.querySelector('[data-block-id="log_root"]')!
+    const thenContainer = container.querySelector('[data-block-container="if_then:if1"]')!
+
+    await act(async () => {
+      fireDrag(rootLogBlock, 'dragstart', dt1)
+      fireDrag(thenContainer, 'dragover', dt1)
+    })
+    expect(container.querySelector('[data-empty-drop="if_then:if1"]')?.classList.contains('is-drop-target')).toBe(true)
+    expect(container.querySelector('[data-empty-drop="if_then:if1"]')?.textContent).toContain('松手放入此处')
+    expect(container.querySelector('[data-drop-line^="root:"]')).toBeNull()
+
+    await act(async () => {
+      fireDrag(thenContainer, 'drop', dt1)
+    })
+    // Now 'log_root' is inside thenBlocks; Chinese summary reflects '成功：根播报'
+    expect(thenContainer.querySelector('[data-block-id="log_root"]')).toBeTruthy()
+    expect(container.textContent).toContain('成功：根播报')
+
+    // 2. Drag 'log_root' from thenBlocks over 'else' block top half -> renders Swiss blue drop line in if_else:if1 and moves it before 'log_else'
+    const dt2 = makeDataTransfer()
+    const movedBlock = container.querySelector('[data-block-id="log_root"]')!
+    const elseBlock = container.querySelector('[data-block-id="log_else"]')!
+    vi.spyOn(elseBlock, 'getBoundingClientRect').mockReturnValue({
+      top: 100,
+      bottom: 180,
+      height: 80,
+      left: 0,
+      right: 200,
+      width: 200,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    })
+
+    await act(async () => {
+      fireDrag(movedBlock, 'dragstart', dt2)
+      fireDrag(elseBlock, 'dragover', dt2, 110)
+    })
+    expect(container.querySelector('[data-drop-line="if_else:if1:0"]')).toBeTruthy()
+
+    await act(async () => {
+      fireDrag(elseBlock, 'drop', dt2, 110)
+    })
+    const elseContainer = container.querySelector('[data-block-container="if_else:if1"]')!
+    const elseIds = Array.from(elseContainer.querySelectorAll('[data-block-id]')).map(el => el.getAttribute('data-block-id'))
+    expect(elseIds).toEqual(['log_root', 'log_else'])
+
+    // 3. Drag 'if1' into its own empty 'thenBlocks' -> shows invalid state and rejects drop
+    const dt3 = makeDataTransfer()
+    const ifBlock = container.querySelector('[data-block-id="if1"]')!
+    await act(async () => {
+      fireDrag(ifBlock, 'dragstart', dt3)
+      fireDrag(thenContainer, 'dragover', dt3)
+    })
+    expect(container.querySelector('[data-empty-drop="if_then:if1"]')?.classList.contains('is-drop-invalid')).toBe(true)
+    expect(container.querySelector('[data-empty-drop="if_then:if1"]')?.textContent).toContain('不能将积木拖入自身或子分支内')
+
+    await act(async () => {
+      fireDrag(thenContainer, 'drop', dt3)
+    })
+    // 'if1' remains in root
+    expect(container.querySelector('[data-block-container="root"] > .ae-block-slot > [data-block-id="if1"]')).toBeTruthy()
+
+    // 4. Drag palette chip '播报叙事卡' directly into empty thenBlocks
+    const dt4 = makeDataTransfer()
+    const paletteLogBtn = Array.from(container.querySelectorAll('.ae-palette button')).find(b => b.textContent?.includes('播报叙事卡'))!
+    await act(async () => {
+      fireDrag(paletteLogBtn, 'dragstart', dt4)
+      fireDrag(thenContainer, 'dragover', dt4)
+      fireDrag(thenContainer, 'drop', dt4)
+    })
+    expect(thenContainer.querySelectorAll('[data-block-id]').length).toBe(1)
   })
 })
