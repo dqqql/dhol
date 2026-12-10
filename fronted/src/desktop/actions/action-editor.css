@@ -677,23 +677,94 @@
 .ae-bonus-list { border-left: 3px solid #E6332A; background: #FAF9F6; padding: 6px 8px; display: grid; gap: 6px; }
 .ae-bonus-list strong { font-size: 11px; }
 .ae-bonus-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; }
-.ae-bonus-row select, .ae-bonus-row input { height: 28px; border: 1px solid #111; border-radius: 0; background: white; color: #111; }
+.ae-bonus-row select, .ae-bonus-row input:not([type="checkbox"]) {
+  height: 28px;
+  padding: 2px 6px;
+  border: 1px solid #111;
+  border-radius: 0;
+  background: white;
+  color: #111;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ae-bonus-row input[type="checkbox"] { width: auto; height: auto; padding: 0; margin: 0; }
 .ae-bonus-row input[aria-label="增伤公式"] { width: 80px; }
-.ae-bonus-row button { border: 1px solid #111; border-radius: 0; background: white; color: #111; cursor: pointer; }
+.ae-bonus-row button {
+  min-width: 24px;
+  height: 28px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-size: 12px;
+  font-weight: 800;
+  border: 1px solid #111;
+  border-radius: 0;
+  background: white;
+  color: #111;
+  cursor: pointer;
+}
 .ae-bonus-row button:hover { background: #E6332A; color: white; }
 .ae-dynamic { min-width: 96px; }
 .ae-dynamic.is-dynamic { min-width: 210px; }
 .ae-dynamic__control { display: flex; border: 1px solid #111; height: 30px; }
-.ae-dynamic__control input, .ae-dynamic__control select { min-width: 0; flex: 1; border: 0; height: 28px; }
-.ae-dynamic__control button { border: 0; border-left: 1px solid #D0D0C8; border-radius: 0; background: #fff; color: #6E6E66; cursor: pointer; }
+.ae-dynamic__control input, .ae-dynamic__control select {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  height: 28px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ae-dynamic__control button {
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-align: center;
+  border: 0;
+  border-left: 1px solid #D0D0C8;
+  border-radius: 0;
+  background: #fff;
+  color: #6E6E66;
+  cursor: pointer;
+}
 .ae-dynamic__control button:hover { background: #EDF3FD; color: #004BD6; }
-.ae-dynamic__control .ae-dynamic__toggle { width: 24px; flex: 0 0 24px; }
+.ae-dynamic__control .ae-dynamic__toggle {
+  width: 24px;
+  flex: 0 0 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+}
 .ae-dynamic.is-dynamic .ae-dynamic__toggle, .ae-dynamic.is-dynamic .ae-dynamic__toggle:hover { background: #004BD6; color: white; }
-.ae-dynamic__minimum { min-width: 36px; font-size: 10px; }
+.ae-dynamic__control .ae-dynamic__minimum {
+  min-width: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+}
 .ae-move-fields { display: grid; gap: 8px; }
 .ae-move-fields__secondary { border-top: 1px solid #D0D0C8; padding-top: 6px; }
 .ae-move-switch { display: inline-flex; gap: 0; }
-.ae-move-switch button { border: 1px solid #004BD6; border-radius: 0; background: white; color: #004BD6; font-size: 10px; cursor: pointer; }
+.ae-move-switch button { padding: 1px 6px; line-height: 1.2; border: 1px solid #004BD6; border-radius: 0; background: white; color: #004BD6; font-size: 10px; cursor: pointer; }
 .ae-move-switch button:hover { background: #EDF3FD; color: #004BD6; }
 .ae-move-switch button.is-active, .ae-move-switch button.is-active:hover { background: #004BD6; color: white; }
 .ae-move-hint { color: #9A6B00; }

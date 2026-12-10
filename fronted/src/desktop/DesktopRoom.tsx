@@ -23,7 +23,7 @@ import CombatDamageModal from './combat/CombatDamageModal'
 import ActionEditorDialog from './actions/ActionEditorDialog'
 import ActionChoiceModal from './actions/ActionChoiceModal'
 import ReactionRollModal from './actions/ReactionRollModal'
-import { runActionScript, type ActionTarget, type ResourceUndoEntry } from './actions/action-runner'
+import { formatActionRoomSummary, runActionScript, type ActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -824,7 +824,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         choose,
         awaitInteraction,
       })
-      const summary = result.trace.map(step => step.text).filter(Boolean).join(' · ') || '已执行'
+      const summary = formatActionRoomSummary(result.trace)
       addRoomLog(`${character.name} 使用「${action.name}」：${summary}`, '行动')
       showToast({
         id: crypto.randomUUID(),

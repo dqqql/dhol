@@ -918,4 +918,33 @@ describe('ActionEditorDialog', () => {
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(onSave.mock.calls[0][0]).toHaveLength(37)
   })
+
+  it('renders concise deal_damage output in dry-run trace without formula brackets', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const action: ActionScript = {
+      schemaVersion: 1,
+      id: 'concise_dmg',
+      name: '精简伤害演练',
+      scope: 'character',
+      equipped: false,
+      range: 'melee',
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'select_targets', id: 'sel', mode: 'area_around_self', faction: 'enemy', range: 'melee' },
+        { kind: 'deal_damage', id: 'dmg', formula: '2d6+1', scaleByProficiency: true, halfDamage: true, damageType: 'physical' },
+      ],
+    }
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[action]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    const dryRunBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 模拟运行'))!
+    await act(async () => { dryRunBtn.click() })
+    const traceText = container.querySelector('.ae-trace-list')?.textContent ?? ''
+    expect(traceText).toMatch(/对 .+ 造成 \d+ 点物理伤害/)
+    expect(traceText).not.toContain('基础 ')
+    expect(traceText).not.toContain('半伤')
+  })
 })

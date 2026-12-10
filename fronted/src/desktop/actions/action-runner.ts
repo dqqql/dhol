@@ -35,6 +35,16 @@ export const MAX_STEPS = 120
 export const MAX_TARGETS = 12
 export interface ActionTarget { name: string; actor?: ActorRef; defense: number; thresholdMajor: number; thresholdSevere: number; statuses?: ActorStatus[] }
 export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; total?: number; outcome?: string }
+const ROOM_LOG_OMITTED_KINDS = new Set<ActionBlock['kind']>(['select_targets', 'if_else'])
+export function formatActionRoomSummary(trace: readonly DryRunStep[]): string {
+  return (
+    trace
+      .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind))
+      .map(step => step.text)
+      .filter(Boolean)
+      .join(' · ') || '已执行'
+  )
+}
 export function resolveDynamicInt(expr: DynamicInt, actor: CharacterSummary | undefined, minClamp: number, maxClamp: number): { value: number; detail: string } {
   if (typeof expr === 'number') return { value: Math.max(minClamp, Math.min(maxClamp, expr)), detail: '' }
   const stat = expr.stat === 'spellcast' ? actor?.spellcastTrait : expr.stat
@@ -348,7 +358,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const scaledBase = resolveScaleCount(f.count, block)
           const baseTotal=f.modifier+Array.from({length:scaledBase.count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()
-          const details: string[]=[]
+          const targetDamages: Array<{ name: string; total: number }> = []
           for (const target of targets) {
             let total=baseTotal
             const parts=[`基础 ${block.formula}${scaledBase.detail ? `（${scaledBase.detail}）` : ''} = ${baseTotal}`]
@@ -369,15 +379,25 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
             const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}`
             if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
-            details.push(`${target.name} ${total} 点（${parts.join('，')}）`)
+            targetDamages.push({ name: target.name, total })
             if (block.mode === 'direct_hp_marks') {
               if (room.characters.some(item => item.name === target.name)) applyTrack(target.name,'hp',Math.max(0,total),true)
               else applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true)
             }
             else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
           }
-          step.total=targets.length===1 ? Number(details[0]?.match(/ (\d+) 点/)?.[1] ?? baseTotal) : undefined
-          step.text=`造成${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害：${details.join('；') || `${baseTotal} 点`}`
+          const damageLabel = `${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
+          step.total = targetDamages.length === 1 ? targetDamages[0].total : undefined
+          if (targetDamages.length === 0) {
+            const noTargetTotal = block.halfDamage ? Math.floor(baseTotal / 2) : baseTotal
+            step.text = `造成 ${noTargetTotal} 点${damageLabel}`
+          } else if (targetDamages.length === 1) {
+            step.text = `对 ${targetDamages[0].name} 造成 ${targetDamages[0].total} 点${damageLabel}`
+          } else if (targetDamages.every(item => item.total === targetDamages[0].total)) {
+            step.text = `对 ${targetDamages.map(item => item.name).join('、')} 各造成 ${targetDamages[0].total} 点${damageLabel}`
+          } else {
+            step.text = `对 ${targetDamages.map(item => `${item.name} 造成 ${item.total} 点`).join('、')}${damageLabel}`
+          }
           break
         }
         case 'modify_resource': {

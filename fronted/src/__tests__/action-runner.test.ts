@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PLAYER_ACTION_PRESETS, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
-import { resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
+import { formatActionRoomSummary, resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
 const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
@@ -22,14 +22,38 @@ describe('action runner', () => {
     expect(result.trace[0].text).toContain('按保底或上限取 2')
     expect(commands).toEqual([expect.objectContaining({type:'room.batch',commands:expect.arrayContaining([expect.objectContaining({type:'clock.create',max:2})])})])
   })
-  it('calculates conditional damage separately for each target and keeps resistance local', async () => {
-    const state=room(); state.characters.push({...structuredClone(character),name:'Other'}); state.statuses=[{id:'v',actorKey:'pc:Hero',statusId:'vulnerable',label:'脆弱',polarity:'debuff',stacks:1,visibility:'public',expiresOn:'manual',effects:[{kind:'resistance_magic'}]}]
-    const script={...PLAYER_ACTION_PRESETS[0],body:[{kind:'deal_damage' as const,id:'damage',formula:'1d8',damageType:'magic' as const,conditionalBonuses:[{id:'extra',formula:'1d8',condition:{kind:'has_status' as const,target:'target' as const,statusId:'vulnerable'},label:'脆弱增伤'}]}]}
-    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero'},room:state,targets:[{...target,name:'Hero'},{...target,name:'Other'}],roll:()=>4})
-    expect(result.trace[0].text).toContain('Hero 4 点')
-    expect(result.trace[0].text).toContain('Other 4 点')
-    expect(result.trace[0].text).toContain('脆弱增伤 +4')
-    expect(result.trace[0].text).toContain('抗性减半')
+  it('formats deal_damage trace concisely for zero, single, equal-multi, and unequal-multi targets while filtering room summary', async () => {
+    const state = room()
+    state.characters.push({ ...structuredClone(character), name: 'Other' })
+    state.statuses = [{ id: 'v', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'resistance_magic' }] }]
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const, conditionalBonuses: [{ id: 'extra', formula: '1d8', condition: { kind: 'has_status' as const, target: 'target' as const, statusId: 'vulnerable' }, label: '脆弱增伤' }] }] }
+
+    // Hero gets +4 bonus (8) halved by resistance -> 4; Other takes 4 -> equal multi-target
+    const equalResult = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ ...target, name: 'Hero' }, { ...target, name: 'Other' }], roll: () => 4 })
+    expect(equalResult.trace[0].text).toBe('对 Hero、Other 各造成 4 点魔法伤害')
+
+    // Unequal multi-target (Hero has vulnerable without resistance -> 8; Other -> 4)
+    state.statuses = [{ id: 'v', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' }]
+    const unequalResult = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ ...target, name: 'Hero' }, { ...target, name: 'Other' }], roll: () => 4 })
+    expect(unequalResult.trace[0].text).toBe('对 Hero 造成 8 点、Other 造成 4 点魔法伤害')
+
+    // Single target and no target
+    const singleResult = await runActionScript({ mode: 'dry_run', script: { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'd', formula: '2d8', damageType: 'physical' as const }] }, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [{ ...target, name: '僵尸' }], roll: () => 8 })
+    expect(singleResult.trace[0].text).toBe('对 僵尸 造成 16 点物理伤害')
+    expect(singleResult.trace[0].total).toBe(16)
+
+    const noTargetResult = await runActionScript({ mode: 'dry_run', script: { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'd', formula: '2d8', damageType: 'physical' as const }] }, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [], roll: () => 8 })
+    expect(noTargetResult.trace[0].text).toBe('造成 16 点物理伤害')
+
+    // Room summary omits select_targets and if_else internal steps
+    const fullResult = await runActionScript({ mode: 'dry_run', script: PLAYER_ACTION_PRESETS[0], actor: { kind: 'character', name: 'Hero' }, room: state, mockTarget: { ...target, name: '僵尸' }, roll: () => 6 })
+    const summary = formatActionRoomSummary(fullResult.trace)
+    expect(summary).not.toContain('选择 ')
+    expect(summary).not.toContain('条件判断')
+    expect(summary).toContain('动作检定')
+    expect(summary).toContain('对 僵尸 造成')
+    expect(summary).not.toContain('基础 ')
+    expect(formatActionRoomSummary([{ blockId: 's1', kind: 'select_targets', text: '选择 1 个目标' }, { blockId: 'i1', kind: 'if_else', text: '条件判断：满足' }])).toBe('已执行')
   })
   it('moves targets to a range boundary without reversing the direction', async () => {
     const state=room(); state.map={tokens:[{id:'self',image:'warrior',name:'Hero',labelColor:'#fff',x:10,y:10},{id:'near',image:'golem',name:'Near',labelColor:'#fff',x:12,y:10},{id:'far',image:'golem',name:'Far',labelColor:'#fff',x:18,y:10}],strokes:[]}
