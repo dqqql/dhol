@@ -123,7 +123,11 @@ describe('ActionEditorDialog', () => {
     expect(container.textContent).toContain('模拟运行')
     expect(container.textContent).toContain('进行主手武器动作检定，难度目标难度')
 
-    // 7x7 tactical minimap renders caster, 2 enemies, 1 ally
+    // Sandbox is collapsed by default; expanding shows 7x7 minimap with caster, 2 enemies, 1 ally
+    expect(container.querySelector('.ae-minimap__svg')).toBeNull()
+    const expandSandboxBtn = container.querySelector('.ae-sandbox-toggle__btn') as HTMLButtonElement
+    expect(expandSandboxBtn).toBeTruthy()
+    await act(async () => { expandSandboxBtn.click() })
     expect(container.querySelector('[data-sim-token="sim-caster"]')).toBeTruthy()
     expect(container.querySelector('[data-sim-token="sim-enemy-1"]')).toBeTruthy()
     expect(container.querySelector('[data-sim-token="sim-enemy-2"]')).toBeTruthy()
@@ -278,7 +282,8 @@ describe('ActionEditorDialog', () => {
     const secondBlockSelects = selectBlocks[selectBlocks.length - 1].querySelectorAll('select')
     expect(secondBlockSelects[2].value).toBe('far')
 
-    // Run simulation: knockback moves sim-enemy-1 from (4,3) to (5,3) and applies 束缚 badge
+    // Expand sandbox, then run simulation: knockback moves sim-enemy-1 from (4,3) to (5,3) and applies 束缚 badge
+    await act(async () => { (container.querySelector('.ae-sandbox-toggle__btn') as HTMLButtonElement).click() })
     const dryRunBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 模拟运行'))!
     await act(async () => { dryRunBtn.click() })
     expect(container.querySelector('[data-sim-token="sim-enemy-1"]')?.getAttribute('data-cell')).toBe('5,3')
@@ -325,6 +330,7 @@ describe('ActionEditorDialog', () => {
         root.render(<ActionEditorDialog character={character} initialActions={[blast]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
       })
 
+      await act(async () => { (container.querySelector('.ae-sandbox-toggle__btn') as HTMLButtonElement).click() })
       const dryRunBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 模拟运行'))!
       await act(async () => { dryRunBtn.click() })
 
@@ -345,6 +351,7 @@ describe('ActionEditorDialog', () => {
       root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
     })
 
+    await act(async () => { (container.querySelector('.ae-sandbox-toggle__btn') as HTMLButtonElement).click() })
     expect(container.textContent).toContain('切换行动保留沙盘；点击选中，拖动移位，右键移除')
 
     const svg = container.querySelector('.ae-minimap__svg') as SVGSVGElement
@@ -620,6 +627,7 @@ describe('ActionEditorDialog', () => {
       root.render(<ActionEditorDialog character={character} initialActions={actions} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
     })
 
+    await act(async () => { (container.querySelector('.ae-sandbox-toggle__btn') as HTMLButtonElement).click() })
     const btn = (label: string) =>
       Array.from(container.querySelectorAll('.ae-minimap__toolbar button')).find(b => b.textContent?.trim() === label) as HTMLButtonElement
 
@@ -708,5 +716,51 @@ describe('ActionEditorDialog', () => {
     expect(container.querySelector('[data-sim-token="sim-enemy-3"]')).toBeNull()
     expect(container.querySelector('[data-sim-token="sim-ally-2"]')).toBeNull()
     expect(container.querySelector('[data-sim-token="sim-enemy-1"] [data-sim-badge="束"]')).toBeNull()
+  })
+
+  it('collapses dry-run sandbox by default, shows performance hint on expand, and runs text trace while collapsed', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const action: ActionScript = {
+      schemaVersion: 1,
+      id: 'act_log',
+      name: '默认收起测试',
+      scope: 'character',
+      equipped: false,
+      range: 'melee',
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'broadcast_log', id: 'log1', text: '沙盘收起也可运行' }],
+    }
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[action]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    // Collapsed by default: no SVG mounted, toggle button shows '展开演练沙盘'
+    const toggleBtn = container.querySelector('.ae-sandbox-toggle__btn') as HTMLButtonElement
+    expect(toggleBtn).toBeTruthy()
+    expect(toggleBtn.textContent).toContain('展开演练沙盘')
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.ae-minimap')).toBeNull()
+    expect(container.querySelector('.ae-minimap__svg')).toBeNull()
+
+    // Dry-run still works while collapsed
+    const dryRunBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('▶ 模拟运行'))!
+    await act(async () => { dryRunBtn.click() })
+    expect(container.querySelector('.ae-trace-list')?.textContent).toContain('沙盘收起也可运行')
+
+    // Click to expand -> renders sandbox + '可能会造成轻微卡顿' hint
+    await act(async () => { toggleBtn.click() })
+    expect(toggleBtn.textContent).toContain('收起演练沙盘')
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.ae-minimap__svg')).toBeTruthy()
+    expect(container.querySelector('.ae-minimap')?.textContent).toContain('可能会造成轻微卡顿')
+
+    // Click to collapse again -> unmounts sandbox SVG
+    await act(async () => { toggleBtn.click() })
+    expect(toggleBtn.textContent).toContain('展开演练沙盘')
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.ae-minimap')).toBeNull()
+    expect(container.querySelector('.ae-minimap__svg')).toBeNull()
   })
 })

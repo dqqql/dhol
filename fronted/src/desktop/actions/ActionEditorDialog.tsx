@@ -1215,6 +1215,7 @@ export default function ActionEditorDialog({
   const [primaryTargetId, setPrimaryTargetId] = useState('sim-enemy-1')
   const [simStatuses, setSimStatuses] = useState<ActorStatus[]>([])
   const [hasRunSim, setHasRunSim] = useState(false)
+  const [sandboxOpen, setSandboxOpen] = useState(false)
 
   const markManualRange = useCallback((blockId: string) => {
     setManualRangeBlocks(prev => {
@@ -1903,18 +1904,33 @@ export default function ActionEditorDialog({
                   ))}
                 </ol>
               )}
-              <ActionDryRunMap
-                previewConfig={previewConfig}
-                tokens={simTokens}
-                primaryTargetId={primaryTargetId}
-                statuses={displayedSimStatuses}
-                onSelectToken={handleSelectSimToken}
-                onMoveToken={handleMoveSimToken}
-                onAddEnemy={handleAddSimEnemy}
-                onAddAlly={handleAddSimAlly}
-                onRemoveToken={handleRemoveSimToken}
-                onReset={handleResetSim}
-              />
+              <div className="ae-sandbox-toggle">
+                <button
+                  type="button"
+                  className="ae-btn ae-sandbox-toggle__btn"
+                  aria-expanded={sandboxOpen}
+                  onClick={() => setSandboxOpen(prev => !prev)}
+                >
+                  {sandboxOpen ? '▾ 收起演练沙盘' : '▸ 展开演练沙盘'}
+                </button>
+                {!sandboxOpen && (
+                  <span className="ae-sandbox-toggle__note">默认收起以保持切换流畅</span>
+                )}
+              </div>
+              {sandboxOpen && (
+                <ActionDryRunMap
+                  previewConfig={previewConfig}
+                  tokens={simTokens}
+                  primaryTargetId={primaryTargetId}
+                  statuses={displayedSimStatuses}
+                  onSelectToken={handleSelectSimToken}
+                  onMoveToken={handleMoveSimToken}
+                  onAddEnemy={handleAddSimEnemy}
+                  onAddAlly={handleAddSimAlly}
+                  onRemoveToken={handleRemoveSimToken}
+                  onReset={handleResetSim}
+                />
+              )}
             </div>
           </div>
         </aside>
