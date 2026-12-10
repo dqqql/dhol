@@ -4,6 +4,30 @@ import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
+  it('accepts three branch levels and optional choice, and rejects a fourth level', () => {
+    const base=PLAYER_ACTION_PRESETS[0]
+    const leaf={kind:'broadcast_log',id:'leaf',text:'完成'}
+    const branch=(id:string,child:unknown)=>({kind:'if_else',id,condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[child]})
+    expect(validateActionScript({...base,body:[branch('one',branch('two',branch('three',leaf)))]})).toBeTruthy()
+    expect(()=>validateActionScript({...base,body:[branch('one',branch('two',branch('three',branch('four',leaf))))]})).toThrow('ACTION_DEPTH_LIMIT')
+    const choice={kind:'prompt_choice',id:'choice',title:'追加效果',skippable:true,options:[{id:'yes',label:'执行',blocks:[]}]}
+    expect(validateActionScript({...base,body:[choice]})).toBeTruthy()
+    expect(()=>validateActionScript({...base,body:[{...choice,options:[{id:'__skip__',label:'保留',blocks:[]}]}]})).toThrow()
+    expect(()=>validateActionScript({...base,body:[{...choice,skippable:false}]})).toThrow()
+  })
+  it('validates conditional damage, range movement and dynamic stat references', () => {
+    const base=PLAYER_ACTION_PRESETS[0]
+    const bonus={id:'bonus',condition:{kind:'hp_check',target:'target',op:'not_full'},formula:'1d8'}
+    const damage={kind:'deal_damage',id:'damage',formula:'1d8+2',damageType:'magic',conditionalBonuses:[bonus]}
+    const dynamic={kind:'stat',stat:'agility',min:1}
+    const action=validateActionScript({...base,body:[damage,{kind:'move_token',id:'move',target:'targets',direction:'pull',distanceMode:'to_range',targetRange:'melee'},{kind:'adjust_clock',id:'clock',clockName:'飞行',mode:'create',max:dynamic}]})
+    expect(renderActionSummaryZh(action).join('\n')).toContain('目标生命未满')
+    expect(renderActionSummaryZh(action).join('\n')).toContain('拉近至近战')
+    expect(renderActionSummaryZh(action).join('\n')).toContain('敏捷值')
+    expect(()=>validateActionScript({...base,body:[{...damage,conditionalBonuses:[{...bonus,formula:'21d8'}]}]})).toThrow()
+    expect(()=>validateActionScript({...base,body:[{kind:'move_token',id:'move',target:'targets',direction:'pull',distanceMode:'to_range',targetRange:'melee',cells:2}]})).toThrow()
+    expect(()=>validateActionScript({...base,body:[{kind:'adjust_clock',id:'clock',clockName:'飞行',mode:'create',max:{...dynamic,offset:21}}]})).toThrow()
+  })
   it('validates clock deletion and ranged movement with every faction', () => {
     const base = PLAYER_ACTION_PRESETS[5]
     const deletion = validateActionScript({ ...base, body: [{ kind: 'adjust_clock', id: 'delete-clock', clockName: '援军', mode: 'delete' }] })
@@ -11,7 +35,7 @@ describe('player action contract', () => {
     for (const faction of ['all', 'ally', 'enemy'] as const) {
       const action = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'area', direction: 'pull', range: 'far', faction, collision: 'stop' }] })
       expect(renderActionSummaryZh(action)[0]).toContain('远距离范围内')
-      expect(renderActionSummaryZh(action)[0]).toContain('碰撞：停止')
+      expect(renderActionSummaryZh(action)[0]).toContain('遇阻停止')
     }
     const selected = validateActionScript({ ...base, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'knockback', cells: 2 }] })
     expect(renderActionSummaryZh(selected)).toContain('将已选目标击退 2 格')

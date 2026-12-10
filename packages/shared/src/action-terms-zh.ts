@@ -56,6 +56,15 @@ export const ACTION_RANGE_ZH = {
   very_far: '极远',
 } as const satisfies Record<string, string>
 
+export const ACTION_DYNAMIC_STAT_ZH = {
+  agility: '敏捷值', strength: '力量值', finesse: '灵巧值', instinct: '本能值',
+  presence: '风度值', knowledge: '知识值', proficiency: '熟练度', spellcast: '施法属性值',
+} as const satisfies Record<string, string>
+
+export const ACTION_MOVE_DISTANCE_ZH = {
+  cells: '按格数', to_range: '至射程', pass_through: '穿过其他棋子', stop: '遇阻停止',
+} as const satisfies Record<string, string>
+
 export const ACTION_STATUS_ZH = {
   vulnerable: '脆弱',
   restrained: '束缚',

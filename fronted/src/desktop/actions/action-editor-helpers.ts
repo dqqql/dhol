@@ -7,6 +7,7 @@ import {
   type ActionResourceKind,
   type ActionScript,
   type CharacterAttribute,
+  type DynamicInt,
   type MapToken,
   type StatusExpiry,
   type StatusPolarity,
@@ -33,7 +34,7 @@ export const BLOCK_CATALOG: BlockMeta[] = [
   { kind: 'if_else', label: '如果…否则…', category: 'yellow', categoryLabel: '状态与分支' },
   { kind: 'prompt_choice', label: '分支选择', category: 'yellow', categoryLabel: '状态与分支' },
   { kind: 'select_targets', label: '选择目标', category: 'slate', categoryLabel: '目标与世界' },
-  { kind: 'move_token', label: '移动/击退 Token', category: 'slate', categoryLabel: '目标与世界' },
+  { kind: 'move_token', label: '移动棋子', category: 'slate', categoryLabel: '目标与世界' },
   { kind: 'adjust_clock', label: '调整倒计时', category: 'slate', categoryLabel: '目标与世界' },
   { kind: 'broadcast_log', label: '播报叙事卡', category: 'slate', categoryLabel: '目标与世界' },
 ]
@@ -416,12 +417,12 @@ export function canDropBlock(
       return { ok: false, reason: 'self_or_descendant', message: '不能将积木拖入自身或子分支内' }
     }
     if (targetDepth + blockNestingHeight(found.block) > MAX_DEPTH) {
-      return { ok: false, reason: 'max_depth', message: `最多支持 ${MAX_DEPTH} 层嵌套，无法放入此处` }
+      return { ok: false, reason: 'max_depth', message: `此处已是第 ${MAX_DEPTH} 层，无法再放入分支积木（可放普通积木）` }
     }
     return { ok: true, targetDepth }
   }
   if (targetDepth + blockKindNestingHeight(source.blockKind) > MAX_DEPTH) {
-    return { ok: false, reason: 'max_depth', message: `最多支持 ${MAX_DEPTH} 层嵌套，无法放入此处` }
+    return { ok: false, reason: 'max_depth', message: `此处已是第 ${MAX_DEPTH} 层，无法再放入分支积木（可放普通积木）` }
   }
   return { ok: true, targetDepth }
 }
@@ -785,7 +786,8 @@ function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 
 export function computeDryRunPreview(
   actionOrConfig: ActionScript | DryRunPreviewConfig | null,
   tokens: SimToken[],
-  primaryTargetId: string
+  primaryTargetId: string,
+  resolveMaxCount: (value: DynamicInt) => number = value => typeof value === 'number' ? value : 12,
 ): DryRunMapPreview {
   const caster = tokens.find(t => t.role === 'caster')
   const primary = tokens.find(t => t.id === primaryTargetId) ?? tokens.find(t => t.role === 'enemy') ?? tokens[0]
@@ -858,7 +860,7 @@ export function computeDryRunPreview(
     const ordered = primary && candidates.some(t => t.id === primary.id)
       ? [primary, ...candidates.filter(t => t.id !== primary.id)]
       : candidates
-    const resolved = ordered.slice(0, maxCount)
+    const resolved = ordered.slice(0, resolveMaxCount(maxCount))
     return {
       selectedTokenIds: new Set(resolved.map(t => t.id)),
       castRing,
@@ -870,7 +872,7 @@ export function computeDryRunPreview(
   if (selectBlock.mode === 'area_around_self') {
     const resolved = tokens
       .filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
-      .slice(0, selectBlock.maxCount ?? 12)
+      .slice(0, resolveMaxCount(selectBlock.maxCount ?? 12))
     return {
       selectedTokenIds: new Set(resolved.map(t => t.id)),
       castRing,
@@ -891,7 +893,7 @@ export function computeDryRunPreview(
     centerTarget,
     selectBlock.faction,
     aoeRange,
-    selectBlock.maxCount ?? 12
+    resolveMaxCount(selectBlock.maxCount ?? 12)
   ) as SimToken[]
   return {
     selectedTokenIds: new Set(resolved.map(t => t.id)),

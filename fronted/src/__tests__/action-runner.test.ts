@@ -1,12 +1,43 @@
 import { describe, expect, it } from 'vitest'
 import { PLAYER_ACTION_PRESETS, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
-import { runActionScript } from '../desktop/actions/action-runner'
+import { resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
 const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
 const room = (): RoomV2Model => ({protocolVersion:2,roomId:'room',name:'Room',inviteCode:'CODE',expiresAt:'',seq:1,members:[],characters:[structuredClone(character)],fear:{value:0,max:12},clocks:[],dice:[],xCard:{active:false,updatedAt:null},characterBindings:{Hero:'player'}})
 const target = {name:'Hero',defense:10,thresholdMajor:5,thresholdSevere:10}
 describe('action runner', () => {
+  it('resolves stat values with a floor and skips optional choices', async () => {
+    expect(resolveDynamicInt({kind:'stat',stat:'agility',min:1},character,2,12)).toMatchObject({value:2})
+    expect(resolveDynamicInt({kind:'stat',stat:'spellcast',offset:-2,min:1},character,0,99).value).toBe(1)
+    const script={...PLAYER_ACTION_PRESETS[0],body:[{kind:'prompt_choice' as const,id:'choice',title:'追加',skippable:true,options:[{id:'yes',label:'执行',blocks:[{kind:'broadcast_log' as const,id:'log',text:'应跳过'}]}]},{kind:'broadcast_log' as const,id:'next',text:'继续'}]}
+    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero'},room:room(),choose:()=> '__skip__'})
+    expect(result.trace.map(step=>step.text)).toEqual(['跳过：追加','继续'])
+  })
+  it('clamps a dynamic clock to the backend creation range', async () => {
+    const state=room(); state.characters[0].attributes.agility='-2'
+    const commands:unknown[]=[]
+    const result=await runActionScript({mode:'live',script:{...PLAYER_ACTION_PRESETS[0],body:[{kind:'adjust_clock',id:'clock',clockName:'飞行',mode:'create',max:{kind:'stat',stat:'agility',min:1}}]},actor:{kind:'character',name:'Hero'},room:state,sync:{submit(command){commands.push(command);return 'id'}}})
+    expect(result.trace[0].text).toContain('共 2 格')
+    expect(result.trace[0].text).toContain('按保底或上限取 2')
+    expect(commands).toEqual([expect.objectContaining({type:'room.batch',commands:expect.arrayContaining([expect.objectContaining({type:'clock.create',max:2})])})])
+  })
+  it('calculates conditional damage separately for each target and keeps resistance local', async () => {
+    const state=room(); state.characters.push({...structuredClone(character),name:'Other'}); state.statuses=[{id:'v',actorKey:'pc:Hero',statusId:'vulnerable',label:'脆弱',polarity:'debuff',stacks:1,visibility:'public',expiresOn:'manual',effects:[{kind:'resistance_magic'}]}]
+    const script={...PLAYER_ACTION_PRESETS[0],body:[{kind:'deal_damage' as const,id:'damage',formula:'1d8',damageType:'magic' as const,conditionalBonuses:[{id:'extra',formula:'1d8',condition:{kind:'has_status' as const,target:'target' as const,statusId:'vulnerable'},label:'脆弱增伤'}]}]}
+    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero'},room:state,targets:[{...target,name:'Hero'},{...target,name:'Other'}],roll:()=>4})
+    expect(result.trace[0].text).toContain('Hero 4 点')
+    expect(result.trace[0].text).toContain('Other 4 点')
+    expect(result.trace[0].text).toContain('脆弱增伤 +4')
+    expect(result.trace[0].text).toContain('抗性减半')
+  })
+  it('moves targets to a range boundary without reversing the direction', async () => {
+    const state=room(); state.map={tokens:[{id:'self',image:'warrior',name:'Hero',labelColor:'#fff',x:10,y:10},{id:'near',image:'golem',name:'Near',labelColor:'#fff',x:12,y:10},{id:'far',image:'golem',name:'Far',labelColor:'#fff',x:18,y:10}],strokes:[]}
+    const script={...PLAYER_ACTION_PRESETS[0],body:[{kind:'move_token' as const,id:'move',target:'targets' as const,direction:'pull' as const,distanceMode:'to_range' as const,targetRange:'melee' as const}]}
+    const result=await runActionScript({mode:'dry_run',script,actor:{kind:'character',name:'Hero',tokenId:'self'},room:state,targets:[{...target,name:'Near',actor:{kind:'enemy',instanceId:'near',tokenId:'near'}},{...target,name:'Far',actor:{kind:'enemy',instanceId:'far',tokenId:'far'}}]})
+    expect(result.mapTokens?.find(token=>token.id==='near')?.x).toBe(11)
+    expect(result.mapTokens?.find(token=>token.id==='far')?.x).toBeGreaterThanOrEqual(12)
+  })
   it('runs whirlwind in dry run without touching room', async () => {
     const state=room()
     const result=await runActionScript({mode:'dry_run',script:PLAYER_ACTION_PRESETS[1],actor:{kind:'character',name:'Hero'},room:state,mockTarget:target,roll:()=>6})

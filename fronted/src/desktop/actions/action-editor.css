@@ -656,6 +656,47 @@
   border: 1px solid var(--border, #111111);
   background: var(--surface-subtle, #ECECE7);
 }
+.ae-block-list--depth-1 { padding: 8px 8px 8px 10px; }
+.ae-block-list--depth-2 { padding: 6px 6px 6px 8px; }
+.ae-block-list--depth-3 { padding: 6px; }
+.ae-block-list--depth-2 .ae-block__head,
+.ae-block-list--depth-3 .ae-block__head { min-height: 30px; padding: 3px 6px; }
+.ae-block-list--depth-2 .ae-block__cat,
+.ae-block-list--depth-3 .ae-block__cat { display: none; }
+.ae-cblock__branch--depth-1 { border-left: 3px solid #E5A000; background: #FFFCF2; padding: 8px 8px 8px 10px; }
+.ae-cblock__branch--depth-2 { border-left: 2px solid #B45309; background: #F4F4F0; padding: 6px 6px 6px 8px; }
+.ae-cblock__branch--depth-3 { border-left: 2px dashed #4A4A45; background: #ECECE7; padding: 6px; }
+.ae-cblock__branch--else { border-left-color: #8C8C82; }
+.ae-cblock__label { align-self: flex-start; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.ae-cblock__label:hover { color: #004BD6; background: transparent; }
+.ae-cblock__label small { margin-left: 8px; color: #6E6E66; }
+.ae-branch-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #4A4A45; }
+.ae-drop-line__label { position: absolute; top: -18px; left: 10px; background: #004BD6; color: white; padding: 1px 5px; font-size: 10px; white-space: nowrap; }
+.ae-palette-chip:disabled { opacity: .45; cursor: not-allowed; }
+.ae-inline-picker small { flex-basis: 100%; color: #6E6E66; }
+.ae-bonus-list { border-left: 3px solid #E6332A; background: #FAF9F6; padding: 6px 8px; display: grid; gap: 6px; }
+.ae-bonus-list strong { font-size: 11px; }
+.ae-bonus-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; }
+.ae-bonus-row select, .ae-bonus-row input { height: 28px; border: 1px solid #111; border-radius: 0; background: white; color: #111; }
+.ae-bonus-row input[aria-label="增伤公式"] { width: 80px; }
+.ae-bonus-row button { border: 1px solid #111; border-radius: 0; background: white; color: #111; cursor: pointer; }
+.ae-bonus-row button:hover { background: #E6332A; color: white; }
+.ae-dynamic { min-width: 96px; }
+.ae-dynamic.is-dynamic { min-width: 210px; }
+.ae-dynamic__control { display: flex; border: 1px solid #111; height: 30px; }
+.ae-dynamic__control input, .ae-dynamic__control select { min-width: 0; flex: 1; border: 0; height: 28px; }
+.ae-dynamic__control button { border: 0; border-left: 1px solid #D0D0C8; border-radius: 0; background: #fff; color: #6E6E66; cursor: pointer; }
+.ae-dynamic__control button:hover { background: #EDF3FD; color: #004BD6; }
+.ae-dynamic__control .ae-dynamic__toggle { width: 24px; flex: 0 0 24px; }
+.ae-dynamic.is-dynamic .ae-dynamic__toggle, .ae-dynamic.is-dynamic .ae-dynamic__toggle:hover { background: #004BD6; color: white; }
+.ae-dynamic__minimum { min-width: 36px; font-size: 10px; }
+.ae-move-fields { display: grid; gap: 8px; }
+.ae-move-fields__secondary { border-top: 1px solid #D0D0C8; padding-top: 6px; }
+.ae-move-switch { display: inline-flex; gap: 0; }
+.ae-move-switch button { border: 1px solid #004BD6; border-radius: 0; background: white; color: #004BD6; font-size: 10px; cursor: pointer; }
+.ae-move-switch button:hover { background: #EDF3FD; color: #004BD6; }
+.ae-move-switch button.is-active, .ae-move-switch button.is-active:hover { background: #004BD6; color: white; }
+.ae-move-hint { color: #9A6B00; }
 
 /* Right column */
 .ae-right {

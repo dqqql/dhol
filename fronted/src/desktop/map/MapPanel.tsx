@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useStat
 import { BUILTIN_STATUS_PRESETS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorKey, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { actionCostBadge, actionPrimaryRange, actionRangeRadius, RANGE_LABELS, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
+import { resolveDynamicInt } from '../actions/action-runner'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
 import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
@@ -648,11 +649,11 @@ export default function MapPanel({
         actionPrimaryToken,
         actionAiming.selectBlock.faction,
         actionAiming.selectBlock.aoeRadius ?? 'very_close',
-        actionAiming.selectBlock.maxCount ?? 12,
+        actionAiming.selectBlock.maxCount === undefined ? 12 : resolveDynamicInt(actionAiming.selectBlock.maxCount, characters.find(c=>c.name===actionAiming.characterName), 1, 12).value,
       )
     }
     return actionAiming.targetIds.map(id => projected.tokens.get(id)).filter((t): t is MapToken => Boolean(t))
-  }, [actionAiming, actionPrimaryToken, projected.tokens])
+  }, [actionAiming, actionPrimaryToken, projected.tokens, characters])
   const effectiveActionTargetIds = useMemo(() => new Set(effectiveActionTargetTokens.map(t => t.id)), [effectiveActionTargetTokens])
   const syncFailure = sync.getState().save === 'failed' ? sync.getState().reason : null
 
@@ -781,7 +782,7 @@ export default function MapPanel({
           if (current.selectBlock.mode === 'single' || current.selectBlock.mode === 'area_around_target') {
             return { ...current, targetIds: exists ? [] : [id] }
           }
-          const maxCount = current.selectBlock.maxCount ?? 12
+           const maxCount = current.selectBlock.maxCount === undefined ? 12 : resolveDynamicInt(current.selectBlock.maxCount, characters.find(c=>c.name===current.characterName), 1, 12).value
           if (exists) return { ...current, targetIds: current.targetIds.filter(item => item !== id) }
           if (current.targetIds.length >= maxCount) return current
           return { ...current, targetIds: [...current.targetIds, id] }
@@ -1431,7 +1432,7 @@ export default function MapPanel({
                   preselected = [...projected.tokens.values()]
                     .filter(t => t.id !== sourceToken.id && tokenTouchesRange(sourceToken, radius, t))
                     .filter(t => selectBlock.faction === 'any' || (selectBlock.faction === 'enemy' ? t.binding?.kind === 'enemy' : t.binding?.kind === 'character'))
-                    .slice(0, selectBlock.maxCount ?? 12)
+                    .slice(0, selectBlock.maxCount === undefined ? 12 : resolveDynamicInt(selectBlock.maxCount, character, 1, 12).value)
                     .map(t => t.id)
                 }
                 setActionAiming({

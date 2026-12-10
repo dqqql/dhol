@@ -1,6 +1,7 @@
 import {
   ACTION_BLOCK_ZH,
   ACTION_DAMAGE_TYPE_ZH,
+  ACTION_DYNAMIC_STAT_ZH,
   ACTION_MODE_ZH,
   ACTION_OUTCOME_ZH,
   ACTION_POLARITY_ZH,
@@ -12,15 +13,18 @@ import {
   validateActionScript,
   MAP_SIZE,
   mapTokenSize,
+  MOVE_RANGE_RADIUS,
   type ActionBlock,
   type ActionCondition,
   type ActionScript,
+  type DynamicInt,
+  type CharacterSummary,
   type ActorRef,
   type ActorStatus,
   type MapToken,
   type RoomV2Model,
 } from '@dhgc/shared/desktop'
-import { MAP_RANGES, tokenTouchesRange } from '../map/map-geometry'
+import { tokenTouchesRange } from '../map/map-geometry'
 import { resolveAreaAroundTargetTokens } from './action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
 
@@ -28,6 +32,15 @@ export const MAX_STEPS = 120
 export const MAX_TARGETS = 12
 export interface ActionTarget { name: string; actor?: ActorRef; defense: number; thresholdMajor: number; thresholdSevere: number; statuses?: ActorStatus[] }
 export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; total?: number; outcome?: string }
+export function resolveDynamicInt(expr: DynamicInt, actor: CharacterSummary | undefined, minClamp: number, maxClamp: number): { value: number; detail: string } {
+  if (typeof expr === 'number') return { value: Math.max(minClamp, Math.min(maxClamp, expr)), detail: '' }
+  const stat = expr.stat === 'spellcast' ? actor?.spellcastTrait : expr.stat
+  const raw = expr.stat === 'proficiency' ? actor?.proficiency ?? 0 : stat ? Number(actor?.attributes[stat as keyof CharacterSummary['attributes']]) || 0 : 0
+  const shifted = raw + (expr.offset ?? 0)
+  const value = Math.max(minClamp, Math.min(maxClamp, Math.max(expr.min ?? -99, Math.min(expr.max ?? 99, shifted))))
+  const name = termZh(ACTION_DYNAMIC_STAT_ZH, expr.stat)
+  return { value, detail: `引用${name} ${raw}${shifted !== raw ? `，调整后 ${shifted}` : ''}${value !== shifted ? `，按保底或上限取 ${value}` : ''}` }
+}
 export interface ResourceUndoEntry { name: string; resource: string; delta: number; index?: number }
 export interface ActionRunOptions {
   mode: 'live' | 'dry_run'
@@ -88,10 +101,10 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     }
     character.resources[resource] = track
   }
-  const condition = (c: ActionCondition): boolean => {
+  const condition = (c: ActionCondition, targetOverride?: ActionTarget): boolean => {
     if (c.kind === 'last_roll') return c.outcome === lastRoll.outcome || c.outcome === 'hit' && lastRoll.outcome === 'critical' || c.outcome === lastRoll.hopeOrFear
-    if (c.kind === 'has_status') { const key = c.target === 'self' ? toActorKey(options.actor) : targets[0]?.actor ? toActorKey(targets[0].actor) : `pc:${targets[0]?.name ?? ''}`; const found = statuses.some(s => s.actorKey === key && s.statusId === c.statusId); return c.negated ? !found : found }
-    if (c.kind === 'hp_check') { const name = c.target === 'self' ? actorName : targets[0]?.name; const marks = room.characters.find(item => item.name === name)?.resources.hp; if (!marks) return false; const available = marks.length-marks.filter(Boolean).length; return c.op === 'full' ? available === marks.length : c.op === 'gte_half' ? available >= Math.ceil(marks.length/2) : available >= (c.value ?? 0) }
+    if (c.kind === 'has_status') { const target = targetOverride ?? targets[0]; const key = c.target === 'self' ? toActorKey(options.actor) : target?.actor ? toActorKey(target.actor) : `pc:${target?.name ?? ''}`; const found = [...statuses, ...(target?.statuses ?? [])].some(s => s.actorKey === key && s.statusId === c.statusId); return c.negated ? !found : found }
+    if (c.kind === 'hp_check') { const name = c.target === 'self' ? actorName : (targetOverride ?? targets[0])?.name; const marks = room.characters.find(item => item.name === name)?.resources.hp; if (!marks) return false; const available = marks.length-marks.filter(Boolean).length; return c.op === 'full' ? available === marks.length : c.op === 'not_full' ? available < marks.length : c.op === 'gte_half' ? available >= Math.ceil(marks.length/2) : available >= (c.value ?? 0) }
     const value = c.target === 'room' ? room.fear.value : c.resource === 'hope' ? actor?.resources.hope ?? 0 : actor?.resources.indicators?.find(item => item.name === c.indicatorName)?.value ?? 0
     return c.op === 'gte' ? value >= c.value : value <= c.value
   }
@@ -105,22 +118,25 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
       trace.push(step)
       switch (block.kind) {
         case 'pay_resource': {
+          const amount = resolveDynamicInt(block.amount, actor, 0, 99)
+          if (amount.value <= 0) { step.text = `无需支付${amount.detail ? `（${amount.detail}）` : ''}`; break }
           const current = block.actor === 'room' ? room.fear.value : block.resource === 'hope' ? actor?.resources.hope ?? 0 : block.resource === 'indicator' ? actor?.resources.indicators?.find(item => item.name === block.indicatorName)?.value ?? 0 : block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor' ? actor?.resources[block.resource].filter(value => !value).length ?? 0 : 0
-          if (current < block.amount) { step.text = block.onInsufficient === 'abort' ? '资源不足，已中止' : '资源不足'; if (block.onInsufficient === 'abort') aborted = true; break }
-          step.text = `支付 ${block.amount} 点${resourceLabel(block.resource, block.indicatorName)}`
-          if (block.actor === 'room' && block.resource === 'fear') { for(let n=0;n<block.amount;n++) submit({type:'room.adjustFear',delta:-1}); room.fear.value -= block.amount; undo.push({name:'room',resource:'fear',delta:block.amount}) }
-          else if (actor && block.resource === 'hope') { for(let n=0;n<block.amount;n++) submit({type:'character.adjustHope',name:actor.name,generation:actor.generation,delta:-1}); actor.resources.hope -= block.amount; undo.push({name:actor.name,resource:'hope',delta:block.amount}) }
-          else if (actor && (block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor')) applyTrack(actor.name,block.resource,block.amount,true)
-          else if (actor && block.resource === 'indicator') { const indicator=actor.resources.indicators?.find(item=>item.name===block.indicatorName); if(indicator) { for(let n=0;n<block.amount;n++) submit({type:'character.adjustIndicator',name:actor.name,generation:actor.generation,id:indicator.id,delta:-1}); indicator.value-=block.amount; undo.push({name:actor.name,resource:`indicator:${indicator.name}`,delta:block.amount}) } }
+          if (current < amount.value) { step.text = block.onInsufficient === 'abort' ? '资源不足，已中止' : '资源不足'; if (block.onInsufficient === 'abort') aborted = true; break }
+          step.text = `支付 ${amount.value} 点${resourceLabel(block.resource, block.indicatorName)}${amount.detail ? `（${amount.detail}）` : ''}`
+          if (block.actor === 'room' && block.resource === 'fear') { for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta:-1}); room.fear.value -= amount.value; undo.push({name:'room',resource:'fear',delta:amount.value}) }
+          else if (actor && block.resource === 'hope') { for(let n=0;n<amount.value;n++) submit({type:'character.adjustHope',name:actor.name,generation:actor.generation,delta:-1}); actor.resources.hope -= amount.value; undo.push({name:actor.name,resource:'hope',delta:amount.value}) }
+          else if (actor && (block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor')) applyTrack(actor.name,block.resource,amount.value,true)
+          else if (actor && block.resource === 'indicator') { const indicator=actor.resources.indicators?.find(item=>item.name===block.indicatorName); if(indicator) { for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:actor.name,generation:actor.generation,id:indicator.id,delta:-1}); indicator.value-=amount.value; undo.push({name:actor.name,resource:`indicator:${indicator.name}`,delta:amount.value}) } }
           break
         }
         case 'select_targets': {
+          const maxCount = block.maxCount === undefined ? MAX_TARGETS : resolveDynamicInt(block.maxCount, actor, 1, 12).value
           if (block.mode === 'self') {
             targets = [{name:actorName,actor:options.actor,defense:number(actor?.evasion),thresholdMajor:number(actor?.minorThreshold),thresholdSevere:number(actor?.majorThreshold)}]
           } else if (block.mode === 'area_around_target' && room.map && targets.length === 1 && targets[0]?.actor?.tokenId) {
             const primaryToken = room.map.tokens.find(token => token.id === targets[0].actor?.tokenId)
             if (primaryToken) {
-              const collected = resolveAreaAroundTargetTokens(room.map.tokens, primaryToken, block.faction, block.aoeRadius ?? 'very_close', Math.min(MAX_TARGETS, block.maxCount ?? MAX_TARGETS))
+               const collected = resolveAreaAroundTargetTokens(room.map.tokens, primaryToken, block.faction, block.aoeRadius ?? 'very_close', maxCount)
               targets = collected.map((token, idx) => {
                 if (idx === 0) return targets[0]
                 const binding = token.binding
@@ -132,24 +148,25 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 return { name: token.name, actor: { kind: 'enemy' as const, instanceId: enemyId, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
               })
             } else {
-              targets = targets.slice(0,Math.min(MAX_TARGETS,block.maxCount ?? MAX_TARGETS))
+               targets = targets.slice(0,maxCount)
             }
           } else {
-            targets = targets.slice(0,Math.min(MAX_TARGETS,block.maxCount ?? MAX_TARGETS))
+             targets = targets.slice(0,maxCount)
           }
-          step.text = `选择 ${targets.length} 个目标`
+           step.text = `选择 ${targets.length} 个目标${block.maxCount && typeof block.maxCount !== 'number' ? `（${resolveDynamicInt(block.maxCount, actor, 1, 12).detail}）` : ''}`
           break
         }
         case 'roll_action_check': {
+          const modifier = block.modifier === undefined ? { value: 0, detail: '' } : resolveDynamicInt(block.modifier, actor, -99, 99)
           const advantage = block.advantage === 'auto' ? (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'grant_advantage_against'))) ? 'advantage' : targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'impose_disadvantage_against'))) ? 'disadvantage' : 'normal') : block.advantage
           const a=roll(12), b=roll(12), bonus = advantage === 'normal' ? 0 : roll(6)*(advantage === 'advantage' ? 1 : -1)
           const trait = block.trait === 'primary_weapon' ? actor?.primaryWeaponTrait : block.trait === 'secondary_weapon' ? actor?.secondaryWeaponTrait : block.trait === 'spellcast' ? actor?.spellcastTrait : block.trait
           const traitBonus=number(trait ? actor?.attributes[trait as keyof typeof actor.attributes] : null)
-          const total=a+b+bonus+traitBonus+(block.modifier ?? 0)
+           const total=a+b+bonus+traitBonus+modifier.value
           const difficulty=block.difficulty === 'target_defense' ? (targets[0]?.defense ?? options.mockTarget?.defense ?? 0) : block.difficulty ?? 0
           lastRoll={total,outcome:a===b?'critical':total>=difficulty?'hit':'miss',critical:a===b,hopeOrFear:a===b?'critical':a>b?'hope':'fear'}
-          step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
-          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+(block.modifier ?? 0),dice:[]}})
+           step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}${modifier.detail ? `（${modifier.detail}）` : ''}`
+           const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+modifier.value,dice:[]}})
           if (requestId && options.sync?.subscribeEvent) {
             const result = await new Promise<{total:number;critical:boolean;outcome?:string}>((resolve,reject) => {
               const stop=options.sync!.subscribeEvent!(event => {
@@ -159,7 +176,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               const timer=setTimeout(() => { stop(); reject(new Error('ACTION_ROLL_TIMEOUT')) },15000)
             })
             lastRoll={total:result.total,critical:result.critical,outcome:result.critical?'critical':result.total>=difficulty?'hit':'miss',hopeOrFear:result.outcome??'fear'}
-            step.total=lastRoll.total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${lastRoll.total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
+             step.total=lastRoll.total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${lastRoll.total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}${modifier.detail ? `（${modifier.detail}）` : ''}`
           }
           break
         }
@@ -171,26 +188,43 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'deal_damage': {
           const f=parseFormula(block.useWeapon === 'primary' ? actor?.primaryWeaponDamage ?? block.formula : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage ?? block.formula : block.formula)
           const count=f.count*(block.scaleByProficiency ? actor?.proficiency ?? 1 : 1)
-          let total=f.modifier+Array.from({length:count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)
-          if (lastRoll.critical && f.sides) total+=f.sides
-          if (block.halfDamage) total=Math.floor(total/2)
-          if (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === (block.damageType === 'physical' ? 'resistance_physical' : 'resistance_magic'))))) total=Math.floor(total/2)
-          step.total=total; step.text=`造成 ${total} 点${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
-          for (const target of targets) if (block.mode === 'direct_hp_marks') applyTrack(target.name,'hp',Math.max(0,total),true)
-          else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:block.formula,severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
+           const baseTotal=f.modifier+Array.from({length:count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
+           const bonusRolls=new Map<string,number>()
+           const details: string[]=[]
+           for (const target of targets) {
+             let total=baseTotal
+             const parts=[`基础 ${block.formula} = ${baseTotal}`]
+             for (const bonus of block.conditionalBonuses ?? []) {
+               if (bonus.condition && !condition(bonus.condition,target)) continue
+               if (!bonusRolls.has(bonus.id)) { const formula=parseFormula(bonus.formula); const dice=formula.count*(bonus.scaleByProficiency ? actor?.proficiency ?? 1 : 1); bonusRolls.set(bonus.id,formula.modifier+Array.from({length:dice},()=>roll(formula.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && formula.sides ? formula.sides : 0)) }
+               const extra=bonusRolls.get(bonus.id)!
+               total+=extra
+               parts.push(`${bonus.label ?? bonus.formula} +${extra}`)
+             }
+             if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
+             const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}`
+             if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
+             details.push(`${target.name} ${total} 点（${parts.join('，')}）`)
+             if (block.mode === 'direct_hp_marks') applyTrack(target.name,'hp',Math.max(0,total),true)
+             else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
+           }
+           step.total=targets.length===1 ? Number(details[0]?.match(/ (\d+) 点/)?.[1] ?? baseTotal) : undefined
+           step.text=`造成${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害：${details.join('；') || `${baseTotal} 点`}`
           break
         }
         case 'modify_resource': {
+           const amount=resolveDynamicInt(block.amount,actor,0,99)
+           if (amount.value<=0) { step.text=`无需调整资源${amount.detail ? `（${amount.detail}）` : ''}`; break }
           const names=block.target==='self'?[actorName]:targets.map(t=>t.name)
           for(const name of names) {
-            if (block.resource==='hp'||block.resource==='stress'||block.resource==='armor') applyTrack(name,block.resource,block.amount,block.mode==='mark'||block.mode==='subtract')
-            else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===name); if(character) for(let n=0;n<block.amount;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name,resource:'hope',delta:-delta}) } }
-            else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<block.amount;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*block.amount; undo.push({name:'room',resource:'fear',delta:-delta*block.amount}) }
-            else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===name); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<block.amount;n++) submit({type:'character.adjustIndicator',name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*block.amount; undo.push({name,resource:`indicator:${indicator.name}`,delta:-delta*block.amount}) } }
+             if (block.resource==='hp'||block.resource==='stress'||block.resource==='armor') applyTrack(name,block.resource,amount.value,block.mode==='mark'||block.mode==='subtract')
+             else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===name); if(character) for(let n=0;n<amount.value;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name,resource:'hope',delta:-delta}) } }
+             else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*amount.value; undo.push({name:'room',resource:'fear',delta:-delta*amount.value}) }
+             else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===name); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:character.name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*amount.value; undo.push({name,resource:`indicator:${indicator.name}`,delta:-delta*amount.value}) } }
           }
-          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${block.amount}`; break
+           step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${amount.value}${amount.detail ? `（${amount.detail}）` : ''}`; break
         }
-        case 'apply_status': for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const status: ActorStatus={id:crypto.randomUUID(),actorKey:target.actor?toActorKey(target.actor):`pc:${target.name}`,statusId:block.statusId,label:block.label,polarity:block.polarity,stacks:block.stacks??1,visibility:block.visibility??'public',expiresOn:block.expiresOn,effects:block.effects}; statuses.push(status); submit({type:'status.apply',status}) } step.text=`施加${block.label}状态`; break
+        case 'apply_status': { const stacks=resolveDynamicInt(block.stacks??1,actor,1,99); for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const status: ActorStatus={id:crypto.randomUUID(),actorKey:target.actor?toActorKey(target.actor):`pc:${target.name}`,statusId:block.statusId,label:block.label,polarity:block.polarity,stacks:stacks.value,visibility:block.visibility??'public',expiresOn:block.expiresOn,effects:block.effects}; statuses.push(status); submit({type:'status.apply',status}) } step.text=`施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}`; break }
         case 'remove_status': {
           for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const actorKey=target.actor?toActorKey(target.actor):`pc:${target.name}` as const; submit({type:'status.remove',actorKey,statusId:block.statusId,clearPolarity:block.clearPolarity,stacks:block.stacks}); for(let i=statuses.length-1;i>=0;i--) if(statuses[i].actorKey===actorKey && (block.statusId===undefined||statuses[i].statusId===block.statusId) && (block.clearPolarity===undefined||statuses[i].polarity===block.clearPolarity)) statuses.splice(i,1) }
           const what = block.statusId ? termZh(ACTION_STATUS_ZH, block.statusId) : block.clearPolarity ? `全部${termZh(ACTION_POLARITY_ZH, block.clearPolarity)}` : ''
@@ -202,11 +236,11 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           await execute(passed ? block.thenBlocks : block.elseBlocks ?? [])
           break
         }
-        case 'prompt_choice': { flush(); const chosen=await options.choose?.(block.title,block.options.map(({id,label})=>({id,label}))) ?? block.options[0].id; const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
+        case 'prompt_choice': { flush(); const choices=block.options.map(({id,label})=>({id,label})); if(block.skippable) choices.push({id:'__skip__',label:block.skipLabel??'跳过'}); const chosen=await options.choose?.(block.title,choices) ?? choices[0].id; if(block.skippable && chosen==='__skip__') { step.text=`跳过：${block.title}`; break } const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
         case 'move_token': {
           const source=room.map?.tokens.find(token=>token.id===options.actor.tokenId)
           if(!source || !room.map) { step.text='未找到来源棋子'; break }
-          const radius = block.target === 'area' ? ({melee:MAP_RANGES[0].radius,very_close:MAP_RANGES[1].radius,close:MAP_RANGES[2].radius,far:MAP_RANGES[3].radius} as const)[block.range as 'melee'|'very_close'|'close'|'far'] : undefined
+           const radius = block.target === 'area' ? MOVE_RANGE_RADIUS[block.range] : undefined
           const centerDistance = (token: typeof source) => Math.hypot(
             token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2,
             token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2,
@@ -215,7 +249,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             ? room.map.tokens.filter(token => token.id !== source.id && radius !== undefined && tokenTouchesRange(source,radius,token) &&
               (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character')))
               .sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
-            : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is typeof source => !!token)
+             : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is typeof source => !!token).sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
           const tokenHasPreventMovement = (token: MapToken): boolean => {
             const keys = new Set<string>()
             if (token.binding?.kind === 'character') keys.add(`pc:${token.binding.characterName}`)
@@ -237,11 +271,13 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const dist=Math.hypot(dx,dy)
             if(dist===0) continue
             const ux=dx/dist, uy=dy/dist
-            const steps=block.target === 'area'
-              ? block.direction === 'knockback' ? Math.max(1,Math.ceil(radius!+1-dist)) : Math.max(0,Math.ceil(dist-1))
-              : block.direction === 'knockback' ? block.cells : Math.min(block.cells,Math.max(0,Math.floor(dist)-1))
+             const targetRadius=block.distanceMode==='to_range' ? MOVE_RANGE_RADIUS[block.targetRange!] : undefined
+             if (targetRadius !== undefined && (block.direction === 'pull' ? tokenTouchesRange(source,targetRadius,token) : !tokenTouchesRange(source,targetRadius,token))) continue
+             const steps=targetRadius !== undefined ? Math.min((options.mapSize ?? MAP_SIZE)*2, Math.ceil(dist)+(options.mapSize ?? MAP_SIZE)) : block.target === 'area'
+               ? block.cells ?? (block.direction === 'knockback' ? Math.max(1,Math.ceil(radius!+1-dist)) : Math.max(0,Math.ceil(dist-1)))
+               : block.direction === 'knockback' ? block.cells! : Math.min(block.cells!,Math.max(0,Math.floor(dist)-1))
             const sign=block.direction === 'knockback' ? 1 : -1
-            const collision=block.target === 'area' ? block.collision ?? 'pass_through' : 'pass_through'
+             const collision=block.collision ?? 'pass_through'
             const origin={x:token.x,y:token.y}
             let destination=origin
             let previous=origin
@@ -261,6 +297,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 candidate.y < source.y+mapTokenSize(source) && candidate.y+size > source.y) break
               if(occupied && collision==='stop') break
               if(!occupied) destination=candidate
+               if(targetRadius !== undefined && (block.direction === 'pull' ? tokenTouchesRange(source,targetRadius,{...token,...candidate}) : !tokenTouchesRange(source,targetRadius,{...token,...candidate}))) break
             }
             const {x,y}=destination
             if(x===token.x && y===token.y) continue
@@ -268,17 +305,18 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             submit({type:'map.token.update',id:token.id,patch:{x,y}})
             token.x=x; token.y=y
           }
-          step.text=block.target === 'area'
-            ? `${termZh(ACTION_MODE_ZH, block.direction)}${termZh(ACTION_MODE_ZH, block.faction ?? 'all')}范围目标`
-            : `${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`
+           step.text=block.distanceMode === 'to_range' ? `${termZh(ACTION_MODE_ZH, block.direction)}${block.target === 'area' ? '范围目标' : '已选目标'}至${block.targetRange === 'melee' ? '近战' : block.targetRange === 'very_close' ? '邻近' : block.targetRange === 'close' ? '近距离' : '远距离'}` : block.target === 'area' ? `${termZh(ACTION_MODE_ZH, block.direction)}${termZh(ACTION_MODE_ZH, block.faction ?? 'all')}范围目标` : `${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`
           break
         }
         case 'adjust_clock': {
           const clock=room.clocks.find(item=>item.name===block.clockName)
+          let detail=''
           if(block.mode==='create'&&!clock) {
-            const created={id:crypto.randomUUID(),name:block.clockName,value:0,max:block.max??4}
+            const max=resolveDynamicInt(block.max??4,actor,2,12)
+            const created={id:crypto.randomUUID(),name:block.clockName,value:0,max:max.value}
             submit({type:'clock.create',id:created.id,name:created.name,max:created.max})
             room.clocks.push(created)
+            detail=`，共 ${max.value} 格${max.detail ? `（${max.detail}）` : ''}`
           } else if(clock&&block.mode==='reset') {
             submit({type:'clock.reset',id:clock.id})
             clock.value=0
@@ -286,11 +324,12 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             submit({type:'clock.delete',id:clock.id})
             room.clocks.splice(room.clocks.indexOf(clock),1)
           } else if(clock&&block.mode==='tick') {
-            const delta=block.delta??1
-            for(let n=0;n<Math.abs(delta);n++) submit({type:'clock.adjust',id:clock.id,delta:delta>0?1:-1})
-            clock.value=Math.max(0,Math.min(clock.max,clock.value+delta))
+            const delta=resolveDynamicInt(block.delta??1,actor,-12,12)
+            for(let n=0;n<Math.abs(delta.value);n++) submit({type:'clock.adjust',id:clock.id,delta:delta.value>0?1:-1})
+            clock.value=Math.max(0,Math.min(clock.max,clock.value+delta.value))
+            detail=` ${delta.value} 格${delta.detail ? `（${delta.detail}）` : ''}`
           }
-          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}倒计时「${block.clockName}」`
+          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}倒计时「${block.clockName}」${detail}`
           break
         }
         case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.title?`${block.title}：${block.text}`:block.text; break

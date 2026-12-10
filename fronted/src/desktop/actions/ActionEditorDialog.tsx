@@ -14,11 +14,14 @@ import {
   type ActorStatus,
   type CharacterAttribute,
   type CharacterSummary,
+  type DynamicInt,
+  type DynamicStatRef,
+  type MoveRangeBand,
   type RoomV2Model,
   type StatusExpiry,
   type StatusPolarity,
 } from '@dhgc/shared/desktop'
-import { runActionScript, type DryRunStep } from './action-runner'
+import { resolveDynamicInt, runActionScript, type DryRunStep } from './action-runner'
 import ActionDryRunMap from './ActionDryRunMap'
 import {
   BLOCK_CATALOG,
@@ -65,7 +68,29 @@ const PALETTE_GROUPS = (['blue', 'red', 'yellow', 'slate'] as const).map(cat => 
   cat,
   items: BLOCK_CATALOG.filter(item => item.category === cat),
 }))
-const INLINE_PICKER_LEAF = BLOCK_CATALOG.filter(item => item.kind !== 'if_else' && item.kind !== 'prompt_choice')
+const DYNAMIC_STATS: Array<{value: DynamicStatRef; label: string}> = [
+  {value:'agility',label:'敏捷'},{value:'strength',label:'力量'},{value:'finesse',label:'灵巧'},
+  {value:'instinct',label:'本能'},{value:'presence',label:'风度'},{value:'knowledge',label:'知识'},
+  {value:'proficiency',label:'熟练度'},{value:'spellcast',label:'施法属性'},
+]
+
+function DynamicIntInput({label,value,onChange,character,min,max,positive=false}: {label:string;value:DynamicInt;onChange:(value:DynamicInt)=>void;character:CharacterSummary;min:number;max:number;positive?:boolean}) {
+  const [lastFixed,setLastFixed]=useState(typeof value==='number'?value:positive?1:0)
+  const dynamic=typeof value!=='number'
+  const current=(stat:DynamicStatRef)=>stat==='proficiency'?(Number(character.proficiency)||0): Number(character.attributes[(stat==='spellcast'?character.spellcastTrait:stat) as keyof CharacterSummary['attributes']])||0
+  return <div className={`ae-field ae-dynamic ${dynamic?'is-dynamic':''}`}>
+    <span>{label}</span>
+    <div className="ae-dynamic__control">
+      {dynamic ? <>
+        <select aria-label={`${label}引用属性`} value={value.stat} onChange={e=>onChange({...value,stat:e.target.value as DynamicStatRef})}>
+          {DYNAMIC_STATS.map(stat=><option key={stat.value} value={stat.value}>{stat.label}{stat.value==='spellcast'&&character.spellcastTrait?`·${DYNAMIC_STATS.find(item=>item.value===character.spellcastTrait)?.label??''}`:''}（当前 {current(stat.value)>=0?'+':''}{current(stat.value)}）</option>)}
+        </select>
+        <button type="button" className="ae-dynamic__minimum" onClick={()=>onChange({...value,min:value.min===1?2:value.min===2?undefined:1})}>{value.min===undefined?'不限':`≥${value.min}`}</button>
+      </> : <input aria-label={label} type="number" min={min} max={max} value={value} onChange={e=>{const next=Math.max(min,Math.min(max,Number(e.target.value)||0));setLastFixed(next);onChange(next)}} />}
+      <button type="button" className="ae-dynamic__toggle" aria-label={dynamic?`${label}改为固定数字`:`${label}改为引用属性`} onClick={()=>{if(dynamic)onChange(lastFixed);else{setLastFixed(value);onChange({kind:'stat',stat:'agility',...(positive?{min:1}:{})})}}}>{dynamic?'属':'数'}</button>
+    </div>
+  </div>
+}
 
 function actionDraftStorageKey(roomCode: string, characterName: string): string {
   return `dhol-action-draft-${roomCode}-${encodeURIComponent(characterName)}`
@@ -124,10 +149,11 @@ interface BlockDragHandlers {
   onEndDrag: () => void
 }
 
-function DropPreviewLine({ lineKey }: { lineKey: string }) {
+function DropPreviewLine({ lineKey, label }: { lineKey: string; label: string }) {
   return (
     <div className="ae-drop-line" aria-hidden="true" data-drop-line={lineKey}>
       <span className="ae-drop-line__anchor" />
+      <span className="ae-drop-line__label">放入「{label}」</span>
     </div>
   )
 }
@@ -157,6 +183,7 @@ const BlockListEditor = memo(function BlockListEditor({
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const containerKey = containerTargetKey(container)
+  const containerLabel = container.kind === 'if_then' ? '满足条件' : container.kind === 'if_else' ? '否则' : container.kind === 'choice_option' ? '当前选项' : '顶层'
   const isContainerTarget = dropIndicator?.containerKey === containerKey
   const isEmptyDropOk = blocks.length === 0 && isContainerTarget && Boolean(dropIndicator?.valid)
   const isEmptyDropInvalid = blocks.length === 0 && isContainerTarget && dropIndicator?.valid === false
@@ -232,7 +259,7 @@ const BlockListEditor = memo(function BlockListEditor({
         const isDragging = draggingBlockId === block.id
         return (
           <div key={block.id} className="ae-block-slot">
-            {showLineAt(index) && <DropPreviewLine lineKey={`${containerKey}:${index}`} />}
+            {showLineAt(index) && <DropPreviewLine lineKey={`${containerKey}:${index}`} label={containerLabel} />}
             <div
               className={`ae-block ae-block--${meta.category} ${isDragging ? 'is-dragging' : ''}`}
               data-block-id={block.id}
@@ -270,7 +297,7 @@ const BlockListEditor = memo(function BlockListEditor({
           </div>
         )
       })}
-      {showLineAt(blocks.length) && <DropPreviewLine lineKey={`${containerKey}:${blocks.length}`} />}
+      {showLineAt(blocks.length) && <DropPreviewLine lineKey={`${containerKey}:${blocks.length}`} label={containerLabel} />}
       {isListDropInvalid && (
         <div className="ae-drop-invalid-tip" role="status">
           {dropIndicator?.message ?? '无法放入此处'}
@@ -283,12 +310,13 @@ const BlockListEditor = memo(function BlockListEditor({
           </button>
           {pickerOpen && (
             <div className="ae-inline-picker">
-              {(depth < MAX_DEPTH ? BLOCK_CATALOG : INLINE_PICKER_LEAF).map(item => (
+              {BLOCK_CATALOG.map(item => (
                 <button
                   key={item.kind}
                   type="button"
                   draggable
                   className={`ae-palette-chip ae-palette-chip--${item.category}`}
+                  disabled={depth >= MAX_DEPTH && (item.kind === 'if_else' || item.kind === 'prompt_choice')}
                   onClick={() => append(item.kind)}
                   onDragStart={e => dragHandlers.onStartPaletteDrag(item.kind, e)}
                   onDragEnd={dragHandlers.onEndDrag}
@@ -296,6 +324,7 @@ const BlockListEditor = memo(function BlockListEditor({
                   {item.label}
                 </button>
               ))}
+              {depth >= MAX_DEPTH && <small>已达最深第 3 层，此处仅可添加普通积木</small>}
             </div>
           )}
         </div>
@@ -479,9 +508,10 @@ function ConditionEditor({
             </select>
           </label>
           <label className="ae-field">
-            <span>状态 ID</span>
-            <input value={condition.statusId} maxLength={64} onChange={e => onChange({ ...condition, statusId: e.target.value })} />
+            <span>状态</span>
+            <select value={['vulnerable','restrained','hidden'].includes(condition.statusId)?condition.statusId:'custom'} onChange={e=>onChange({...condition,statusId:e.target.value==='custom'?'custom_status':e.target.value})}><option value="vulnerable">脆弱</option><option value="restrained">束缚</option><option value="hidden">隐匿</option><option value="custom">自定义状态</option></select>
           </label>
+          {!['vulnerable','restrained','hidden'].includes(condition.statusId) && <label className="ae-field"><span>自定义状态</span><input value={condition.statusId} maxLength={64} onChange={e=>onChange({...condition,statusId:e.target.value})} /></label>}
           <label className="ae-check">
             <input type="checkbox" checked={Boolean(condition.negated)} onChange={e => onChange({ ...condition, negated: e.target.checked })} />
             <span>取反(不具有)</span>
@@ -499,9 +529,10 @@ function ConditionEditor({
           </label>
           <label className="ae-field">
             <span>判定</span>
-            <select value={condition.op} onChange={e => onChange({ ...condition, op: e.target.value as 'gte_half' | 'full' | 'gte', value: e.target.value === 'gte' ? (condition.value ?? 1) : undefined })}>
+            <select value={condition.op} onChange={e => onChange({ ...condition, op: e.target.value as 'gte_half' | 'full' | 'not_full' | 'gte', value: e.target.value === 'gte' ? (condition.value ?? 1) : undefined })}>
               <option value="gte_half">剩余 ≥ 一半</option>
               <option value="full">满生命</option>
+              <option value="not_full">生命未满</option>
               <option value="gte">剩余 ≥ 数值</option>
             </select>
           </label>
@@ -573,6 +604,9 @@ function BlockFields({
   onManualRangeEdit?: (blockId: string) => void
   onChange: (next: ActionBlock) => void
 }) {
+  const [collapsedBranches,setCollapsedBranches]=useState<string[]>([])
+  const [showEmptyElse,setShowEmptyElse]=useState(false)
+  const toggleBranch=(key:string)=>setCollapsedBranches(items=>items.includes(key)?items.filter(item=>item!==key):[...items,key])
   switch (block.kind) {
     case 'pay_resource':
       return (
@@ -600,10 +634,7 @@ function BlockFields({
               <input value={block.indicatorName ?? ''} maxLength={32} onChange={e => onChange({ ...block, indicatorName: e.target.value })} />
             </label>
           )}
-          <label className="ae-field ae-field--num">
-            <span>数量</span>
-            <input type="number" min={1} max={99} value={block.amount} onChange={e => onChange({ ...block, amount: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />
-          </label>
+          <DynamicIntInput label="数量" value={block.amount} onChange={amount=>onChange({...block,amount})} character={character} min={1} max={99} positive />
           <label className="ae-field">
             <span>不足时</span>
             <select value={block.onInsufficient ?? 'abort'} onChange={e => onChange({ ...block, onInsufficient: e.target.value as 'warn' | 'abort' })}>
@@ -670,10 +701,7 @@ function BlockFields({
             </label>
           )}
           {block.mode === 'multi' && (
-            <label className="ae-field ae-field--num">
-              <span>上限</span>
-              <input type="number" min={1} max={12} value={block.maxCount ?? 3} onChange={e => onChange({ ...block, maxCount: Math.max(1, Math.min(12, Number(e.target.value) || 1)) })} />
-            </label>
+            <DynamicIntInput label="上限" value={block.maxCount ?? 3} onChange={maxCount=>onChange({...block,maxCount})} character={character} min={1} max={12} positive />
           )}
         </div>
       )
@@ -686,10 +714,7 @@ function BlockFields({
               {ROLL_TRAIT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </label>
-          <label className="ae-field ae-field--num">
-            <span>额外加值</span>
-            <input type="number" min={-99} max={99} value={block.modifier ?? 0} onChange={e => onChange({ ...block, modifier: Math.max(-99, Math.min(99, Number(e.target.value) || 0)) })} />
-          </label>
+          <DynamicIntInput label="额外加值" value={block.modifier ?? 0} onChange={modifier=>onChange({...block,modifier})} character={character} min={-99} max={99} />
           <label className="ae-field">
             <span>优劣势</span>
             <select value={block.advantage} onChange={e => onChange({ ...block, advantage: e.target.value as typeof block.advantage })}>
@@ -802,6 +827,25 @@ function BlockFields({
               <span>半伤</span>
             </label>
           </div>
+          {(block.conditionalBonuses?.length ?? 0) > 0 && <div className="ae-bonus-list">
+            <strong>条件增伤（按每个目标单独判定）</strong>
+            {block.conditionalBonuses!.map((bonus,index)=>{
+              const condition=bonus.condition
+              const mode=condition?.kind==='hp_check' ? condition.op==='not_full'?'not_full':'full' : condition?.kind==='has_status' ? condition.target==='self'?'self':condition.negated?'not_has_status':'has_status' : 'always'
+              const update=(patch:typeof bonus)=>onChange({...block,conditionalBonuses:block.conditionalBonuses!.map((item,i)=>i===index?patch:item)})
+              return <div className="ae-bonus-row" key={bonus.id}>
+                <span>当</span>
+                <select aria-label="增伤条件" value={mode} onChange={e=>{const selected=e.target.value;update({...bonus,condition:selected==='always'?undefined:selected==='full'||selected==='not_full'?{kind:'hp_check',target:'target',op:selected}:{kind:'has_status',target:selected==='self'?'self':'target',statusId:'vulnerable',negated:selected==='not_has_status'}})}}>
+                  <option value="has_status">目标具有状态</option><option value="not_has_status">目标不具有状态</option><option value="self">自身具有状态</option><option value="full">目标生命已满</option><option value="not_full">目标生命未满</option><option value="always">总是</option>
+                </select>
+                {condition?.kind==='has_status' && <><select aria-label="增伤状态" value={['vulnerable','restrained','hidden'].includes(condition.statusId)?condition.statusId:'custom'} onChange={e=>update({...bonus,condition:{...condition,statusId:e.target.value==='custom'?'custom_status':e.target.value}})}><option value="vulnerable">脆弱</option><option value="restrained">束缚</option><option value="hidden">隐匿</option><option value="custom">自定义状态</option></select>{!['vulnerable','restrained','hidden'].includes(condition.statusId)&&<input aria-label="自定义状态" value={condition.statusId} onChange={e=>update({...bonus,condition:{...condition,statusId:e.target.value}})} />}</>}
+                <span>额外</span><input aria-label="增伤公式" value={bonus.formula} onChange={e=>update({...bonus,formula:e.target.value})} />
+                <label className="ae-check"><input type="checkbox" checked={Boolean(bonus.scaleByProficiency)} onChange={e=>update({...bonus,scaleByProficiency:e.target.checked})} />按熟练度</label>
+                <button type="button" aria-label="删除条件增伤" onClick={()=>onChange({...block,conditionalBonuses:block.conditionalBonuses!.filter((_,i)=>i!==index)})}>×</button>
+              </div>
+            })}
+          </div>}
+          {(block.conditionalBonuses?.length ?? 0)<4 && <button type="button" className="ae-inline-add__btn" onClick={()=>onChange({...block,conditionalBonuses:[...(block.conditionalBonuses??[]),{id:newId('bonus'),condition:{kind:'has_status',target:'target',statusId:'vulnerable'},formula:'1d8'}]})}>{block.conditionalBonuses?.length?'+ 再添一条条件增伤':'+ 添加条件增伤'}</button>}
         </>
       )
     case 'modify_resource':
@@ -840,10 +884,7 @@ function BlockFields({
               <input value={block.indicatorName ?? ''} maxLength={32} onChange={e => onChange({ ...block, indicatorName: e.target.value })} />
             </label>
           )}
-          <label className="ae-field ae-field--num">
-            <span>数量</span>
-            <input type="number" min={1} max={99} value={block.amount} onChange={e => onChange({ ...block, amount: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />
-          </label>
+          <DynamicIntInput label="数量" value={block.amount} onChange={amount=>onChange({...block,amount})} character={character} min={1} max={99} positive />
         </div>
       )
     case 'apply_status': {
@@ -889,10 +930,7 @@ function BlockFields({
               </label>
             </>
           )}
-          <label className="ae-field ae-field--num">
-            <span>层数</span>
-            <input type="number" min={1} max={99} value={block.stacks ?? 1} onChange={e => onChange({ ...block, stacks: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />
-          </label>
+          <DynamicIntInput label="层数" value={block.stacks ?? 1} onChange={stacks=>onChange({...block,stacks})} character={character} min={1} max={99} positive />
           <label className="ae-field">
             <span>持续至</span>
             <select value={block.expiresOn} onChange={e => onChange({ ...block, expiresOn: e.target.value as StatusExpiry })}>
@@ -940,8 +978,9 @@ function BlockFields({
       return (
         <div className="ae-cblock">
           <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
-          <div className="ae-cblock__branch">
-            <div className="ae-cblock__label">满足条件时执行</div>
+          <div className={`ae-cblock__branch ae-cblock__branch--depth-${depth+1}`}>
+            <button type="button" className="ae-cblock__label" aria-label={collapsedBranches.includes('then')?'展开分支':'收起分支'} onClick={()=>toggleBranch('then')}>{collapsedBranches.includes('then')?'▸':'▾'} 满足条件时执行 <small>{depth+1}层{depth+1===MAX_DEPTH?'·最深':''}</small></button>
+            {collapsedBranches.includes('then') ? <div className="ae-branch-summary">{block.thenBlocks.length} 步：{block.thenBlocks.slice(0,2).map(item=>BLOCK_META_MAP[item.kind].label).join(' → ')}</div> :
             <BlockListEditor
               blocks={block.thenBlocks}
               container={{ kind: 'if_then', blockId: block.id }}
@@ -953,10 +992,11 @@ function BlockFields({
               dragHandlers={dragHandlers}
               onManualRangeEdit={onManualRangeEdit}
               onChange={thenBlocks => onChange({ ...block, thenBlocks })}
-            />
+            />}
           </div>
-          <div className="ae-cblock__branch">
-            <div className="ae-cblock__label">否则执行（可选）</div>
+          {(block.elseBlocks?.length || showEmptyElse) ? <div className={`ae-cblock__branch ae-cblock__branch--depth-${depth+1} ae-cblock__branch--else`}>
+            <button type="button" className="ae-cblock__label" aria-label={collapsedBranches.includes('else')?'展开分支':'收起分支'} onClick={()=>toggleBranch('else')}>{collapsedBranches.includes('else')?'▸':'▾'} 否则执行 <small>{depth+1}层{depth+1===MAX_DEPTH?'·最深':''}</small></button>
+            {collapsedBranches.includes('else') ? <div className="ae-branch-summary">{block.elseBlocks?.length??0} 步：{(block.elseBlocks??[]).slice(0,2).map(item=>BLOCK_META_MAP[item.kind].label).join(' → ')}</div> :
             <BlockListEditor
               blocks={block.elseBlocks ?? []}
               container={{ kind: 'if_else', blockId: block.id }}
@@ -968,8 +1008,8 @@ function BlockFields({
               dragHandlers={dragHandlers}
               onManualRangeEdit={onManualRangeEdit}
               onChange={elseBlocks => onChange({ ...block, elseBlocks })}
-            />
-          </div>
+            />}
+          </div> : <button type="button" className="ae-inline-add__btn" onClick={()=>setShowEmptyElse(true)}>+ 添加否则分支</button>}
         </div>
       )
     case 'prompt_choice':
@@ -989,10 +1029,13 @@ function BlockFields({
                 + 新增选项
               </button>
             )}
+            <label className="ae-check"><input type="checkbox" checked={Boolean(block.skippable)} onChange={e=>onChange({...block,skippable:e.target.checked})} />允许跳过</label>
+            {block.skippable && <label className="ae-field"><span>跳过按钮文案</span><input value={block.skipLabel??''} maxLength={32} placeholder="跳过" onChange={e=>onChange({...block,skipLabel:e.target.value||undefined})} /></label>}
           </div>
           {block.options.map((opt, idx) => (
-            <div key={opt.id} className="ae-cblock__branch">
+            <div key={opt.id} className={`ae-cblock__branch ae-cblock__branch--depth-${depth+1}`}>
               <div className="ae-cblock__option-head">
+                <button type="button" aria-label={collapsedBranches.includes(opt.id)?'展开分支':'收起分支'} onClick={()=>toggleBranch(opt.id)}>{collapsedBranches.includes(opt.id)?'▸':'▾'}</button>
                 <input
                   value={opt.label}
                   maxLength={64}
@@ -1003,7 +1046,7 @@ function BlockFields({
                     onChange({ ...block, options: next })
                   }}
                 />
-                {block.options.length > 2 && (
+                {block.options.length > (block.skippable ? 1 : 2) && (
                   <button
                     type="button"
                     className="ae-btn-sm is-danger"
@@ -1013,6 +1056,7 @@ function BlockFields({
                   </button>
                 )}
               </div>
+              {collapsedBranches.includes(opt.id) ? <div className="ae-branch-summary">{opt.blocks.length} 步：{opt.blocks.slice(0,2).map(item=>BLOCK_META_MAP[item.kind].label).join(' → ')}</div> :
               <BlockListEditor
                 blocks={opt.blocks}
                 container={{ kind: 'choice_option', blockId: block.id, optionId: opt.id }}
@@ -1028,23 +1072,24 @@ function BlockFields({
                   next[idx] = { ...opt, blocks: optBlocks }
                   onChange({ ...block, options: next })
                 }}
-              />
+              />}
             </div>
           ))}
         </div>
       )
     case 'move_token':
       return (
-        <div className="ae-field-row">
+        <div className="ae-move-fields"><div className="ae-field-row">
           <label className="ae-field">
-            <span>目标对象</span>
+            <span>对象</span>
             <select value={block.target} onChange={e => onChange(e.target.value === 'area'
-              ? { kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: defaultRangeForBlock('move_token_area', actionRange), faction: 'all', collision: 'pass_through' }
-              : { kind: 'move_token', id: block.id, target: 'targets', direction: block.direction, cells: block.cells ?? 2 })}>
+              ? { kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: defaultRangeForBlock('move_token_area', actionRange) as MoveRangeBand, faction: 'all', collision: block.collision, distanceMode:block.distanceMode, ...(block.distanceMode==='to_range'?{targetRange:block.targetRange??'close'}:{cells:block.cells}) }
+              : { kind: 'move_token', id: block.id, target: 'targets', direction: block.direction, collision:block.collision, distanceMode:block.distanceMode, ...(block.distanceMode==='to_range'?{targetRange:block.targetRange??'close'}:{cells:block.cells??2}) })}>
               <option value="targets">已选目标</option>
               <option value="area">范围内目标</option>
             </select>
           </label>
+          {block.target === 'area' && <label className="ae-field"><span>筛选范围</span><select value={block.range} onChange={e=>{onManualRangeEdit?.(block.id);onChange({...block,range:e.target.value as MoveRangeBand})}}>{RANGE_OPTIONS.filter(o=>['melee','very_close','close','far'].includes(o.value)).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}
           <label className="ae-field">
             <span>方向</span>
             <select value={block.direction} onChange={e => onChange({ ...block, direction: e.target.value as 'knockback' | 'pull' })}>
@@ -1052,38 +1097,22 @@ function BlockFields({
               <option value="pull">拉近</option>
             </select>
           </label>
-          {block.target === 'targets' && <label className="ae-field ae-field--num">
-            <span>格数</span>
-            <input type="number" min={1} max={30} value={block.cells} onChange={e => onChange({ ...block, cells: Math.max(1, Math.min(30, Number(e.target.value) || 1)) })} />
-          </label>}
-          {block.target === 'area' && <label className="ae-field">
-            <span>范围</span>
-            <select
-              value={block.range}
-              onChange={e => {
-                onManualRangeEdit?.(block.id)
-                onChange({ ...block, range: e.target.value as typeof block.range })
-              }}
-            >
-              {RANGE_OPTIONS.filter(o => o.value !== 'self').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>}
-          {block.target === 'area' && <label className="ae-field">
-            <span>目标类型</span>
+          <div className="ae-field"><span>距离 <span className="ae-move-switch"><button type="button" className={block.distanceMode!=='to_range'?'is-active':''} onClick={()=>onChange({...block,distanceMode:'cells',cells:block.cells??2,targetRange:undefined})}>按格数</button><button type="button" className={block.distanceMode==='to_range'?'is-active':''} onClick={()=>onChange({...block,distanceMode:'to_range',cells:undefined,targetRange:block.direction==='pull'?'melee':block.target==='area'&&block.range==='close'?'far':'close'})}>至射程</button></span></span>{block.distanceMode==='to_range'?<select aria-label="移至射程" value={block.targetRange??'close'} onChange={e=>onChange({...block,targetRange:e.target.value as MoveRangeBand})}>{RANGE_OPTIONS.filter(o=>['melee','very_close','close','far'].includes(o.value)).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:<input aria-label="移动格数" type="number" min={1} max={30} value={block.cells??(block.target==='area'?'':2)} placeholder={block.target==='area'?'自动':''} onChange={e=>onChange({...block,cells:e.target.value?Math.max(1,Math.min(30,Number(e.target.value))):undefined})} />}</div>
+        </div><div className="ae-field-row ae-move-fields__secondary">{block.target === 'area' && <label className="ae-field">
+            <span>筛选阵营</span>
             <select value={block.faction ?? 'all'} onChange={e => onChange({ ...block, faction: e.target.value as 'all' | 'ally' | 'enemy' })}>
               <option value="all">所有</option>
               <option value="ally">盟友</option>
               <option value="enemy">敌人</option>
             </select>
           </label>}
-          {block.target === 'area' && <label className="ae-field">
-            <span>碰撞</span>
+          <label className="ae-field">
+            <span>碰撞处理</span>
             <select value={block.collision ?? 'pass_through'} onChange={e => onChange({ ...block, collision: e.target.value as 'pass_through' | 'stop' })}>
               <option value="pass_through">穿过</option>
               <option value="stop">停止</option>
             </select>
-          </label>}
-        </div>
+          </label></div>{block.target==='area'&&block.distanceMode==='to_range'&&block.direction==='knockback'&&block.targetRange&&(['melee','very_close','close','far'].indexOf(block.targetRange)<=['melee','very_close','close','far'].indexOf(block.range))&&<small className="ae-move-hint">提示：已处于目标射程外的棋子不会被拉回</small>}</div>
       )
     case 'adjust_clock':
       return (
@@ -1102,16 +1131,10 @@ function BlockFields({
             </select>
           </label>
           {block.mode === 'tick' && (
-            <label className="ae-field ae-field--num">
-              <span>变化量</span>
-              <input type="number" min={-12} max={12} value={block.delta ?? 1} onChange={e => onChange({ ...block, delta: Math.max(-12, Math.min(12, Number(e.target.value) || 0)) })} />
-            </label>
+            <DynamicIntInput label="变化量" value={block.delta ?? 1} onChange={delta=>onChange({...block,delta})} character={character} min={-12} max={12} />
           )}
           {block.mode === 'create' && (
-            <label className="ae-field ae-field--num">
-              <span>最大格数</span>
-              <input type="number" min={2} max={12} value={block.max ?? 4} onChange={e => onChange({ ...block, max: Math.max(2, Math.min(12, Number(e.target.value) || 4)) })} />
-            </label>
+            <DynamicIntInput label="最大格数" value={block.max ?? 4} onChange={max=>onChange({...block,max})} character={character} min={2} max={12} positive />
           )}
         </div>
       )
@@ -1611,7 +1634,7 @@ export default function ActionEditorDialog({
     setDryRunning(true)
     setDryError(null)
     try {
-      const preview = computeDryRunPreview(selectedAction, simTokens, primaryTargetId)
+      const preview = computeDryRunPreview(selectedAction, simTokens, primaryTargetId, value=>resolveDynamicInt(value, character, 1, 12).value)
       const simTargets = preview.resolvedTargets.map(token => ({
         name: token.name,
         actor: token.binding?.kind === 'character'

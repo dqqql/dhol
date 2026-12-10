@@ -37,26 +37,61 @@ describe('ActionEditorDialog', () => {
     localStorage.clear()
   })
 
+  it('offers conditional damage, range movement, optional choice and a dynamic number toggle', async () => {
+    const room=createRoomV2Fixture()
+    const action:ActionScript={schemaVersion:1,id:'new-fields',name:'新字段',scope:'character',equipped:false,trigger:{kind:'on_manual_cast'},body:[
+      {kind:'deal_damage',id:'damage',formula:'1d8',damageType:'magic'},
+      {kind:'move_token',id:'move',target:'targets',direction:'pull',cells:2},
+      {kind:'adjust_clock',id:'clock',clockName:'飞行',mode:'create',max:4},
+      {kind:'prompt_choice',id:'choice',title:'追加',options:[{id:'one',label:'执行',blocks:[]},{id:'two',label:'放弃',blocks:[]}]},
+    ]}
+    await act(async()=>root.render(<ActionEditorDialog character={room.characters[0]} initialActions={[action]} room={room} ready onSave={()=>undefined} onClose={()=>undefined} />))
+    const block=(id:string)=>container.querySelector(`[data-block-id="${id}"]`)!
+    await act(async()=>{(Array.from(block('damage').querySelectorAll('button')).find(button=>button.textContent?.includes('添加条件增伤')) as HTMLButtonElement).click()})
+    expect(block('damage').querySelector('select[aria-label="增伤条件"]')).toBeTruthy()
+    expect((block('damage').querySelector('input[aria-label="增伤公式"]') as HTMLInputElement).value).toBe('1d8')
+    await act(async()=>{(Array.from(block('move').querySelectorAll('button')).find(button=>button.textContent==='至射程') as HTMLButtonElement).click()})
+    expect(block('move').querySelector('select[aria-label="移至射程"]')).toBeTruthy()
+    await act(async()=>{(block('clock').querySelector('button[aria-label="最大格数改为引用属性"]') as HTMLButtonElement).click()})
+    expect(block('clock').querySelector('select[aria-label="最大格数引用属性"]')).toBeTruthy()
+    await act(async()=>{(block('choice').querySelector('input[type="checkbox"]') as HTMLInputElement).click()})
+    expect(block('choice').textContent).toContain('跳过按钮文案')
+  })
+  it('collapses an empty otherwise branch and folds a choice option into one line', async () => {
+    const room=createRoomV2Fixture()
+    const action:ActionScript={schemaVersion:1,id:'branches',name:'分支',scope:'character',equipped:false,trigger:{kind:'on_manual_cast'},body:[{kind:'if_else',id:'if',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[]},{kind:'prompt_choice',id:'choice',title:'法术',options:[{id:'first',label:'火球术',blocks:[{kind:'broadcast_log',id:'log',text:'完成'}]},{id:'second',label:'锁链',blocks:[]}]}]}
+    await act(async()=>root.render(<ActionEditorDialog character={room.characters[0]} initialActions={[action]} room={room} ready onSave={()=>undefined} onClose={()=>undefined} />))
+    const branch=container.querySelector('[data-block-id="if"]')!
+    expect(branch.textContent).toContain('+ 添加否则分支')
+    await act(async()=>{(Array.from(branch.querySelectorAll('button')).find(button=>button.textContent?.includes('添加否则分支')) as HTMLButtonElement).click()})
+    expect(branch.textContent).toContain('否则执行')
+    const choice=container.querySelector('[data-block-id="choice"]')!
+    await act(async()=>{(choice.querySelector('button[aria-label="收起分支"]') as HTMLButtonElement).click()})
+    expect(choice.textContent).toContain('1 步：播报叙事卡')
+  })
+
   it('shows mode-specific movement fields and fills area range from the action header', async () => {
     const room = createRoomV2Fixture()
     const action: ActionScript = { schemaVersion: 1, id: 'move-test', name: '移动测试', scope: 'character', equipped: false, range: 'far', trigger: { kind: 'on_manual_cast' }, body: [{ kind: 'move_token', id: 'move', target: 'targets', direction: 'knockback', cells: 2 }] }
     await act(async () => root.render(<ActionEditorDialog character={room.characters[0]} initialActions={[action]} room={room} ready onSave={() => undefined} onClose={() => undefined} />))
     const fields = () => container.querySelector('.ae-block__body')!
-    const labels = () => Array.from(fields().querySelectorAll('label > span')).map(span => span.textContent)
-    expect(labels()).toEqual(['目标对象','方向','格数'])
+    const labels = () => Array.from(fields().querySelectorAll('.ae-field > span')).map(span => span.textContent)
+    expect(labels().join('、')).toContain('对象、方向、距离')
     const targetSelect = fields().querySelector('select')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(targetSelect, 'area')
       targetSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(labels()).toEqual(['目标对象','方向','范围','目标类型','碰撞'])
+    expect(labels().join('、')).toContain('对象、筛选范围、方向、距离')
+    expect(labels()).toContain('筛选阵营')
+    expect(labels()).toContain('碰撞处理')
     expect(Array.from(fields().querySelectorAll('select')).find(select => Array.from(select.options).some(option => option.value === 'far'))?.value).toBe('far')
-    expect(container.textContent).toContain('将远距离范围内所有目标击退至范围外（碰撞：穿过）')
+    expect(container.textContent).toContain('将远距离范围内所有目标击退 2 格')
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fields().querySelector('select')!, 'targets')
       fields().querySelector('select')!.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(labels()).toEqual(['目标对象','方向','格数'])
+    expect(labels().join('、')).toContain('对象、方向、距离')
     const headerRange = Array.from(container.querySelectorAll('select')).find(select =>
       Array.from(select.options).some(option => option.value === 'self') && Array.from(select.options).some(option => option.value === 'far'))!
     await act(async () => {
@@ -451,14 +486,17 @@ describe('ActionEditorDialog', () => {
 
     expect(moveBlockInTree(movedToRoot, 'if_outer', { kind: 'if_then', blockId: 'if_inner' }, 0)).toBe(movedToRoot)
 
-    // Depth > MAX_DEPTH (2) rejected: cannot put container into depth-2 innerIf.thenBlocks, nor depth-2 outerIf into depth-1 ch1.opt1
+    // Third-level branches are allowed; a fourth level is rejected.
     const depthCheck1 = canDropBlock(movedToRoot, { kind: 'palette', blockKind: 'if_else' }, { kind: 'if_then', blockId: 'if_inner' })
-    expect(depthCheck1.ok).toBe(false)
-    if (!depthCheck1.ok) expect(depthCheck1.reason).toBe('max_depth')
+    expect(depthCheck1.ok).toBe(true)
 
     const depthCheck2 = canDropBlock(movedToRoot, { kind: 'existing', blockId: 'if_outer' }, { kind: 'choice_option', blockId: 'ch1', optionId: 'opt1' })
-    expect(depthCheck2.ok).toBe(false)
-    if (!depthCheck2.ok) expect(depthCheck2.reason).toBe('max_depth')
+    expect(depthCheck2.ok).toBe(true)
+
+    const withThird = insertBlockInTree(movedToRoot, {kind:'if_else',id:'if_deep',condition:{kind:'last_roll',outcome:'hit'},thenBlocks:[]}, {kind:'if_then',blockId:'if_inner'}, 0)
+    const fourth = canDropBlock(withThird, {kind:'palette',blockKind:'if_else'}, {kind:'if_then',blockId:'if_deep'})
+    expect(fourth.ok).toBe(false)
+    if (!fourth.ok) expect(fourth.reason).toBe('max_depth')
 
     // Leaf block IS allowed inside depth-2 innerIf.thenBlocks (depth 2 + 0 <= 2)
     const leafDepthCheck = canDropBlock(movedToRoot, { kind: 'existing', blockId: 'log1' }, { kind: 'if_then', blockId: 'if_inner' })
