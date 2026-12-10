@@ -725,6 +725,65 @@
 .room-map-aim-bar strong { margin-right: auto; }
 .room-map-aim-bar button.is-active { background: var(--ink); color: #fff; }
 .room-map-aim-bar .room-map-aim-confirm { background: var(--red); color: #fff; border-color: var(--red); }
+.room-map-improv-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.room-map-improv-hint { position: relative; display: inline-flex; align-items: center; }
+.room-map-improv-hint__badge {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border, #111111);
+  border-radius: 0;
+  background: var(--surface, #ffffff);
+  color: var(--ink-secondary, #4a4a45);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: help;
+}
+.room-map-improv-hint__badge:hover:not(:disabled),
+.room-map-improv-hint__badge:focus-visible {
+  background: var(--surface-subtle, #ecece7);
+  color: var(--ink, #0a0a0a);
+  border-color: var(--ink, #0a0a0a);
+}
+.room-map-improv-hint__tooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  width: min(260px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #111111);
+  border-radius: 0;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #0a0a0a);
+  box-shadow: 4px 4px 0 var(--border, #111111);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.room-map-improv-hint__tooltip.is-side-bottom {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.room-map-improv-hint:hover .room-map-improv-hint__tooltip,
+.room-map-improv-hint:focus-within .room-map-improv-hint__tooltip {
+  visibility: visible;
+  opacity: 1;
+}
 .room-map-improv { display: inline-flex; gap: 0; }
 .room-map-improv button, .room-map-experience > button { border-radius: 0; background: #fff; color: var(--ink); }
 .room-map-improv button:hover, .room-map-experience > button:hover { background: #e9eef8; color: #111; }

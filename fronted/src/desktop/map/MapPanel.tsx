@@ -37,6 +37,7 @@ const MAX_ZOOM = 4.0
 const WIDTHS = [0.08, 0.16, 0.32]
 const PEN_COLORS = ['#111111', '#004BD6', '#E6332A', '#16A34A', '#E5A000', '#7C3AED', '#64748B']
 const LABEL_COLORS = ['#263950', '#004BD6', '#E6332A', '#16A34A', '#E5A000', '#7C3AED', '#111111']
+const IMPROVISED_HINT_TEXT = '此处的选项与行动编辑器里预设的动作独立，会叠加在原来的结算上，用来保留即兴判定的能力。'
 
 const imageLabels: Record<typeof MAP_IMAGES[number], string> = {
   bard: '吟游诗人',
@@ -563,6 +564,29 @@ export default function MapPanel({
   const [improvised, setImprovised] = useState<{ advantageCount: number; experienceIndices: number[] }>({ advantageCount: 0, experienceIndices: [] })
   const improvisedRef = useRef(improvised)
   const [experienceOpen, setExperienceOpen] = useState(false)
+  const improvisedHintBtnRef = useRef<HTMLButtonElement>(null)
+  const improvisedTooltipRef = useRef<HTMLSpanElement>(null)
+  const [improvisedTooltipPos, setImprovisedTooltipPos] = useState<{ side: 'top' | 'bottom'; shiftX: number }>({ side: 'top', shiftX: 0 })
+  const updateImprovisedTooltipPosition = useCallback(() => {
+    const anchor = improvisedHintBtnRef.current
+    const tooltip = improvisedTooltipRef.current
+    if (!anchor || !tooltip) return
+    const anchorRect = anchor.getBoundingClientRect()
+    const tipWidth = tooltip.offsetWidth || 260
+    const tipHeight = tooltip.offsetHeight || 64
+    const containerRect = dialog.current?.getBoundingClientRect()
+    const hasContainer = Boolean(containerRect && containerRect.width > 0 && containerRect.height > 0)
+    const minLeft = Math.max(8, (hasContainer ? containerRect!.left : 0) + 8)
+    const maxRight = Math.min(window.innerWidth - 8, (hasContainer ? containerRect!.right : window.innerWidth) - 8)
+    const minTop = Math.max(8, (hasContainer ? containerRect!.top : 0) + 8)
+    const maxBottom = Math.min(window.innerHeight - 8, (hasContainer ? containerRect!.bottom : window.innerHeight) - 8)
+    const topSpace = anchorRect.top - minTop
+    const bottomSpace = maxBottom - anchorRect.bottom
+    const side: 'top' | 'bottom' = topSpace < tipHeight + 8 && bottomSpace > topSpace ? 'bottom' : 'top'
+    const clampedLeft = Math.max(minLeft, Math.min(anchorRect.left, maxRight - tipWidth))
+    const shiftX = Math.round(clampedLeft - anchorRect.left)
+    setImprovisedTooltipPos(current => (current.side === side && current.shiftX === shiftX ? current : { side, shiftX }))
+  }, [])
   useEffect(() => { improvisedRef.current = improvised }, [improvised])
   const changeImprovised = (next: { advantageCount: number; experienceIndices: number[] }) => setImprovised(next)
   const resetImprovised = () => { changeImprovised({ advantageCount: 0, experienceIndices: [] }); setExperienceOpen(false) }
@@ -1518,8 +1542,35 @@ export default function MapPanel({
             {actionAiming.characterName} · {actionAiming.action.name} → {effectiveActionTargetTokens.length > 0 ? effectiveActionTargetTokens.map(t => t.name).join('、') : '点击地图 Token 选择目标'}
           </strong>
           {actionOutOfRange && <span className="room-map-aim-warning">部分目标超出建议射程（仍可执行）</span>}
-          <span className="room-map-improv" role="group" aria-label="即兴优劣势">
-            {([0, 1, -1] as const).map((value, index) => <button key={value} type="button" className={(value === 0 ? improvised.advantageCount === 0 : Math.sign(improvised.advantageCount) === value) ? 'is-active' : ''} onClick={() => changeImprovised({ ...improvisedRef.current, advantageCount: value === 0 ? 0 : Math.sign(improvisedRef.current.advantageCount) === value ? improvisedRef.current.advantageCount + value : value })}>{['常', `优${improvised.advantageCount > 1 ? `×${improvised.advantageCount}` : ''}`, `劣${improvised.advantageCount < -1 ? `×${-improvised.advantageCount}` : ''}`][index]}</button>)}
+          <span className="room-map-improv-wrap">
+            <span
+              className="room-map-improv-hint"
+              onMouseEnter={updateImprovisedTooltipPosition}
+              onFocus={updateImprovisedTooltipPosition}
+            >
+              <button
+                ref={improvisedHintBtnRef}
+                type="button"
+                className="room-map-improv-hint__badge"
+                aria-label={IMPROVISED_HINT_TEXT}
+                aria-describedby="room-map-improv-tooltip"
+                title={IMPROVISED_HINT_TEXT}
+              >
+                !
+              </button>
+              <span
+                ref={improvisedTooltipRef}
+                id="room-map-improv-tooltip"
+                role="tooltip"
+                className={`room-map-improv-hint__tooltip${improvisedTooltipPos.side === 'bottom' ? ' is-side-bottom' : ''}`}
+                style={improvisedTooltipPos.shiftX !== 0 ? { transform: `translateX(${improvisedTooltipPos.shiftX}px)` } : undefined}
+              >
+                {IMPROVISED_HINT_TEXT}
+              </span>
+            </span>
+            <span className="room-map-improv" role="group" aria-label="即兴优劣势">
+              {([0, 1, -1] as const).map((value, index) => <button key={value} type="button" className={(value === 0 ? improvised.advantageCount === 0 : Math.sign(improvised.advantageCount) === value) ? 'is-active' : ''} onClick={() => changeImprovised({ ...improvisedRef.current, advantageCount: value === 0 ? 0 : Math.sign(improvisedRef.current.advantageCount) === value ? improvisedRef.current.advantageCount + value : value })}>{['常', `优${improvised.advantageCount > 1 ? `×${improvised.advantageCount}` : ''}`, `劣${improvised.advantageCount < -1 ? `×${-improvised.advantageCount}` : ''}`][index]}</button>)}
+            </span>
           </span>
           <span className="room-map-experience"><button type="button" disabled={!characters.find(c => c.name === actionAiming.characterName)?.experiences?.length} onClick={() => setExperienceOpen(open => !open)}>调用经历{improvised.experienceIndices.length ? ` ×${improvised.experienceIndices.length}` : ''}</button>
             {experienceOpen && <span className="room-map-experience-menu">{(characters.find(c => c.name === actionAiming.characterName)?.experiences ?? []).map((experience, index) => <label key={index}><input type="checkbox" checked={improvised.experienceIndices.includes(index)} disabled={!improvised.experienceIndices.includes(index) && improvised.experienceIndices.length >= (characters.find(c => c.name === actionAiming.characterName)?.resources.hope ?? 0)} onChange={() => changeImprovised({ ...improvisedRef.current, experienceIndices: improvisedRef.current.experienceIndices.includes(index) ? improvisedRef.current.experienceIndices.filter(i => i !== index) : [...improvisedRef.current.experienceIndices, index] })} />{experience.name} {experience.bonus ?? '+2'}</label>)}</span>}
