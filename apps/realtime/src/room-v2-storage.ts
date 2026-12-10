@@ -205,6 +205,7 @@ export class RoomV2Storage {
   characterActions(): Record<string, ActionScript[]> { return Object.fromEntries(this.storage.sql.exec<{ name: string; actions_json: string }>('SELECT name, actions_json FROM panel_v2_character_actions').toArray().map(row => [row.name, JSON.parse(row.actions_json) as ActionScript[]])) }
   saveCharacterActions(name: string, actions: ActionScript[]): void { this.storage.sql.exec('INSERT INTO panel_v2_character_actions (name, actions_json) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET actions_json = excluded.actions_json', name, JSON.stringify(actions)) }
   actionInteraction(id: string): { interaction: ActionInteractionPrompt; resolved: boolean } | null { const row = this.storage.sql.exec<{ interaction_json: string; resolved: number }>('SELECT interaction_json, resolved FROM panel_v2_action_interactions WHERE id = ?', id).toArray()[0]; return row ? { interaction: JSON.parse(row.interaction_json) as ActionInteractionPrompt, resolved: row.resolved !== 0 } : null }
+  pendingActionInteractions(playerId: string): number { return this.storage.sql.exec<{ interaction_json: string }>('SELECT interaction_json FROM panel_v2_action_interactions WHERE resolved = 0 AND created_at_ms >= ?', Date.now() - 5 * 60 * 1000).toArray().filter(row => (JSON.parse(row.interaction_json) as ActionInteractionPrompt).targetPlayerId === playerId).length }
   saveActionInteraction(interaction: ActionInteractionPrompt): void { this.storage.sql.exec('INSERT INTO panel_v2_action_interactions (id, interaction_json, created_at_ms) VALUES (?, ?, ?)', interaction.id, JSON.stringify(interaction), Date.now()); this.pruneActionInteractions() }
   resolveActionInteraction(id: string): void { this.storage.sql.exec('UPDATE panel_v2_action_interactions SET resolved = 1 WHERE id = ?', id); this.pruneActionInteractions() }
   private pruneActionInteractions(): void { this.storage.sql.exec('DELETE FROM panel_v2_action_interactions WHERE resolved = 1 OR created_at_ms < ?', Date.now() - 5 * 60 * 1000) }
@@ -341,12 +342,13 @@ export class RoomV2Storage {
       const dice = this.storage.sql.exec<DiceRow>('SELECT record_json FROM panel_v2_dice ORDER BY seq DESC LIMIT 50').toArray().reverse().map(item => JSON.parse(item.record_json) as DiceRollRecord)
       const persistedBindings = row.character_bindings_json ? JSON.parse(row.character_bindings_json) as Record<string, string> : {}
       const characterBindings = Object.fromEntries(Object.entries(persistedBindings).filter(([name]) => characters.some(character => character.name === name)))
+      const automation = normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) as RoomAutomationSettings : null)
       return {
         room: {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
           expiresAt: meta.expiresAt, seq: row.seq, gmId: effectiveGmId(meta),
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
-          characters, characterBindings, characterActions: this.characterActions(), statuses: this.statuses().filter(status => status.visibility !== 'gm_only' || actor === effectiveGmId(meta)), fear: { value: row.fear, max: 12 }, automation: normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) as RoomAutomationSettings : null), clocks: this.clocks(), dice, roomLog: this.roomLog(),
+          characters, characterBindings, characterActions: automation.actionEditor ? this.characterActions() : {}, statuses: automation.actionEditor ? this.statuses().filter(status => status.visibility !== 'gm_only' || actor === effectiveGmId(meta)) : [], fear: { value: row.fear, max: 12 }, automation, clocks: this.clocks(), dice, roomLog: this.roomLog(),
           ...(includeMap ? { map: this.roomMap() } : {}),
           xCard: row.xcard_json ? JSON.parse(row.xcard_json) as RoomV2Model['xCard'] : { active: false, updatedAt: null },
         },

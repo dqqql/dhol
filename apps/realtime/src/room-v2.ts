@@ -206,7 +206,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     if (!session || session.exp <= Date.now() / 1000) { socket.close(1008, 'Session expired'); return }
     const access = this.db.sessionAccess(session.playerId)
     if (!access || session.roomId !== access.roomId || session.inviteCode !== access.inviteCode) { socket.close(1008, 'Session expired'); return }
-    const messageLength = typeof data === 'string' ? data.length : data.byteLength
+    const messageLength = typeof data === 'string' ? utf8Bytes(data) : data.byteLength
     if (messageLength > MAP_OVERLAY_MESSAGE_BYTES) {
       this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '消息超过大小限制' })
       return

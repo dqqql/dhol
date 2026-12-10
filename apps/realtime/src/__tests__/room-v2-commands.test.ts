@@ -38,6 +38,24 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
 }
 
 describe('Room V2 command commits', () => {
+  it('restricts status edits and unbound action saves to their owners or GM', async () => {
+    const room = fixture()
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    const actions = { type: 'character.saveActions' as const, protocolVersion: 2 as const, requestId: 'save', name: '阿岚', generation: 1, actions: [] }
+    await expect(room.commands.mutate('player-a', '甲', actions)).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('gm', '主持人', actions)
+    const statuses: Array<import('@dhgc/shared/desktop').ActorStatus> = []
+    room.db.statuses = () => statuses
+    room.db.saveStatus = status => { const index = statuses.findIndex(item => item.id === status.id); if (index >= 0) statuses[index] = status; else statuses.push(status) }
+    room.db.deleteStatus = id => { const index = statuses.findIndex(item => item.id === id); if (index >= 0) statuses.splice(index, 1) }
+    const status = { id: 's1', actorKey: 'pc:阿岚' as const, statusId: 'burning', label: '点燃', polarity: 'debuff' as const, stacks: 1, visibility: 'public' as const, expiresOn: 'manual' as const }
+    const apply = (requestId: string, target = status) => ({ type: 'status.apply' as const, protocolVersion: 2 as const, requestId, status: target })
+    await expect(room.commands.mutate('player-a', '甲', apply('unbound'))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'bind', name: '阿岚', generation: 1, playerId: 'player-a' })
+    await room.commands.mutate('player-a', '甲', apply('bound'))
+    await expect(room.commands.mutate('player-b', '乙', { type: 'status.remove', protocolVersion: 2, requestId: 'remove', actorKey: 'pc:阿岚', id: 's1' })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(room.commands.mutate('player-a', '甲', apply('gm-only', { ...status, id: 's2', visibility: 'gm_only' }))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+  })
   it('transfers GM authority and allows a self-claim only after the GM goes offline', async () => {
     const online = new Map([['gm', '主持人'], ['player-a', '甲'], ['player-b', '乙']])
     const room = fixture(undefined, 'gm', () => online)

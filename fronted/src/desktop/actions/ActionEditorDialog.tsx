@@ -1217,7 +1217,7 @@ export default function ActionEditorDialog({
   initialActions: ActionScript[]
   room: RoomV2Model
   ready: boolean
-  onSave: (actions: ActionScript[]) => void
+  onSave: (actions: ActionScript[]) => Promise<void> | void
   onClose: () => void
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -1251,6 +1251,7 @@ export default function ActionEditorDialog({
   const [saveMessage, setSaveMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
     initialRecovery.restored ? { kind: 'ok', text: '已自动恢复本地未同步草稿' } : null
   )
+  const [saving, setSaving] = useState(false)
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
   const [manualRangeBlocks, setManualRangeBlocks] = useState<Set<string>>(() => new Set())
 
@@ -1587,7 +1588,8 @@ export default function ActionEditorDialog({
     [actions, initialSerialized]
   )
 
-  const handleSaveAndClose = () => {
+  const handleSaveAndClose = async () => {
+    if (saving) return
     if (!hasUnsyncedChanges) {
       clearDraftTimer()
       hasPendingDraftWriteRef.current = false
@@ -1607,14 +1609,18 @@ export default function ActionEditorDialog({
         setSaveMessage({ kind: 'error', text: `装配区最多可装配 ${MAX_EQUIPPED} 个行动` })
         return
       }
-      onSave(validated)
+      setSaving(true)
+      await onSave(validated)
       clearDraftTimer()
       hasPendingDraftWriteRef.current = false
       skipUnmountFlushRef.current = true
       try { localStorage.removeItem(draftKey) } catch { /* ignore */ }
       onClose()
     } catch (err) {
-      setSaveMessage({ kind: 'error', text: `校验失败：${err instanceof Error ? err.message : '请检查行动配置'}` })
+      flushDraftNow()
+      setSaveMessage({ kind: 'error', text: `保存失败，草稿已保留：${err instanceof Error ? err.message : '请检查网络或行动配置'}` })
+    } finally {
+      setSaving(false)
     }
   }
 

@@ -11,7 +11,7 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterBindings' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'characterActions' | 'saveCharacterActions' | 'actionInteraction' | 'saveActionInteraction' | 'resolveActionInteraction'>>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterBindings' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'characterActions' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') }
@@ -187,6 +187,8 @@ export class RoomV2Commands {
   private applyCommand(actor: string, nickname: string, command: MutationCommand): (seq: number) => { event: RoomEvent | null; write: () => void } {
     return seq => {
       const requestId = command.requestId
+      const metaForGate = this.db.metaRow()
+      const roomMetaForGate = metaForGate ? JSON.parse(metaForGate.room_json) as StoredMeta : null
       if (command.type === 'room.appendLog') {
         const entry = { id: crypto.randomUUID(), text: command.text, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname, ...(command.tag ? { tag: command.tag } : {}) }
         return { event: { type: 'room.logAppended', requestId, seq, entry }, write: () => this.db.saveRoomLog(seq, entry) }
@@ -222,27 +224,48 @@ export class RoomV2Commands {
         const meta = this.db.metaRow()!
         const gmId = effectiveGmId(JSON.parse(meta.room_json) as StoredMeta)
         const owner = this.db.characterBindings?.()[command.name]
-        if (owner && owner !== actor && gmId !== actor) throw new CommandFailure('INVALID_COMMAND', '无权保存角色动作')
+        if (owner !== actor && gmId !== actor) throw new CommandFailure('INVALID_COMMAND', '无权保存角色动作')
         return { event: {type:'character.actionsChanged',requestId,seq,name:command.name,generation:command.generation,actions:command.actions}, write: () => this.db.saveCharacterActions?.(command.name,command.actions) }
       }
       if (command.type === 'status.apply') {
+        const previous = this.db.statuses?.() ?? []
+        const existing = previous.find(item => item.id === command.status.id)
+        const bindings = this.db.characterBindings?.() ?? {}
+        const gmId = effectiveGmId(roomMetaForGate!)
+        const automation = normalizeRoomAutomation(metaForGate?.automation_json ? JSON.parse(metaForGate.automation_json) : null)
+        const canEdit = (actorKey: string, visibility: string) => {
+          if (actor === gmId) return true
+          if (visibility === 'gm_only') return false
+          if (actorKey.startsWith('pc:')) return bindings[actorKey.slice(3)] === actor && Boolean(this.db.characterHeader(actorKey.slice(3)))
+          return actorKey.startsWith('enemy:') && automation.enabled && automation.actionEditor && Object.values(bindings).includes(actor)
+        }
+        if (!canEdit(command.status.actorKey, command.status.visibility) || existing && !canEdit(existing.actorKey, existing.visibility)) throw new CommandFailure('INVALID_COMMAND', '无权修改状态')
+        if (!existing && (previous.length >= 200 || previous.filter(item => item.actorKey === command.status.actorKey).length >= 24)) throw new CommandFailure('INVALID_COMMAND', '状态数量已达上限')
         const status = { ...command.status, createdAt: new Date().toISOString() }
-        return { event: {type:'status.changed',requestId,seq,statuses:[...(this.db.statuses?.() ?? []).filter(item => item.id !== status.id),status]}, write: () => this.db.saveStatus?.(status) }
+        return { event: {type:'status.changed',requestId,seq,statuses:[...previous.filter(item => item.id !== status.id),status]}, write: () => this.db.saveStatus?.(status) }
       }
       if (command.type === 'status.remove') {
         const previous = this.db.statuses?.() ?? []
         const matches = (item: typeof previous[number]) => item.actorKey === command.actorKey && (command.id === undefined || item.id === command.id) && (command.statusId === undefined || item.statusId === command.statusId) && (command.clearPolarity === undefined || item.polarity === command.clearPolarity)
+        const bindings = this.db.characterBindings?.() ?? {}
+        const gmId = effectiveGmId(roomMetaForGate!)
+        const automation = normalizeRoomAutomation(metaForGate?.automation_json ? JSON.parse(metaForGate.automation_json) : null)
+        if (actor !== gmId && (command.actorKey.startsWith('pc:') ? bindings[command.actorKey.slice(3)] !== actor || !this.db.characterHeader(command.actorKey.slice(3)) : !command.actorKey.startsWith('enemy:') || !automation.enabled || !automation.actionEditor || !Object.values(bindings).includes(actor))) throw new CommandFailure('INVALID_COMMAND', '无权移除状态')
+        if (actor !== gmId && previous.some(item => matches(item) && item.visibility === 'gm_only')) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可移除隐藏状态')
         const next = previous.flatMap(item => !matches(item) ? [item] : command.stacks && item.stacks > command.stacks ? [{...item,stacks:item.stacks-command.stacks}] : [])
         return { event: {type:'status.changed',requestId,seq,statuses:next}, write: () => { for (const item of previous.filter(matches)) { const remaining = next.find(nextItem => nextItem.id === item.id); if (remaining) this.db.saveStatus?.(remaining); else this.db.deleteStatus?.(item.id) } } }
       }
       if (command.type === 'action.sendInteraction') {
         if (this.db.actionInteraction?.(command.interaction.id)) throw new CommandFailure('INVALID_COMMAND','交互已存在')
+        const automation = normalizeRoomAutomation(metaForGate?.automation_json ? JSON.parse(metaForGate.automation_json) : null)
+        const bindings = this.db.characterBindings?.() ?? {}
+        if (!automation.enabled || !automation.actionEditor || (actor !== effectiveGmId(roomMetaForGate!) && !Object.values(bindings).includes(actor)) || !this.db.characterHeader(command.interaction.targetCharacterName) || bindings[command.interaction.targetCharacterName] !== command.interaction.targetPlayerId || (this.db.pendingActionInteractions?.(command.interaction.targetPlayerId) ?? 0) >= 8) throw new CommandFailure('INVALID_COMMAND', '无权发送交互或待处理交互已满')
         const interaction = {...command.interaction,createdAt:new Date().toISOString()}
         return {event:{type:'action.interactionPrompted',requestId,seq,interaction},write:()=>this.db.saveActionInteraction?.(interaction)}
       }
       if (command.type === 'action.resolveInteraction') {
         const stored = this.db.actionInteraction?.(command.interactionId)
-        if (!stored || stored.resolved || stored.interaction.targetPlayerId !== actor) throw new CommandFailure('INVALID_COMMAND','交互已失效')
+        if (!stored || stored.resolved || stored.interaction.targetPlayerId !== actor || Date.now() - Date.parse(stored.interaction.createdAt) > 5 * 60 * 1000 || !Number.isFinite(Date.parse(stored.interaction.createdAt))) throw new CommandFailure('INVALID_COMMAND','交互已失效')
         return {event:{type:'action.interactionResolved',requestId,seq,interactionId:command.interactionId,outcome:command.outcome,...(command.rollTotal === undefined ? {} : {rollTotal:command.rollTotal})},write:()=>this.db.resolveActionInteraction?.(command.interactionId)}
       }
       if (isMapCommand(command)) return this.applyMap(command, seq)

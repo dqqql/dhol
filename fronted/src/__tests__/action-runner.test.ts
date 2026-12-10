@@ -407,6 +407,26 @@ describe('action runner', () => {
     const missRes = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero', tokenId: 'self' }, room: state, targets: preTargets, roll: () => missRolls[i++ % missRolls.length] })
     expect(missRes.trace.some(s => s.text === '全员闪避')).toBe(true)
   })
+  it('damages only AoE hits by default while preserving miss-branch half damage', async () => {
+    const state = room()
+    const targets = [
+      { name: '矮怪', actor: { kind: 'enemy' as const, instanceId: 'e1' }, defense: 11, thresholdMajor: 5, thresholdSevere: 10 },
+      { name: '石像', actor: { kind: 'enemy' as const, instanceId: 'e2' }, defense: 15, thresholdMajor: 5, thresholdSevere: 10 },
+    ]
+    const script = { ...PLAYER_ACTION_PRESETS[5], body: [
+      { kind: 'roll_action_check' as const, id: 'roll', trait: 'spellcast' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+      { kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const },
+    ] }
+    const rolls = [6, 7, 8]
+    let index = 0
+    const result = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets, roll: () => rolls[index++ % rolls.length] })
+    expect(result.trace[1].text).toContain('矮怪')
+    expect(result.trace[1].text).not.toContain('石像')
+    const missScript = { ...script, body: [script.body[0], { kind: 'if_else' as const, id: 'branch', condition: { kind: 'last_roll' as const, outcome: 'hit' as const }, thenBlocks: [], elseBlocks: [{ kind: 'deal_damage' as const, id: 'half', formula: '1d8', damageType: 'magic' as const, halfDamage: true }] }] }
+    index = 0
+    const miss = await runActionScript({ mode: 'dry_run', script: missScript, actor: { kind: 'character', name: 'Hero' }, room: state, targets, roll: () => [4, 5, 8][index++ % 3] })
+    expect(miss.trace.at(-1)?.text).toContain('石像')
+  })
   it('moves self toward target and scales deal_damage by scaleByStat', async () => {
     const state = room()
     state.characters[0].attributes.knowledge = '3'

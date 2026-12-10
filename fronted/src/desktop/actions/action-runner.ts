@@ -93,6 +93,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     missedTargets?: ActionTarget[]
   } = { total: 0, outcome: 'miss', critical: false, hopeOrFear: 'fear' }
   let aborted = false
+  let allowMissDamage = false
   let steps = 0
   const roll = (sides: number) => Math.max(1,Math.min(sides,Math.floor(options.roll?.(sides) ?? (Math.floor(Math.random()*sides)+1))))
   type Draft = Parameters<NonNullable<ActionRunOptions['sync']>['submit']>[0]
@@ -396,7 +397,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const baseTotal=f.modifier+Array.from({length:scaledBase.count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()
           const targetDamages: Array<{ name: string; total: number }> = []
-          for (const target of targets) {
+          for (const target of allowMissDamage ? targets : lastRoll.hitTargets ?? targets) {
             let total=baseTotal
             const parts=[`基础 ${block.formula}${scaledBase.detail ? `（${scaledBase.detail}）` : ''} = ${baseTotal}`]
             for (const bonus of block.conditionalBonuses ?? []) {
@@ -493,7 +494,11 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             step.text = `条件判断：${passed ? '满足' : '不满足'}`
           }
           try {
+            const previousMissDamage = allowMissDamage
+            allowMissDamage = previousMissDamage || !passed || block.condition.kind === 'last_roll' && block.condition.outcome === 'miss'
+            try {
             await execute(passed ? block.thenBlocks : block.elseBlocks ?? [])
+            } finally { allowMissDamage = previousMissDamage }
           } finally {
             if (scopedTargets && targets === scopedTargets) targets = prevTargets
           }

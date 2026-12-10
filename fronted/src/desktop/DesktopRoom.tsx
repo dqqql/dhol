@@ -1165,7 +1165,21 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
           initialActions={room.characterActions?.[targetChar.name] ?? []}
           room={room}
           ready={ready}
-          onSave={actions => submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })}
+          onSave={actions => new Promise<void>((resolve, reject) => {
+            let requestId: string
+            try { requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions }) }
+            catch (error) { reject(error); return }
+            let stopped = false
+            const finish = (error?: Error) => { if (stopped) return; stopped = true; clearTimeout(timer); unsubscribe(); if (error) reject(error); else resolve() }
+            const inspect = () => {
+              const confirmed = sync.getConfirmed()?.characterActions?.[targetChar.name]
+              if (JSON.stringify(confirmed) === JSON.stringify(actions)) { finish(); return }
+              if (!sync.pending().some(entry => entry.command.requestId === requestId)) finish(new Error(sync.getState().reason ?? '服务端未保存行动，请重试'))
+            }
+            const unsubscribe = sync.subscribe(inspect)
+            const timer = setTimeout(() => finish(new Error('等待服务端确认超时，请重试')), 20000)
+            inspect()
+          })}
           onClose={() => setActionEditorName(null)}
         />
       )
