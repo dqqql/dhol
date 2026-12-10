@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { normalizeRoomAutomation, isActionEditorBetaRoom, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, isActionEditorBetaRoom, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -748,10 +748,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     setCombatToast(null)
   }
 
-  async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[]) {
+  async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargetTokens: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>) {
     const currentRoom = sync.getState().room
     if (!currentRoom || !ready) return
-    const targets: ActionTarget[] = targetTokens.map(token => {
+    const resolveTargets = (tokens: MapToken[]): ActionTarget[] => tokens.map(token => {
       const binding = token.binding
       if (binding?.kind === 'character') {
         const c = currentRoom.characters.find(item => item.name === binding.characterName)
@@ -775,6 +775,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       }
       return { name: token.name, actor: { kind: 'enemy', instanceId: `unbound:${token.id}`, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
     })
+    const targets = resolveTargets(targetTokens)
 
     const choose = (title: string, options: Array<{ id: string; label: string }>) =>
       new Promise<string>((resolve, reject) => {
@@ -809,6 +810,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         room: currentRoom,
         sync,
         targets,
+        selectTargets: async block => {
+          const selected = await selectTargetTokens(block)
+          return selected === null ? null : resolveTargets(selected)
+        },
         onTokenMove: (tokenId, direction) => {
           setTokenMoveModes(current => ({ ...current, [tokenId]: direction }))
           window.clearTimeout(tokenMoveTimers.current[tokenId])
@@ -898,10 +903,12 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         </>
       )}
     </div>
-    {combatToast.undoEntries && combatToast.undoEntries.length > 0 && (
-      <button type="button" className="combat-toast__close" onClick={() => handleUndoActionResources(combatToast.undoEntries!)}>撤销资源</button>
-    )}
-    <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
+    <div className="combat-toast__actions">
+      {combatToast.undoEntries && combatToast.undoEntries.length > 0 && (
+        <button type="button" className="combat-toast__close" onClick={() => handleUndoActionResources(combatToast.undoEntries!)}>撤销资源</button>
+      )}
+      <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
+    </div>
   </>
 
   return <main className="desktop-app">

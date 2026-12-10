@@ -487,7 +487,7 @@ export default function MapPanel({
   characterActions?: Record<string, ActionScript[]>
   statuses?: ActorStatus[]
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
-  onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[]) => Promise<void>
+  onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargets: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>) => Promise<void>
   tokenMoveModes?: Record<string, 'knockback' | 'pull'>
   onOpenActionEditor?: (character: CharacterSummary) => void
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
@@ -556,9 +556,18 @@ export default function MapPanel({
     action: ActionScript
     selectBlock: Extract<ActionBlock, { kind: 'select_targets' }>
     targetIds: string[]
+    resolve?: (tokens: MapToken[] | null) => void
   } | null>(null)
   const [aimPoint, setAimPoint] = useState<MapPoint | null>(null)
   const [attackBusy, setAttackBusy] = useState(false)
+  const selectTargetsForAction = (character: CharacterSummary, sourceToken: MapToken, action: ActionScript) =>
+    (selectBlock: Extract<ActionBlock, { kind: 'select_targets' }>) => new Promise<MapToken[] | null>(resolve => {
+      setActionAiming({ sourceId: sourceToken.id, characterName: character.name, action, selectBlock, targetIds: [], resolve })
+    })
+  const cancelActionAiming = useCallback(() => {
+    actionAiming?.resolve?.(null)
+    setActionAiming(null)
+  }, [actionAiming])
   const contextMenuRef = useRef<HTMLDivElement>(null)
 
   const dismissContextMenu = useCallback(() => {
@@ -669,6 +678,7 @@ export default function MapPanel({
 
   async function closeMap() {
     if (closing.current) return
+    cancelActionAiming()
     closing.current = true
     if (dialog.current) await animateMapWindow(dialog.current)?.finished.catch(() => {})
     onClose()
@@ -687,7 +697,7 @@ export default function MapPanel({
     setAddMenuOpen(false)
     setContextMenu(null)
     setAiming(null)
-    setActionAiming(null)
+    cancelActionAiming()
     setMinimized(true)
   }
 
@@ -708,7 +718,7 @@ export default function MapPanel({
       el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (aiming || actionAiming || contextMenu)) { e.preventDefault(); setAiming(null); setActionAiming(null); dismissContextMenu(); return }
+      if (e.key === 'Escape' && (aiming || actionAiming || contextMenu)) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
       if (isInput(e.target)) return
 
       if (e.code === 'Space' && !e.repeat) {
@@ -732,7 +742,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming])
 
   useEffect(() => {
     if (minimized) return
@@ -974,7 +984,7 @@ export default function MapPanel({
           aria-label="40 × 40 格房间地图"
           data-map-pending={pendingCount}
           viewBox={minimized ? `${miniBounds.x} ${miniBounds.y} ${miniBounds.width} ${miniBounds.height}` : `${view.x} ${view.y} ${VIEW_WIDTH / view.zoom} ${VIEW_HEIGHT / view.zoom}`}
-          onContextMenu={event => event.preventDefault()}
+          onContextMenu={event => { event.preventDefault(); if (actionAiming) cancelActionAiming() }}
           onPointerDown={minimized ? undefined : pointerDown}
           onPointerMove={minimized ? undefined : pointerMove}
           onPointerUp={minimized ? undefined : event => pointerEnd(event)}
@@ -1199,7 +1209,7 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
-        if (aiming || actionAiming || contextMenu) { setAiming(null); setActionAiming(null); dismissContextMenu(); return }
+        if (aiming || actionAiming || contextMenu) { setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         void closeMap()
       }}
     >
@@ -1446,7 +1456,7 @@ export default function MapPanel({
               }
               if (onExecuteAction) {
                 setAttackBusy(true)
-                void onExecuteAction(character, sourceToken, action, []).finally(() => setAttackBusy(false))
+                void onExecuteAction(character, sourceToken, action, [], selectTargetsForAction(character, sourceToken, action)).finally(() => setAttackBusy(false))
               }
             }
             return (
@@ -1503,15 +1513,16 @@ export default function MapPanel({
               const sourceToken = projected.tokens.get(actionAiming.sourceId)
               const targets = effectiveActionTargetTokens
               if (!character || !sourceToken || !onExecuteAction) return
-              setAttackBusy(true)
               const act = actionAiming.action
+              if (actionAiming.resolve) { actionAiming.resolve(targets); setActionAiming(null); return }
+              setAttackBusy(true)
               setActionAiming(null)
-              void onExecuteAction(character, sourceToken, act, targets).finally(() => setAttackBusy(false))
+              void onExecuteAction(character, sourceToken, act, targets, selectTargetsForAction(character, sourceToken, act)).finally(() => setAttackBusy(false))
             }}
           >
             {attackBusy ? '执行中…' : '确认执行'}
           </button>
-          <button type="button" onClick={() => setActionAiming(null)}>取消 (Esc)</button>
+          <button type="button" onClick={cancelActionAiming}>取消 (Esc)</button>
         </div>
       )}
       {aiming && <div className="room-map-aim-bar" role="group" aria-label="地图攻击">

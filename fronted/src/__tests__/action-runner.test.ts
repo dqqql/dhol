@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PLAYER_ACTION_PRESETS, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
 import { formatActionRoomSummary, resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
 import { applyRoomEvent } from '../desktop/state/room-store'
@@ -7,6 +7,34 @@ const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generat
 const room = (): RoomV2Model => ({protocolVersion:2,roomId:'room',name:'Room',inviteCode:'CODE',expiresAt:'',seq:1,members:[],characters:[structuredClone(character)],fear:{value:0,max:12},clocks:[],dice:[],xCard:{active:false,updatedAt:null},characterBindings:{Hero:'player'}})
 const target = {name:'Hero',defense:10,thresholdMajor:5,thresholdSevere:10}
 describe('action runner', () => {
+  it('waits for targets inside a choice and stops cleanly when selection is cancelled', async () => {
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice' as const, id: 'choice', title: '释放混沌', skippable: true, options: [{ id: 'fire', label: '发射', blocks: [
+      { kind: 'select_targets' as const, id: 'pick', mode: 'single' as const, faction: 'enemy' as const, range: 'far' as const },
+      { kind: 'roll_action_check' as const, id: 'roll', trait: 'agility' as const, advantage: 'normal' as const, difficulty: 'target_defense' as const },
+    ] }] }] }
+    const selected = { ...target, name: '僵尸', actor: { kind: 'enemy' as const, instanceId: 'zombie' } }
+    const roll = vi.fn(() => 8)
+    const selectTargets = vi.fn(async () => [selected])
+    const options = { mode: 'live' as const, script, actor: { kind: 'character' as const, name: 'Hero' }, room: room(), sync: { submit: vi.fn(() => '') }, choose: () => 'fire', roll }
+    const result = await runActionScript({ ...options, selectTargets })
+    expect(selectTargets).toHaveBeenCalledOnce()
+    expect(result.targets).toEqual([selected])
+    expect(result.trace.some(step => step.kind === 'roll_action_check' && (step.outcome === 'hit' || step.outcome === 'critical'))).toBe(true)
+    const cancelledRoll = vi.fn(() => 8)
+    const cancelled = await runActionScript({ ...options, roll: cancelledRoll, selectTargets: async () => null })
+    expect(cancelled.aborted).toBe(true)
+    expect(cancelled.trace.some(step => step.kind === 'roll_action_check')).toBe(false)
+    expect(cancelledRoll).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['d8+2', 6], ['d10 物理', 4], ['1d6+1 (phy)', 5], ['', 4], ['无法解析', 4],
+  ])('uses weapon damage formula %s or falls back to the block', async (weapon, expected) => {
+    const state = room()
+    state.characters[0].primaryWeaponDamage = weapon
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'damage', formula: '1d8', useWeapon: 'primary' as const, damageType: 'physical' as const }] }
+    const result = await runActionScript({ mode: 'dry_run', script, actor: { kind: 'character', name: 'Hero' }, room: state, targets: [target], roll: () => 4 })
+    expect(result.trace[0].total).toBe(expected)
+  })
   it('resolves stat values with a floor and skips optional choices', async () => {
     expect(resolveDynamicInt({kind:'stat',stat:'agility',min:1},character,2,12)).toMatchObject({value:2})
     expect(resolveDynamicInt({kind:'stat',stat:'spellcast',offset:-2,min:1},character,0,99).value).toBe(1)

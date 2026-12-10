@@ -150,8 +150,8 @@ function extractWeaponFormula(raw: string | null | undefined): string | null {
   if (!raw) return null
   const cleaned = raw.replace(/^(?:敏捷|力量|灵巧|本能|风度|知识)\s*[：:]\s*/, '').trim()
   if (!cleaned) return null
-  const match = /(\d*d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\s*([+-])\s*(\d{1,3}))?/i.exec(cleaned)
-  if (!match) return cleaned
+  const match = /(?:^|[：:]\s*)(\d*d\d+|\d{1,4})(?:\s*([+-])\s*(\d{1,3}))?(?=\s|[（(]|$)/i.exec(cleaned)
+  if (!match) return null
   const diceOrNum = match[1].toLowerCase().startsWith('d') ? `1${match[1].toLowerCase()}` : match[1].toLowerCase()
   return match[2] && match[3] ? `${diceOrNum}${match[2]}${match[3]}` : diceOrNum
 }
@@ -473,9 +473,9 @@ const ActionSummaryCard = memo(function ActionSummaryCard({
             {summaryLines.length === 0 ? (
               <p className="ae-muted">当前行动尚未添加积木步骤。</p>
             ) : (
-              <ol className="ae-summary-list">
-                {summaryLines.map((line, idx) => <li key={idx}>{line}</li>)}
-              </ol>
+              <div className="ae-summary-list">
+                {summaryLines.map((line, idx) => <div key={idx} className="ae-summary-line">{line.startsWith(' ') ? line : `${summaryLines.slice(0, idx + 1).filter(item => !item.startsWith(' ')).length}. ${line}`}</div>)}
+              </div>
             )}
           </>
         )}
