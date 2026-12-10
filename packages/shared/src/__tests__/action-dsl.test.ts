@@ -4,6 +4,14 @@ import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
+  it('renders choice and condition steps as indented groups without repeating option labels', () => {
+    const script = validateActionScript({ ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice', id: 'choice', title: '发射数量', skippable: true, options: [{ id: 'one', label: '发射 1 发 (1d10)', blocks: [{ kind: 'if_else', id: 'hit', condition: { kind: 'last_roll', outcome: 'hit' }, thenBlocks: [{ kind: 'deal_damage', id: 'damage', formula: '1d10', damageType: 'magic' }] }] }] }] })
+    const lines = renderActionSummaryZh(script)
+    expect(lines).toContain('  - 发射 1 发 (1d10)')
+    expect(lines).toContain('    - 如果上次掷骰为命中')
+    expect(lines).toContain('        - 造成1d10魔法伤害')
+    expect(lines.filter(line => line.includes('发射 1 发')).length).toBe(1)
+  })
   it('accepts three branch levels and optional choice, and rejects a fourth level', () => {
     const base=PLAYER_ACTION_PRESETS[0]
     const leaf={kind:'broadcast_log',id:'leaf',text:'完成'}

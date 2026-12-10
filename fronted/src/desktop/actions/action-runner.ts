@@ -39,8 +39,8 @@ const ROOM_LOG_OMITTED_KINDS = new Set<ActionBlock['kind']>(['select_targets', '
 export function formatActionRoomSummary(trace: readonly DryRunStep[]): string {
   return (
     trace
-      .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind))
-      .map(step => step.text)
+      .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind) && step.kind !== 'prompt_choice')
+      .map(step => step.text.replace(/（引用[^）]*）/g, ''))
       .filter(Boolean)
       .join(' · ') || '已执行'
   )
@@ -62,6 +62,7 @@ export interface ActionRunOptions {
   room: RoomV2Model
   sync?: Pick<RoomSync, 'submit'> & Partial<Pick<RoomSync, 'subscribeEvent'>>
   targets?: ActionTarget[]
+  selectTargets?: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<ActionTarget[] | null>
   mockTarget?: ActionTarget
   roll?: (sides: number) => number
   choose?: (title: string, options: Array<{id:string;label:string}>) => Promise<string> | string
@@ -72,9 +73,9 @@ export interface ActionRunOptions {
 export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean; mapTokens?: MapToken[] }
 const number = (value: string | null | undefined): number => Number(value) || 0
 const parseFormula = (formula: string): { count: number; sides: number; modifier: number } => {
-  const match = /^(?:(\d+)d(\d+)|(\d+))(?:\s*([+-])\s*(\d+))?$/.exec(formula.replaceAll(' ',''))
+  const match = /^\s*(?:(\d*)d(\d+)|(\d+))(?:\s*([+-])\s*(\d+))?(?=\s|[（(]|$)/i.exec(formula.trim())
   if (!match) throw new Error('INVALID_DICE_FORMULA')
-  return { count: match[1] ? Number(match[1]) : 0, sides: match[2] ? Number(match[2]) : 0, modifier: Number(match[3] ?? 0) + (match[4] ? Number(match[5]) * (match[4] === '-' ? -1 : 1) : 0) }
+  return { count: match[2] ? Number(match[1] || 1) : 0, sides: match[2] ? Number(match[2]) : 0, modifier: Number(match[3] ?? 0) + (match[4] ? Number(match[5]) * (match[4] === '-' ? -1 : 1) : 0) }
 }
 export async function runActionScript(options: ActionRunOptions): Promise<ActionRunResult> {
   const script = validateActionScript(options.script)
@@ -284,6 +285,12 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'select_targets': {
           lastRoll.hitTargets = undefined
           lastRoll.missedTargets = undefined
+          if (options.mode === 'live' && targets.length === 0 && options.selectTargets && (block.mode === 'single' || block.mode === 'multi' || block.mode === 'area_around_target')) {
+            flush()
+            const selected = await options.selectTargets(block)
+            if (selected === null) { aborted = true; step.text = '已取消选择目标'; break }
+            targets = selected.slice(0, MAX_TARGETS)
+          }
           const maxCount = block.maxCount === undefined ? MAX_TARGETS : resolveDynamicInt(block.maxCount, actor, 1, 12).value
           if (block.mode === 'self') {
             targets = [{name:actorName,actor:options.actor,defense:number(actor?.evasion),thresholdMajor:number(actor?.minorThreshold),thresholdSevere:number(actor?.majorThreshold)}]
@@ -392,7 +399,10 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const mult = resolveDynamicInt({ kind: 'stat', stat, min: 1 }, actor, 1, 20)
             return { count: Math.min(20, baseCount * mult.value), detail: mult.detail }
           }
-          const f=parseFormula(block.useWeapon === 'primary' ? actor?.primaryWeaponDamage ?? block.formula : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage ?? block.formula : block.formula)
+          const weaponFormula = block.useWeapon === 'primary' ? actor?.primaryWeaponDamage : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage : null
+          let f: ReturnType<typeof parseFormula>
+          try { f = parseFormula(weaponFormula || block.formula) }
+          catch { f = parseFormula(block.formula) }
           const scaledBase = resolveScaleCount(f.count, block)
           const baseTotal=f.modifier+Array.from({length:scaledBase.count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()

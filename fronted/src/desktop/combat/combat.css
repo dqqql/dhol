@@ -754,6 +754,7 @@
 
 .combat-toast__body {
   display: grid;
+  min-width: 0;
   gap: 4px;
   font-size: 13px;
 }
@@ -772,7 +773,16 @@
   font-size: 13px;
 }
 
+.combat-toast__actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .combat-toast__close {
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 3px 8px;
   font-size: 12px;
   background: #fff;

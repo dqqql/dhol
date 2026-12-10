@@ -231,9 +231,16 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
       }
       case 'prompt_choice': return `选择：${b.title}${b.skippable ? `（可${b.skipLabel ?? '跳过'}）` : ''}`
     } })()
-    lines.push(prefix + text)
-    if (b.kind === 'if_else') { walk(b.thenBlocks,prefix+'  成功：'); if (b.elseBlocks) walk(b.elseBlocks,prefix+'  否则：') }
-    if (b.kind === 'prompt_choice') for (const option of b.options) walk(option.blocks,prefix+`  ${option.label}：`)
+    lines.push(prefix ? `${prefix}- ${text}` : text)
+    if (b.kind === 'if_else') {
+      lines.push(`${prefix}  - 若条件满足：`)
+      walk(b.thenBlocks, prefix + '    ')
+      if (b.elseBlocks?.length) { lines.push(`${prefix}  - 否则：`); walk(b.elseBlocks, prefix + '    ') }
+    }
+    if (b.kind === 'prompt_choice') for (const option of b.options) {
+      lines.push(`${prefix}  - ${option.label}`)
+      walk(option.blocks, prefix + '    ')
+    }
   } }
   walk(script.body)
   return lines

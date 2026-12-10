@@ -576,9 +576,10 @@ describe('ActionEditorDialog', () => {
     await act(async () => {
       fireDrag(thenContainer, 'drop', dt1)
     })
-    // Now 'log_root' is inside thenBlocks; Chinese summary reflects '成功：根播报'
+    // Now 'log_root' is inside thenBlocks and the summary keeps the branch indentation.
     expect(thenContainer.querySelector('[data-block-id="log_root"]')).toBeTruthy()
-    expect(container.textContent).toContain('成功：根播报')
+    expect(container.textContent).toContain('若条件满足：')
+    expect(container.textContent).toContain('- 根播报')
 
     // 2. Drag 'log_root' from thenBlocks over 'else' block top half -> renders Swiss blue drop line in if_else:if1 and moves it before 'log_else'
     const dt2 = makeDataTransfer()
