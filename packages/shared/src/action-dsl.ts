@@ -39,19 +39,19 @@ export type ActionCondition =
   | { kind: 'has_status'; target: 'self' | 'target'; statusId: string; negated?: boolean }
   | { kind: 'hp_check'; target: 'self' | 'target'; op: 'gte_half' | 'full' | 'not_full' | 'gte'; value?: number }
   | { kind: 'resource_check'; target: 'self' | 'room'; resource: 'hope' | 'fear' | 'indicator'; indicatorName?: string; op: 'gte' | 'lte'; value: number }
-export interface DamageConditionalBonus { id: string; condition?: ActionCondition; formula: string; scaleByProficiency?: boolean; label?: string }
+export interface DamageConditionalBonus { id: string; condition?: ActionCondition; formula: string; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; label?: string }
 export type ActionBlock =
   | { kind: 'pay_resource'; id: string; actor: 'self' | 'room'; resource: ActionResourceKind; indicatorName?: string; amount: DynamicInt; onInsufficient?: 'warn' | 'abort' }
   | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: DynamicInt }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: DynamicInt; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
   | { kind: 'request_reaction_roll'; id: string; trait: CharacterAttribute; difficulty: number | 'last_roll_total' }
-  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; rollMode?: 'normal' | 'advantage' | 'disadvantage'; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
+  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; rollMode?: 'normal' | 'advantage' | 'disadvantage'; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
   | { kind: 'modify_resource'; id: string; target: 'self' | 'targets'; resource: 'hp' | 'stress' | 'armor' | 'hope' | 'fear' | 'indicator'; indicatorName?: string; mode: 'heal' | 'mark' | 'add' | 'subtract'; amount: DynamicInt }
   | { kind: 'apply_status'; id: string; target: 'self' | 'targets'; statusId: string; label: string; polarity: StatusPolarity; stacks?: DynamicInt; visibility?: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[] }
   | { kind: 'remove_status'; id: string; target: 'self' | 'targets'; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number }
   | { kind: 'if_else'; id: string; condition: ActionCondition; thenBlocks: ActionBlock[]; elseBlocks?: ActionBlock[] }
   | { kind: 'prompt_choice'; id: string; title: string; skippable?: boolean; skipLabel?: string; options: Array<{ id: string; label: string; blocks: ActionBlock[] }> }
-  | { kind: 'move_token'; id: string; target: 'targets'; direction: 'knockback' | 'pull'; distanceMode?: 'cells' | 'to_range'; cells?: number; targetRange?: MoveRangeBand; collision?: 'pass_through' | 'stop' }
+  | { kind: 'move_token'; id: string; target: 'self' | 'targets'; direction: 'knockback' | 'pull'; distanceMode?: 'cells' | 'to_range'; cells?: number; targetRange?: MoveRangeBand; collision?: 'pass_through' | 'stop' }
   | { kind: 'move_token'; id: string; target: 'area'; direction: 'knockback' | 'pull'; range: MoveRangeBand; faction?: 'all' | 'ally' | 'enemy'; collision?: 'pass_through' | 'stop'; distanceMode?: 'cells' | 'to_range'; cells?: number; targetRange?: MoveRangeBand }
   | { kind: 'adjust_clock'; id: string; clockName: string; mode: 'create' | 'tick' | 'reset' | 'delete'; delta?: DynamicInt; max?: DynamicInt }
   | { kind: 'broadcast_log'; id: string; title?: string; text: string; tag?: string }
@@ -63,9 +63,14 @@ const enums = <T extends string>(value: unknown, options: readonly T[]): value i
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const str = (value: unknown, max: number, min = 1): value is string => typeof value === 'string' && value.trim().length >= min && value.length <= max
 const int = (value: unknown, min: number, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
-const dynamicIntValid = (value: unknown, min: number, max: number): boolean => int(value, min, max) || record(value) && value.kind === 'stat' && enums(value.stat, [...traits, 'proficiency', 'spellcast']) && (value.offset === undefined || int(value.offset, -20, 20)) && (value.min === undefined || int(value.min, -99, 99)) && (value.max === undefined || int(value.max, -99, 99)) && (value.min === undefined || value.max === undefined || (value.min as number) <= (value.max as number))
-export const diceFormulaValid = (formula: unknown): formula is string => str(formula, 80) && /^(?:\d{1,2}d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\s*[+-]\s*\d{1,3})?$/.test(formula) && (!formula.includes('d') || Number(formula.split('d')[0]) <= 20)
 const traits = ['agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge'] as const
+const dynamicStats = [...traits, 'proficiency', 'spellcast'] as const
+export function effectiveDamageScaleStat(block: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }): DynamicStatRef | null {
+  if (block.scaleByStat !== undefined) return block.scaleByStat
+  return block.scaleByProficiency ? 'proficiency' : null
+}
+const dynamicIntValid = (value: unknown, min: number, max: number): boolean => int(value, min, max) || record(value) && value.kind === 'stat' && enums(value.stat, dynamicStats) && (value.offset === undefined || int(value.offset, -20, 20)) && (value.min === undefined || int(value.min, -99, 99)) && (value.max === undefined || int(value.max, -99, 99)) && (value.min === undefined || value.max === undefined || (value.min as number) <= (value.max as number))
+export const diceFormulaValid = (formula: unknown): formula is string => str(formula, 80) && /^(?:\d{1,2}d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\s*[+-]\s*\d{1,3})?$/.test(formula) && (!formula.includes('d') || Number(formula.split('d')[0]) <= 20)
 const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as const
 const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
@@ -101,13 +106,13 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'select_targets': valid = enums(b.mode,['self','single','multi','area_around_self','area_around_target']) && enums(b.faction,['enemy','ally','any']) && enums(b.range,ranges) && (b.aoeRadius === undefined || enums(b.aoeRadius,aoeRanges)) && (b.maxCount === undefined || dynamicIntValid(b.maxCount,1,12)); break
         case 'roll_action_check': valid = enums(b.trait,['primary_weapon','secondary_weapon','spellcast',...traits]) && enums(b.advantage,['auto','normal','advantage','disadvantage']) && (b.modifier === undefined || dynamicIntValid(b.modifier,-99,99)) && (b.difficulty === undefined || b.difficulty === 'target_defense' || int(b.difficulty,0,99)); break
         case 'request_reaction_roll': valid = enums(b.trait,traits) && (b.difficulty === 'last_roll_total' || int(b.difficulty,0,99)); break
-        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.rollMode === undefined || enums(b.rollMode,['normal','advantage','disadvantage'])) && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.label === undefined || str(bonus.label,32)))); break
+        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.rollMode === undefined || enums(b.rollMode,['normal','advantage','disadvantage'])) && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
         case 'modify_resource': valid = enums(b.target,['self','targets']) && enums(b.resource,['hp','stress','armor','hope','fear','indicator']) && enums(b.mode,['heal','mark','add','subtract']) && dynamicIntValid(b.amount,1,99) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
         case 'apply_status': valid = enums(b.target,['self','targets']) && str(b.statusId,64) && str(b.label,64) && enums(b.polarity,polarity) && enums(b.expiresOn,expiry) && (b.stacks === undefined || dynamicIntValid(b.stacks,1,99)) && (b.visibility === undefined || enums(b.visibility,['public','gm_only'])) && effectsValid(b.effects); break
         case 'remove_status': valid = enums(b.target,['self','targets']) && (b.statusId !== undefined || b.clearPolarity !== undefined) && (b.statusId === undefined || str(b.statusId,64)) && (b.clearPolarity === undefined || enums(b.clearPolarity,polarity)) && (b.stacks === undefined || int(b.stacks,1,99)); break
         case 'if_else': valid = conditionValid(b.condition) && Array.isArray(b.thenBlocks) && (b.elseBlocks === undefined || Array.isArray(b.elseBlocks)); if (valid) { blocks(b.thenBlocks as unknown[],depth+1); if (b.elseBlocks) blocks(b.elseBlocks as unknown[],depth+1) } break
         case 'prompt_choice': valid = str(b.title,80) && (b.skippable === undefined || typeof b.skippable === 'boolean') && (b.skipLabel === undefined || str(b.skipLabel,32)) && Array.isArray(b.options) && b.options.length >= (b.skippable === true ? 1 : 2) && b.options.length <= 4 && b.options.every(o => record(o) && str(o.id,128) && identifier.test(o.id) && o.id !== '__skip__' && str(o.label,64) && Array.isArray(o.blocks)); if (valid) for (const o of b.options as Array<{blocks: unknown[]}>) blocks(o.blocks,depth+1); break
-        case 'move_token': { const mode = b.distanceMode ?? 'cells'; const distanceValid = mode === 'to_range' ? enums(b.targetRange,aoeRanges) && b.cells === undefined : mode === 'cells' && b.targetRange === undefined && (b.target === 'area' ? b.cells === undefined || int(b.cells,1,30) : int(b.cells,1,30)); valid = enums(b.direction,['knockback','pull']) && (b.distanceMode === undefined || enums(b.distanceMode,['cells','to_range'])) && (b.collision === undefined || enums(b.collision,['pass_through','stop'])) && distanceValid && (b.target === 'targets' || b.target === 'area' && enums(b.range,aoeRanges) && (b.faction === undefined || enums(b.faction,['all','ally','enemy']))); break }
+        case 'move_token': { const mode = b.distanceMode ?? 'cells'; const distanceValid = mode === 'to_range' ? enums(b.targetRange,aoeRanges) && b.cells === undefined : mode === 'cells' && b.targetRange === undefined && (b.target === 'area' ? b.cells === undefined || int(b.cells,1,30) : int(b.cells,1,30)); valid = enums(b.direction,['knockback','pull']) && (b.distanceMode === undefined || enums(b.distanceMode,['cells','to_range'])) && (b.collision === undefined || enums(b.collision,['pass_through','stop'])) && distanceValid && (b.target === 'targets' || b.target === 'self' || b.target === 'area' && enums(b.range,aoeRanges) && (b.faction === undefined || enums(b.faction,['all','ally','enemy']))); break }
         case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset','delete']) && (b.delta === undefined || dynamicIntValid(b.delta,-12,12)) && (b.max === undefined || dynamicIntValid(b.max,2,12)); break
         case 'broadcast_log': valid = str(b.text,1000) && (b.title === undefined || str(b.title,80)) && (b.tag === undefined || str(b.tag,32)); break
       }
@@ -141,28 +146,47 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
           return `选择目标及其${aoeLabel}范围内的${factionLabel}目标（施法射程：${rangeLabel}）`
         }
         const modeLabel = b.mode === 'area_around_self' ? '自身周围' : b.mode === 'single' ? '一名' : '多名'
-        return `选择${modeLabel}${factionLabel}目标（${rangeLabel}${b.maxCount === undefined || typeof b.maxCount === 'number' ? '' : `，最多 ${dynamicLabel(b.maxCount)} 个`}）`
+        const maxPart = b.mode !== 'single' && b.maxCount !== undefined ? `，最多 ${dynamicLabel(b.maxCount)} 个` : ''
+        return `选择${modeLabel}${factionLabel}目标（${rangeLabel}${maxPart}）`
       }
       case 'roll_action_check': {
         const traitLabel = termZh(ACTION_TRAIT_ZH, b.trait)
-        const advLabel = b.advantage !== 'auto' ? `（${termZh(ACTION_ADVANTAGE_ZH, b.advantage)}）` : ''
+        const advText = b.advantage !== 'auto' ? termZh(ACTION_ADVANTAGE_ZH, b.advantage) : ''
+        const modText = b.modifier === undefined || b.modifier === 0 ? '' : typeof b.modifier === 'number' ? (b.modifier > 0 ? `+${b.modifier}` : String(b.modifier)) : `+${dynamicLabel(b.modifier)}`
+        const qualifiers = [advText, modText].filter(Boolean).join('，')
+        const qualLabel = qualifiers ? `（${qualifiers}）` : ''
         const diffLabel = b.difficulty === undefined
           ? ''
           : `，难度${typeof b.difficulty === 'number' ? b.difficulty : termZh(ACTION_DIFFICULTY_ZH, b.difficulty)}`
-        return `进行${traitLabel}动作检定${advLabel}${diffLabel}${b.modifier === undefined || typeof b.modifier === 'number' ? '' : `（额外加值：${dynamicLabel(b.modifier)}）`}`
+        return `进行${traitLabel}动作检定${qualLabel}${diffLabel}`
       }
       case 'request_reaction_roll': {
         const traitLabel = termZh(ACTION_TRAIT_ZH, b.trait)
         const diffLabel = typeof b.difficulty === 'number' ? b.difficulty : termZh(ACTION_DIFFICULTY_ZH, b.difficulty)
         return `请目标进行${traitLabel}反应掷骰，难度${diffLabel}`
       }
-      case 'deal_damage': return `造成${b.formula}${termZh(ACTION_DAMAGE_TYPE_ZH, b.damageType)}伤害${b.halfDamage ? '（减半）' : ''}${(b.conditionalBonuses ?? []).map(bonus => `；${bonus.condition ? `若${conditionLabel(bonus.condition)}，` : ''}额外造成${bonus.formula}伤害${bonus.scaleByProficiency ? '（按熟练度缩放）' : ''}`).join('')}`
+      case 'deal_damage': {
+        const weaponPrefix = b.useWeapon === 'primary' ? `主手武器（${b.formula}）` : b.useWeapon === 'secondary' ? `副手武器（${b.formula}）` : b.formula
+        const scaleStat = effectiveDamageScaleStat(b)
+        const mods = [
+          scaleStat ? `按${termZh(ACTION_DYNAMIC_STAT_ZH, scaleStat)}缩放` : '',
+          b.bypassArmor ? '无视护甲' : '',
+          b.halfDamage ? '减半' : '',
+          b.mode === 'direct_hp_marks' ? '直接标记生命' : '',
+        ].filter(Boolean)
+        const modLabel = mods.length ? `（${mods.join('、')}）` : ''
+        const bonusText = (b.conditionalBonuses ?? []).map(bonus => {
+          const bonusScale = effectiveDamageScaleStat(bonus)
+          return `；${bonus.condition ? `若${conditionLabel(bonus.condition)}，` : ''}额外造成${bonus.formula}伤害${bonusScale ? `（按${termZh(ACTION_DYNAMIC_STAT_ZH, bonusScale)}缩放）` : ''}`
+        }).join('')
+        return `造成${weaponPrefix}${termZh(ACTION_DAMAGE_TYPE_ZH, b.damageType)}伤害${modLabel}${bonusText}`
+      }
       case 'modify_resource': return `${b.target === 'self' ? '自身' : '目标'}${termZh(ACTION_MODE_ZH, b.mode)}${dynamicLabel(b.amount)}点${resourceName(b.resource, b.indicatorName)}`
       case 'apply_status': {
         const label = b.statusId === 'vulnerable' && b.label === '易伤'
           ? ACTION_STATUS_ZH.vulnerable
           : (b.label || termZh(ACTION_STATUS_ZH, b.statusId))
-        return `施加${label}状态${b.stacks === undefined || typeof b.stacks === 'number' ? '' : `（${dynamicLabel(b.stacks)}层）`}`
+        return `施加${label}状态${b.stacks !== undefined && b.stacks !== 1 ? `（${dynamicLabel(b.stacks)}层）` : ''}`
       }
       case 'remove_status': {
         const what = b.statusId
@@ -172,8 +196,20 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
             : ''
         return `移除${what}状态`
       }
-      case 'move_token': { const who = b.target === 'targets' ? '已选目标' : `${termZh(ACTION_RANGE_ZH, b.range)}范围内所有${b.faction === 'enemy' ? '敌人' : b.faction === 'ally' ? '友方' : '目标'}`; const distance = b.distanceMode === 'to_range' ? `至${termZh(ACTION_RANGE_ZH, b.targetRange!)}` : b.cells === undefined ? b.direction === 'knockback' ? '至范围外' : '至身边' : ` ${b.cells} 格`; return `将${who}${termZh(ACTION_MODE_ZH, b.direction)}${distance}${b.collision === 'stop' ? '（遇阻停止）' : ''}` }
-      case 'adjust_clock': return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」${b.max === undefined || typeof b.max === 'number' ? '' : `（最大 ${dynamicLabel(b.max)} 格）`}${b.delta === undefined || typeof b.delta === 'number' ? '' : `（变化 ${dynamicLabel(b.delta)} 格）`}`
+      case 'move_token': {
+        const distance = b.distanceMode === 'to_range' ? `至${termZh(ACTION_RANGE_ZH, b.targetRange!)}` : b.cells === undefined ? b.direction === 'knockback' ? '至范围外' : '至身边' : ` ${b.cells} 格`
+        const stopSuffix = b.collision === 'stop' ? '（遇阻停止）' : ''
+        if (b.target === 'self') {
+          return `将自身${b.direction === 'pull' ? '移向目标' : '远离目标'}${distance}${stopSuffix}`
+        }
+        const who = b.target === 'area' ? `${termZh(ACTION_RANGE_ZH, b.range)}范围内所有${b.faction === 'enemy' ? '敌人' : b.faction === 'ally' ? '友方' : '目标'}` : '已选目标'
+        return `将${who}${termZh(ACTION_MODE_ZH, b.direction)}${distance}${stopSuffix}`
+      }
+      case 'adjust_clock': {
+        const maxLabel = b.mode === 'create' && b.max !== undefined ? `（最大 ${dynamicLabel(b.max)} 格）` : ''
+        const deltaLabel = b.mode === 'tick' && b.delta !== undefined ? `（变化 ${typeof b.delta === 'number' && b.delta > 0 ? `+${b.delta}` : dynamicLabel(b.delta)} 格）` : ''
+        return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」${maxLabel}${deltaLabel}`
+      }
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
       case 'if_else': {
         const c = b.condition

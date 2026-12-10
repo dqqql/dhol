@@ -1,5 +1,6 @@
 import {
   BUILTIN_STATUS_PRESETS,
+  mapTokenSize,
   MAX_DEPTH,
   type ActionBlock,
   type ActionCondition,
@@ -170,6 +171,37 @@ export function actionRangeRadius(range: ActionRange): number {
   }
 }
 
+export function matchesMapTokenFaction(
+  token: MapToken,
+  faction: 'enemy' | 'ally' | 'any'
+): boolean {
+  if (faction === 'any') return true
+  if (faction === 'ally') return token.binding?.kind === 'character'
+  return token.binding?.kind !== 'character'
+}
+
+export function resolveAreaAroundSelfTokens(
+  tokens: Iterable<MapToken>,
+  sourceToken: MapToken,
+  faction: 'enemy' | 'ally' | 'any',
+  range: ActionRange,
+  maxCount = 12
+): MapToken[] {
+  const radius = actionRangeRadius(range)
+  const centerDist = (t: MapToken) => Math.hypot(
+    t.x + mapTokenSize(t) / 2 - sourceToken.x - mapTokenSize(sourceToken) / 2,
+    t.y + mapTokenSize(t) / 2 - sourceToken.y - mapTokenSize(sourceToken) / 2
+  )
+  return [...tokens]
+    .filter(token =>
+      token.id !== sourceToken.id &&
+      matchesMapTokenFaction(token, faction) &&
+      tokenTouchesRange(sourceToken, radius, token)
+    )
+    .sort((a, b) => centerDist(a) - centerDist(b) || a.id.localeCompare(b.id))
+    .slice(0, maxCount)
+}
+
 export function resolveAreaAroundTargetTokens(
   tokens: Iterable<MapToken>,
   primaryToken: MapToken,
@@ -181,7 +213,7 @@ export function resolveAreaAroundTargetTokens(
   const splash = [...tokens].filter(token =>
     token.id !== primaryToken.id &&
     tokenTouchesRange(primaryToken, radius, token) &&
-    (faction === 'any' || (faction === 'enemy' ? token.binding?.kind === 'enemy' : token.binding?.kind === 'character'))
+    matchesMapTokenFaction(token, faction)
   )
   return [primaryToken, ...splash].slice(0, maxCount)
 }
@@ -646,6 +678,7 @@ export function createNextSimToken(tokens: SimToken[], role: 'enemy' | 'ally'): 
       x: cell.x,
       y: cell.y,
       binding: { kind: 'enemy', enemyId: id, enemyName: name },
+      enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 4 },
     }
   }
 
@@ -688,6 +721,7 @@ export function createInitialSimTokens(characterName: string): SimToken[] {
       x: 4,
       y: 3,
       binding: { kind: 'enemy', enemyId: 'sim-enemy-1', enemyName: '木桩敌1' },
+      enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 4 },
     },
     {
       id: 'sim-enemy-2',
@@ -699,6 +733,7 @@ export function createInitialSimTokens(characterName: string): SimToken[] {
       x: 5,
       y: 2,
       binding: { kind: 'enemy', enemyId: 'sim-enemy-2', enemyName: '木桩敌2' },
+      enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 4 },
     },
     {
       id: 'sim-ally-1',

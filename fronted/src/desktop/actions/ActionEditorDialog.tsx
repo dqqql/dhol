@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import {
   BUILTIN_STATUS_PRESETS,
+  effectiveDamageScaleStat,
   MAX_DEPTH,
   PLAYER_ACTION_PRESETS,
   renderActionSummaryZh,
@@ -74,16 +75,21 @@ const DYNAMIC_STATS: Array<{value: DynamicStatRef; label: string}> = [
   {value:'proficiency',label:'熟练度'},{value:'spellcast',label:'施法属性'},
 ]
 
+function currentDynamicStatValue(character: CharacterSummary, stat: DynamicStatRef): number {
+  return stat === 'proficiency'
+    ? (Number(character.proficiency) || 0)
+    : Number(character.attributes[(stat === 'spellcast' ? character.spellcastTrait : stat) as keyof CharacterSummary['attributes']]) || 0
+}
+
 function DynamicIntInput({label,value,onChange,character,min,max,positive=false}: {label:string;value:DynamicInt;onChange:(value:DynamicInt)=>void;character:CharacterSummary;min:number;max:number;positive?:boolean}) {
   const [lastFixed,setLastFixed]=useState(typeof value==='number'?value:positive?1:0)
   const dynamic=typeof value!=='number'
-  const current=(stat:DynamicStatRef)=>stat==='proficiency'?(Number(character.proficiency)||0): Number(character.attributes[(stat==='spellcast'?character.spellcastTrait:stat) as keyof CharacterSummary['attributes']])||0
   return <div className={`ae-field ae-dynamic ${dynamic?'is-dynamic':''}`}>
     <span>{label}</span>
     <div className="ae-dynamic__control">
       {dynamic ? <>
         <select aria-label={`${label}引用属性`} value={value.stat} onChange={e=>onChange({...value,stat:e.target.value as DynamicStatRef})}>
-          {DYNAMIC_STATS.map(stat=><option key={stat.value} value={stat.value}>{stat.label}{stat.value==='spellcast'&&character.spellcastTrait?`·${DYNAMIC_STATS.find(item=>item.value===character.spellcastTrait)?.label??''}`:''}（当前 {current(stat.value)>=0?'+':''}{current(stat.value)}）</option>)}
+          {DYNAMIC_STATS.map(stat=>{const v=currentDynamicStatValue(character,stat.value);return <option key={stat.value} value={stat.value}>{stat.label}{stat.value==='spellcast'&&character.spellcastTrait?`·${DYNAMIC_STATS.find(item=>item.value===character.spellcastTrait)?.label??''}`:''}（当前 {v>=0?'+':''}{v}）</option>})}
         </select>
         <button type="button" className="ae-dynamic__minimum" onClick={()=>onChange({...value,min:value.min===1?2:value.min===2?undefined:1})}>{value.min===undefined?'不限':`≥${value.min}`}</button>
       </> : <input aria-label={label} type="number" min={min} max={max} value={value} onChange={e=>{const next=Math.max(min,Math.min(max,Number(e.target.value)||0));setLastFixed(next);onChange(next)}} />}
@@ -812,12 +818,31 @@ function BlockFields({
                 <option value="magic">魔法</option>
               </select>
             </label>
+            <label className="ae-field">
+              <span>骰数缩放</span>
+              <select
+                aria-label="骰数缩放"
+                value={effectiveDamageScaleStat(block) ?? ''}
+                onChange={e => {
+                  const nextStat = (e.target.value || null) as DynamicStatRef | null
+                  onChange({
+                    ...block,
+                    scaleByStat: nextStat === null || nextStat === 'proficiency' ? undefined : nextStat,
+                    scaleByProficiency: nextStat === 'proficiency' ? true : undefined,
+                  })
+                }}
+              >
+                <option value="">不缩放</option>
+                <option value="proficiency">按熟练度（当前 {currentDynamicStatValue(character, 'proficiency')}）</option>
+                <option value="spellcast">按施法属性{character.spellcastTrait ? `·${DYNAMIC_STATS.find(item => item.value === character.spellcastTrait)?.label ?? ''}` : ''}（当前 {currentDynamicStatValue(character, 'spellcast') >= 0 ? '+' : ''}{currentDynamicStatValue(character, 'spellcast')}）</option>
+                {DYNAMIC_STATS.filter(s => s.value !== 'proficiency' && s.value !== 'spellcast').map(stat => {
+                  const v = currentDynamicStatValue(character, stat.value)
+                  return <option key={stat.value} value={stat.value}>按{stat.label}（当前 {v >= 0 ? '+' : ''}{v}）</option>
+                })}
+              </select>
+            </label>
           </div>
           <div className="ae-check-row">
-            <label className="ae-check">
-              <input type="checkbox" checked={Boolean(block.scaleByProficiency)} onChange={e => onChange({ ...block, scaleByProficiency: e.target.checked })} />
-              <span>按熟练度缩放</span>
-            </label>
             <label className="ae-check">
               <input type="checkbox" checked={Boolean(block.bypassArmor)} onChange={e => onChange({ ...block, bypassArmor: e.target.checked })} />
               <span>直接伤害(无视护甲)</span>
@@ -1082,19 +1107,27 @@ function BlockFields({
         <div className="ae-move-fields"><div className="ae-field-row">
           <label className="ae-field">
             <span>对象</span>
-            <select value={block.target} onChange={e => onChange(e.target.value === 'area'
-              ? { kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: defaultRangeForBlock('move_token_area', actionRange) as MoveRangeBand, faction: 'all', collision: block.collision, distanceMode:block.distanceMode, ...(block.distanceMode==='to_range'?{targetRange:block.targetRange??'close'}:{cells:block.cells}) }
-              : { kind: 'move_token', id: block.id, target: 'targets', direction: block.direction, collision:block.collision, distanceMode:block.distanceMode, ...(block.distanceMode==='to_range'?{targetRange:block.targetRange??'close'}:{cells:block.cells??2}) })}>
+            <select value={block.target} onChange={e => {
+              const nextTarget = e.target.value as 'self' | 'targets' | 'area'
+              if (nextTarget === 'area') {
+                onChange({ kind: 'move_token', id: block.id, target: 'area', direction: block.direction, range: defaultRangeForBlock('move_token_area', actionRange) as MoveRangeBand, faction: 'all', collision: block.collision, distanceMode: block.distanceMode, ...(block.distanceMode === 'to_range' ? { targetRange: block.targetRange ?? 'close' } : { cells: block.cells }) })
+              } else if (nextTarget === 'self') {
+                onChange({ kind: 'move_token', id: block.id, target: 'self', direction: 'pull', distanceMode: 'to_range', targetRange: 'melee', collision: block.collision })
+              } else {
+                onChange({ kind: 'move_token', id: block.id, target: 'targets', direction: block.direction, collision: block.collision, distanceMode: block.distanceMode, ...(block.distanceMode === 'to_range' ? { targetRange: block.targetRange ?? 'close' } : { cells: block.cells ?? 2 }) })
+              }
+            }}>
               <option value="targets">已选目标</option>
               <option value="area">范围内目标</option>
+              <option value="self">自身</option>
             </select>
           </label>
           {block.target === 'area' && <label className="ae-field"><span>筛选范围</span><select value={block.range} onChange={e=>{onManualRangeEdit?.(block.id);onChange({...block,range:e.target.value as MoveRangeBand})}}>{RANGE_OPTIONS.filter(o=>['melee','very_close','close','far'].includes(o.value)).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}
           <label className="ae-field">
             <span>方向</span>
             <select value={block.direction} onChange={e => onChange({ ...block, direction: e.target.value as 'knockback' | 'pull' })}>
-              <option value="knockback">击退 (远离)</option>
-              <option value="pull">拉近</option>
+              <option value="knockback">{block.target === 'self' ? '远离目标' : '击退 (远离)'}</option>
+              <option value="pull">{block.target === 'self' ? '靠近目标' : '拉近'}</option>
             </select>
           </label>
           <div className="ae-field"><span>距离 <span className="ae-move-switch"><button type="button" className={block.distanceMode!=='to_range'?'is-active':''} onClick={()=>onChange({...block,distanceMode:'cells',cells:block.cells??2,targetRange:undefined})}>按格数</button><button type="button" className={block.distanceMode==='to_range'?'is-active':''} onClick={()=>onChange({...block,distanceMode:'to_range',cells:undefined,targetRange:block.direction==='pull'?'melee':block.target==='area'&&block.range==='close'?'far':'close'})}>至射程</button></span></span>{block.distanceMode==='to_range'?<select aria-label="移至射程" value={block.targetRange??'close'} onChange={e=>onChange({...block,targetRange:e.target.value as MoveRangeBand})}>{RANGE_OPTIONS.filter(o=>['melee','very_close','close','far'].includes(o.value)).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:<input aria-label="移动格数" type="number" min={1} max={30} value={block.cells??(block.target==='area'?'':2)} placeholder={block.target==='area'?'自动':''} onChange={e=>onChange({...block,cells:e.target.value?Math.max(1,Math.min(30,Number(e.target.value))):undefined})} />}</div>
@@ -1662,7 +1695,7 @@ export default function ActionEditorDialog({
       if (result.mapTokens) {
         setSimTokens(prev => prev.map(token => {
           const next = result.mapTokens!.find(item => item.id === token.id)
-          return next ? { ...token, x: next.x, y: next.y } : token
+          return next ? { ...token, x: next.x, y: next.y, ...(next.enemyStatus ? { enemyStatus: next.enemyStatus } : {}) } : token
         }))
       }
       setSimStatuses(result.statuses)

@@ -836,4 +836,47 @@ describe('ActionEditorDialog', () => {
     expect(container.textContent).toContain('装配区 (2/6)')
     expect(nameInput().value).toBe('行动甲')
   })
+
+  it('supports move_token self option and deal_damage scaleByStat dropdown in editor UI', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    character.spellcastTrait = 'knowledge'
+    character.attributes.knowledge = '2'
+    character.proficiency = 2
+    const action: ActionScript = {
+      schemaVersion: 1,
+      id: 'r2_ui',
+      name: '二轮UI测试',
+      scope: 'character',
+      equipped: false,
+      range: 'far',
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'move_token', id: 'mv', target: 'targets', direction: 'knockback', cells: 2 },
+        { kind: 'deal_damage', id: 'dm', formula: '1d8+3', scaleByProficiency: true, damageType: 'magic' },
+      ],
+    }
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[action]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    const mvBlock = container.querySelector('[data-block-id="mv"]')!
+    const targetSel = mvBlock.querySelector('select') as HTMLSelectElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(targetSel, 'self')
+      targetSel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(mvBlock.textContent).toContain('靠近目标')
+    expect(mvBlock.textContent).toContain('远离目标')
+    expect(container.textContent).toContain('将自身移向目标至近战')
+
+    const dmBlock = container.querySelector('[data-block-id="dm"]')!
+    const scaleSel = dmBlock.querySelector('select[aria-label="骰数缩放"]') as HTMLSelectElement
+    expect(scaleSel.value).toBe('proficiency')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(scaleSel, 'spellcast')
+      scaleSel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).toContain('造成1d8+3魔法伤害（按施法属性值缩放）')
+  })
 })

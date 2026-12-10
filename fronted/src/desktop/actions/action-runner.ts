@@ -5,9 +5,11 @@ import {
   ACTION_MODE_ZH,
   ACTION_OUTCOME_ZH,
   ACTION_POLARITY_ZH,
+  ACTION_RANGE_ZH,
   ACTION_RESOURCE_ZH,
   ACTION_STATUS_ZH,
   ACTION_TRAIT_ZH,
+  effectiveDamageScaleStat,
   termZh,
   toActorKey,
   validateActionScript,
@@ -18,6 +20,7 @@ import {
   type ActionCondition,
   type ActionScript,
   type DynamicInt,
+  type DynamicStatRef,
   type CharacterSummary,
   type ActorRef,
   type ActorStatus,
@@ -25,7 +28,7 @@ import {
   type RoomV2Model,
 } from '@dhgc/shared/desktop'
 import { tokenTouchesRange } from '../map/map-geometry'
-import { resolveAreaAroundTargetTokens } from './action-editor-helpers'
+import { resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from './action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
 
 export const MAX_STEPS = 120
@@ -71,7 +74,14 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   const trace: DryRunStep[] = [], undo: ResourceUndoEntry[] = []
   const statuses = [...(room.statuses ?? [])]
   let targets = (options.targets ?? (options.mockTarget ? [options.mockTarget] : [])).slice(0,MAX_TARGETS)
-  let lastRoll = { total: 0, outcome: 'miss', critical: false, hopeOrFear: 'fear' }
+  let lastRoll: {
+    total: number
+    outcome: 'hit' | 'miss' | 'critical' | 'hope' | 'fear' | 'reaction_fail' | 'reaction_success'
+    critical: boolean
+    hopeOrFear: 'critical' | 'hope' | 'fear'
+    hitTargets?: ActionTarget[]
+    missedTargets?: ActionTarget[]
+  } = { total: 0, outcome: 'miss', critical: false, hopeOrFear: 'fear' }
   let aborted = false
   let steps = 0
   const roll = (sides: number) => Math.max(1,Math.min(sides,Math.floor(options.roll?.(sides) ?? (Math.floor(Math.random()*sides)+1))))
@@ -85,6 +95,83 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     return undefined
   }
   const actorName = options.actor.kind === 'character' ? options.actor.name : options.actor.enemyName ?? options.actor.instanceId
+  const actorCharName = options.actor.kind === 'character' ? options.actor.name : undefined
+  const findSourceToken = (): MapToken | undefined =>
+    room.map?.tokens.find(t => t.id === options.actor.tokenId) ??
+    (actorCharName !== undefined
+      ? room.map?.tokens.find(t => t.binding?.kind === 'character' && t.binding.characterName === actorCharName)
+      : undefined)
+  const matchesTargetFaction = (target: ActionTarget, faction: 'enemy' | 'ally' | 'any'): boolean => {
+    if (faction === 'any' || !target.actor) return true
+    return faction === 'ally' ? target.actor.kind === 'character' : target.actor.kind === 'enemy'
+  }
+  const tokenToActionTarget = (token: MapToken, existing: ActionTarget[]): ActionTarget => {
+    const matched = existing.find(t => t.actor?.tokenId === token.id)
+    if (matched) return matched
+    const binding = token.binding
+    if (binding?.kind === 'character') {
+      const char = room.characters.find(c => c.name === binding.characterName)
+      return { name: char?.name ?? token.name, actor: { kind: 'character' as const, name: char?.name ?? binding.characterName, generation: char?.generation, tokenId: token.id }, defense: number(char?.evasion) || 12, thresholdMajor: number(char?.minorThreshold) || 7, thresholdSevere: number(char?.majorThreshold) || 14 }
+    }
+    const enemyId = binding?.kind === 'enemy' ? binding.enemyId : `unbound:${token.id}`
+    return { name: token.name, actor: { kind: 'enemy' as const, instanceId: enemyId, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
+  }
+  const effectiveTargetDefense = (target: ActionTarget): number => {
+    const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}`
+    const mod = [...statuses, ...(target.statuses ?? [])]
+      .filter(s => s.actorKey === key)
+      .flatMap(s => s.effects ?? [])
+      .filter(e => e.kind === 'evasion_mod')
+      .reduce((sum, e) => sum + (e.value ?? 0), 0)
+    return target.defense + mod
+  }
+  const findEnemyToken = (target: ActionTarget): MapToken | undefined =>
+    room.map?.tokens.find(t =>
+      (target.actor?.tokenId && t.id === target.actor.tokenId) ||
+      (target.actor?.kind === 'enemy' && t.binding?.kind === 'enemy' && t.binding.enemyId === target.actor.instanceId)
+    )
+  const applyEnemyTokenTrack = (
+    target: ActionTarget,
+    resource: 'hp' | 'stress',
+    amount: number,
+    marked: boolean,
+  ): { status: 'applied' | 'no_track' | 'not_enemy'; note?: string } => {
+    const token = findEnemyToken(target)
+    if (!token || token.binding?.kind === 'character') return { status: 'not_enemy' }
+    if (!token.enemyStatus) return { status: 'no_track' }
+    const prev = token.enemyStatus
+    const next = { ...prev }
+    let overflowed = false
+    if (resource === 'hp') {
+      next.hpMarked = Math.max(0, Math.min(next.hpMax, next.hpMarked + (marked ? amount : -amount)))
+    } else if (marked) {
+      const freeStress = next.stressMax - next.stressMarked
+      if (amount <= freeStress) {
+        next.stressMarked += amount
+      } else {
+        next.stressMarked = next.stressMax
+        const overflow = amount - freeStress
+        next.hpMarked = Math.min(next.hpMax, next.hpMarked + overflow)
+        overflowed = overflow > 0
+      }
+    } else {
+      next.stressMarked = Math.max(0, next.stressMarked - amount)
+    }
+    const stressDelta = prev.stressMarked - next.stressMarked
+    const hpDelta = prev.hpMarked - next.hpMarked
+    if (stressDelta !== 0 || hpDelta !== 0) {
+      token.enemyStatus = next
+      if (stressDelta !== 0) undo.push({ name: token.name, resource: `enemy:${token.id}:stress`, delta: stressDelta })
+      if (hpDelta !== 0) undo.push({ name: token.name, resource: `enemy:${token.id}:hp`, delta: hpDelta })
+      submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: next } })
+    }
+    const note = resource === 'hp'
+      ? `${token.name}(${next.hpMarked}/${next.hpMax})`
+      : overflowed
+        ? `${token.name}(压力已满，溢出至生命 ${next.hpMarked}/${next.hpMax})`
+        : `${token.name}(${next.stressMarked}/${next.stressMax})`
+    return { status: 'applied', note }
+  }
   const applyTrack = (name: string, resource: 'hp'|'stress'|'armor', amount: number, marked: boolean) => {
     const character = room.characters.find(item => item.name === name)
     if (!character) return
@@ -104,7 +191,24 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   const condition = (c: ActionCondition, targetOverride?: ActionTarget): boolean => {
     if (c.kind === 'last_roll') return c.outcome === lastRoll.outcome || c.outcome === 'hit' && lastRoll.outcome === 'critical' || c.outcome === lastRoll.hopeOrFear
     if (c.kind === 'has_status') { const target = targetOverride ?? targets[0]; const key = c.target === 'self' ? toActorKey(options.actor) : target?.actor ? toActorKey(target.actor) : `pc:${target?.name ?? ''}`; const found = [...statuses, ...(target?.statuses ?? [])].some(s => s.actorKey === key && s.statusId === c.statusId); return c.negated ? !found : found }
-    if (c.kind === 'hp_check') { const name = c.target === 'self' ? actorName : (targetOverride ?? targets[0])?.name; const marks = room.characters.find(item => item.name === name)?.resources.hp; if (!marks) return false; const available = marks.length-marks.filter(Boolean).length; return c.op === 'full' ? available === marks.length : c.op === 'not_full' ? available < marks.length : c.op === 'gte_half' ? available >= Math.ceil(marks.length/2) : available >= (c.value ?? 0) }
+    if (c.kind === 'hp_check') {
+      const target = targetOverride ?? targets[0]
+      const name = c.target === 'self' ? actorName : target?.name
+      const marks = room.characters.find(item => item.name === name)?.resources.hp
+      if (marks) {
+        const available = marks.length - marks.filter(Boolean).length
+        return c.op === 'full' ? available === marks.length : c.op === 'not_full' ? available < marks.length : c.op === 'gte_half' ? available >= Math.ceil(marks.length / 2) : available >= (c.value ?? 0)
+      }
+      if (c.target === 'target' && target) {
+        const enemyToken = findEnemyToken(target)
+        if (enemyToken?.enemyStatus) {
+          const { hpMarked, hpMax } = enemyToken.enemyStatus
+          const available = hpMax - hpMarked
+          return c.op === 'full' ? available === hpMax : c.op === 'not_full' ? available < hpMax : c.op === 'gte_half' ? available >= Math.ceil(hpMax / 2) : available >= (c.value ?? 0)
+        }
+      }
+      return false
+    }
     const value = c.target === 'room' ? room.fear.value : c.resource === 'hope' ? actor?.resources.hope ?? 0 : actor?.resources.indicators?.find(item => item.name === c.indicatorName)?.value ?? 0
     return c.op === 'gte' ? value >= c.value : value <= c.value
   }
@@ -130,30 +234,35 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           break
         }
         case 'select_targets': {
+          lastRoll.hitTargets = undefined
+          lastRoll.missedTargets = undefined
           const maxCount = block.maxCount === undefined ? MAX_TARGETS : resolveDynamicInt(block.maxCount, actor, 1, 12).value
           if (block.mode === 'self') {
             targets = [{name:actorName,actor:options.actor,defense:number(actor?.evasion),thresholdMajor:number(actor?.minorThreshold),thresholdSevere:number(actor?.majorThreshold)}]
+          } else if (block.mode === 'single') {
+            targets = targets.filter(t => matchesTargetFaction(t, block.faction)).slice(0, 1)
+          } else if (block.mode === 'area_around_self') {
+            const sourceToken = findSourceToken()
+            if (room.map && sourceToken) {
+              const collected = resolveAreaAroundSelfTokens(room.map.tokens, sourceToken, block.faction, block.range, maxCount)
+              targets = collected.map(token => tokenToActionTarget(token, targets))
+            } else {
+              targets = targets.filter(t => matchesTargetFaction(t, block.faction)).slice(0, maxCount)
+            }
           } else if (block.mode === 'area_around_target' && room.map && targets.length === 1 && targets[0]?.actor?.tokenId) {
             const primaryToken = room.map.tokens.find(token => token.id === targets[0].actor?.tokenId)
             if (primaryToken) {
-               const collected = resolveAreaAroundTargetTokens(room.map.tokens, primaryToken, block.faction, block.aoeRadius ?? 'very_close', maxCount)
-              targets = collected.map((token, idx) => {
-                if (idx === 0) return targets[0]
-                const binding = token.binding
-                if (binding?.kind === 'character') {
-                  const char = room.characters.find(c => c.name === binding.characterName)
-                  return { name: char?.name ?? token.name, actor: { kind: 'character' as const, name: char?.name ?? binding.characterName, generation: char?.generation, tokenId: token.id }, defense: number(char?.evasion) || 12, thresholdMajor: number(char?.minorThreshold) || 7, thresholdSevere: number(char?.majorThreshold) || 14 }
-                }
-                const enemyId = binding?.kind === 'enemy' ? binding.enemyId : `unbound:${token.id}`
-                return { name: token.name, actor: { kind: 'enemy' as const, instanceId: enemyId, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
-              })
+              const collected = resolveAreaAroundTargetTokens(room.map.tokens, primaryToken, block.faction, block.aoeRadius ?? 'very_close', maxCount)
+              targets = collected.map((token, idx) => idx === 0 ? targets[0] : tokenToActionTarget(token, targets))
             } else {
-               targets = targets.slice(0,maxCount)
+              targets = targets.filter(t => matchesTargetFaction(t, block.faction)).slice(0, maxCount)
             }
           } else {
-             targets = targets.slice(0,maxCount)
+            targets = targets.filter(t => matchesTargetFaction(t, block.faction)).slice(0, maxCount)
           }
-           step.text = `选择 ${targets.length} 个目标${block.maxCount && typeof block.maxCount !== 'number' ? `（${resolveDynamicInt(block.maxCount, actor, 1, 12).detail}）` : ''}`
+          const namesText = targets.length > 0 ? `（${targets.map(t => t.name).join('、')}）` : ''
+          const dynamicText = block.maxCount && typeof block.maxCount !== 'number' ? `（${resolveDynamicInt(block.maxCount, actor, 1, 12).detail}）` : ''
+          step.text = `选择 ${targets.length} 个目标${namesText}${dynamicText}`
           break
         }
         case 'roll_action_check': {
@@ -162,11 +271,25 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const a=roll(12), b=roll(12), bonus = advantage === 'normal' ? 0 : roll(6)*(advantage === 'advantage' ? 1 : -1)
           const trait = block.trait === 'primary_weapon' ? actor?.primaryWeaponTrait : block.trait === 'secondary_weapon' ? actor?.secondaryWeaponTrait : block.trait === 'spellcast' ? actor?.spellcastTrait : block.trait
           const traitBonus=number(trait ? actor?.attributes[trait as keyof typeof actor.attributes] : null)
-           const total=a+b+bonus+traitBonus+modifier.value
-          const difficulty=block.difficulty === 'target_defense' ? (targets[0]?.defense ?? options.mockTarget?.defense ?? 0) : block.difficulty ?? 0
-          lastRoll={total,outcome:a===b?'critical':total>=difficulty?'hit':'miss',critical:a===b,hopeOrFear:a===b?'critical':a>b?'hope':'fear'}
-           step.total=total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}${modifier.detail ? `（${modifier.detail}）` : ''}`
-           const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+modifier.value,dice:[]}})
+          const resolveRollOutcome = (total: number, critical: boolean, hopeOrFear: 'critical' | 'hope' | 'fear') => {
+            if (block.difficulty === 'target_defense' && targets.length > 0) {
+              const hitTargets = targets.filter(t => critical || total >= effectiveTargetDefense(t))
+              const missedTargets = targets.filter(t => !critical && total < effectiveTargetDefense(t))
+              const outcome: 'hit' | 'miss' | 'critical' = critical ? 'critical' : hitTargets.length > 0 ? 'hit' : 'miss'
+              const breakdown = targets.length > 1
+                ? `（命中 ${hitTargets.length}/${targets.length}：${hitTargets.map(t => t.name).join('、') || '无'}${missedTargets.length ? `；未中：${missedTargets.map(t => `${t.name}(难度${effectiveTargetDefense(t)})`).join('、')}` : ''}）`
+                : ''
+              return { total, outcome, critical, hopeOrFear, hitTargets, missedTargets, text: `动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, outcome)}${breakdown}${modifier.detail ? `（${modifier.detail}）` : ''}` }
+            }
+            const difficulty = block.difficulty === 'target_defense' ? (options.mockTarget?.defense ?? 0) : block.difficulty ?? 0
+            const outcome: 'hit' | 'miss' | 'critical' = critical ? 'critical' : total >= difficulty ? 'hit' : 'miss'
+            return { total, outcome, critical, hopeOrFear, hitTargets: undefined, missedTargets: undefined, text: `动作检定 ${total}，${termZh(ACTION_OUTCOME_ZH, outcome)}${modifier.detail ? `（${modifier.detail}）` : ''}` }
+          }
+          const initialTotal = a + b + bonus + traitBonus + modifier.value
+          const initialResolved = resolveRollOutcome(initialTotal, a === b, a === b ? 'critical' : a > b ? 'hope' : 'fear')
+          lastRoll = { total: initialResolved.total, outcome: initialResolved.outcome, critical: initialResolved.critical, hopeOrFear: initialResolved.hopeOrFear, hitTargets: initialResolved.hitTargets, missedTargets: initialResolved.missedTargets }
+          step.total = lastRoll.total; step.outcome = lastRoll.outcome; step.text = initialResolved.text
+          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,repeat:1,modifier:traitBonus+modifier.value,dice:[]}})
           if (requestId && options.sync?.subscribeEvent) {
             const result = await new Promise<{total:number;critical:boolean;outcome?:string}>((resolve,reject) => {
               const stop=options.sync!.subscribeEvent!(event => {
@@ -175,54 +298,120 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               })
               const timer=setTimeout(() => { stop(); reject(new Error('ACTION_ROLL_TIMEOUT')) },15000)
             })
-            lastRoll={total:result.total,critical:result.critical,outcome:result.critical?'critical':result.total>=difficulty?'hit':'miss',hopeOrFear:result.outcome??'fear'}
-             step.total=lastRoll.total; step.outcome=lastRoll.outcome; step.text=`动作检定 ${lastRoll.total}，${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}${modifier.detail ? `（${modifier.detail}）` : ''}`
+            const liveResolved = resolveRollOutcome(result.total, result.critical, (result.outcome as 'critical' | 'hope' | 'fear') ?? 'fear')
+            lastRoll = { total: liveResolved.total, outcome: liveResolved.outcome, critical: liveResolved.critical, hopeOrFear: liveResolved.hopeOrFear, hitTargets: liveResolved.hitTargets, missedTargets: liveResolved.missedTargets }
+            step.total = lastRoll.total; step.outcome = lastRoll.outcome; step.text = liveResolved.text
           }
           break
         }
         case 'request_reaction_roll': {
-          const target=targets[0], playerId=target ? room.characterBindings?.[target.name] : undefined
-          if (target && playerId) { const id=crypto.randomUUID(); submit({type:'action.sendInteraction',interaction:{id,kind:'reaction_roll',targetPlayerId:playerId,targetCharacterName:target.name,trait:block.trait,difficulty:block.difficulty === 'last_roll_total' ? lastRoll.total : block.difficulty,actionName:script.name,attackerName:actorName,runId:script.id}}); if(options.mode==='live' && options.awaitInteraction) { const response=await options.awaitInteraction(id); lastRoll={...lastRoll,outcome:response.outcome==='success'?'reaction_success':'reaction_fail',total:response.rollTotal??0} } }
-          step.text=`请求${termZh(ACTION_TRAIT_ZH, block.trait)}反应掷骰`; break
+          const target = targets[0]
+          const difficulty = block.difficulty === 'last_roll_total' ? lastRoll.total : block.difficulty
+          const traitZh = termZh(ACTION_TRAIT_ZH, block.trait)
+          if (options.mode === 'dry_run') {
+            const targetChar = target ? room.characters.find(c => c.name === target.name) : undefined
+            const traitBonus = targetChar ? number(targetChar.attributes[block.trait]) : 0
+            const a = roll(12), b = roll(12)
+            const total = a + b + traitBonus
+            const succeeded = a === b || total >= difficulty
+            lastRoll = { ...lastRoll, total, outcome: succeeded ? 'reaction_success' : 'reaction_fail' }
+            step.total = total
+            step.outcome = lastRoll.outcome
+            step.text = `模拟${target ? `目标「${target.name}」` : '目标'}进行${traitZh}反应掷骰 ${total}（难度 ${difficulty}），${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
+            break
+          }
+          const playerId = target ? room.characterBindings?.[target.name] : undefined
+          if (target && playerId) {
+            const id = crypto.randomUUID()
+            submit({type:'action.sendInteraction',interaction:{id,kind:'reaction_roll',targetPlayerId:playerId,targetCharacterName:target.name,trait:block.trait,difficulty,actionName:script.name,attackerName:actorName,runId:script.id}})
+            if (options.awaitInteraction) {
+              const response = await options.awaitInteraction(id)
+              lastRoll = { ...lastRoll, outcome: response.outcome === 'success' ? 'reaction_success' : 'reaction_fail', total: response.rollTotal ?? 0 }
+            }
+            step.text = `请求「${target.name}」进行${traitZh}反应掷骰（难度 ${difficulty}）`
+          } else {
+            step.text = `请主持人为${target ? `「${target.name}」` : '目标'}进行${traitZh}反应掷骰（难度 ${difficulty}）`
+          }
+          break
         }
         case 'deal_damage': {
+          const resolveScaleCount = (
+            baseCount: number,
+            targetBlock: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null },
+          ): { count: number; detail: string } => {
+            const stat = effectiveDamageScaleStat(targetBlock)
+            if (!stat || baseCount <= 0) return { count: baseCount, detail: '' }
+            const mult = resolveDynamicInt({ kind: 'stat', stat, min: 1 }, actor, 1, 20)
+            return { count: Math.min(20, baseCount * mult.value), detail: mult.detail }
+          }
           const f=parseFormula(block.useWeapon === 'primary' ? actor?.primaryWeaponDamage ?? block.formula : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage ?? block.formula : block.formula)
-          const count=f.count*(block.scaleByProficiency ? actor?.proficiency ?? 1 : 1)
-           const baseTotal=f.modifier+Array.from({length:count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
-           const bonusRolls=new Map<string,number>()
-           const details: string[]=[]
-           for (const target of targets) {
-             let total=baseTotal
-             const parts=[`基础 ${block.formula} = ${baseTotal}`]
-             for (const bonus of block.conditionalBonuses ?? []) {
-               if (bonus.condition && !condition(bonus.condition,target)) continue
-               if (!bonusRolls.has(bonus.id)) { const formula=parseFormula(bonus.formula); const dice=formula.count*(bonus.scaleByProficiency ? actor?.proficiency ?? 1 : 1); bonusRolls.set(bonus.id,formula.modifier+Array.from({length:dice},()=>roll(formula.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && formula.sides ? formula.sides : 0)) }
-               const extra=bonusRolls.get(bonus.id)!
-               total+=extra
-               parts.push(`${bonus.label ?? bonus.formula} +${extra}`)
-             }
-             if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
-             const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}`
-             if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
-             details.push(`${target.name} ${total} 点（${parts.join('，')}）`)
-             if (block.mode === 'direct_hp_marks') applyTrack(target.name,'hp',Math.max(0,total),true)
-             else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
-           }
-           step.total=targets.length===1 ? Number(details[0]?.match(/ (\d+) 点/)?.[1] ?? baseTotal) : undefined
-           step.text=`造成${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害：${details.join('；') || `${baseTotal} 点`}`
+          const scaledBase = resolveScaleCount(f.count, block)
+          const baseTotal=f.modifier+Array.from({length:scaledBase.count},()=>roll(f.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && f.sides ? f.sides : 0)
+          const bonusRolls=new Map<string,{ total: number; detail: string }>()
+          const details: string[]=[]
+          for (const target of targets) {
+            let total=baseTotal
+            const parts=[`基础 ${block.formula}${scaledBase.detail ? `（${scaledBase.detail}）` : ''} = ${baseTotal}`]
+            for (const bonus of block.conditionalBonuses ?? []) {
+              if (bonus.condition && !condition(bonus.condition,target)) continue
+              if (!bonusRolls.has(bonus.id)) {
+                const formula=parseFormula(bonus.formula)
+                const scaledBonus = resolveScaleCount(formula.count, bonus)
+                bonusRolls.set(bonus.id, {
+                  total: formula.modifier+Array.from({length:scaledBonus.count},()=>roll(formula.sides)).reduce((a,b)=>a+b,0)+(lastRoll.critical && formula.sides ? formula.sides : 0),
+                  detail: scaledBonus.detail,
+                })
+              }
+              const extra=bonusRolls.get(bonus.id)!
+              total+=extra.total
+              parts.push(`${bonus.label ?? bonus.formula}${extra.detail ? `（${extra.detail}）` : ''} +${extra.total}`)
+            }
+            if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
+            const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}`
+            if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
+            details.push(`${target.name} ${total} 点（${parts.join('，')}）`)
+            if (block.mode === 'direct_hp_marks') {
+              if (room.characters.some(item => item.name === target.name)) applyTrack(target.name,'hp',Math.max(0,total),true)
+              else applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true)
+            }
+            else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
+          }
+          step.total=targets.length===1 ? Number(details[0]?.match(/ (\d+) 点/)?.[1] ?? baseTotal) : undefined
+          step.text=`造成${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害：${details.join('；') || `${baseTotal} 点`}`
           break
         }
         case 'modify_resource': {
-           const amount=resolveDynamicInt(block.amount,actor,0,99)
-           if (amount.value<=0) { step.text=`无需调整资源${amount.detail ? `（${amount.detail}）` : ''}`; break }
-          const names=block.target==='self'?[actorName]:targets.map(t=>t.name)
-          for(const name of names) {
-             if (block.resource==='hp'||block.resource==='stress'||block.resource==='armor') applyTrack(name,block.resource,amount.value,block.mode==='mark'||block.mode==='subtract')
-             else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===name); if(character) for(let n=0;n<amount.value;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name,resource:'hope',delta:-delta}) } }
-             else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*amount.value; undo.push({name:'room',resource:'fear',delta:-delta*amount.value}) }
-             else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===name); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:character.name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*amount.value; undo.push({name,resource:`indicator:${indicator.name}`,delta:-delta*amount.value}) } }
+          const amount=resolveDynamicInt(block.amount,actor,0,99)
+          if (amount.value<=0) { step.text=`无需调整资源${amount.detail ? `（${amount.detail}）` : ''}`; break }
+          const marked = block.mode === 'mark' || block.mode === 'subtract'
+          const enemyNotes: string[] = []
+          let missingTrackCount = 0
+          if (block.target === 'self') {
+            if (block.resource==='hp'||block.resource==='stress'||block.resource==='armor') applyTrack(actorName,block.resource,amount.value,marked)
+            else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===actorName); if(character) for(let n=0;n<amount.value;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name:actorName,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name:actorName,resource:'hope',delta:-delta}) } }
+            else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*amount.value; undo.push({name:'room',resource:'fear',delta:-delta*amount.value}) }
+            else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===actorName); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:character.name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*amount.value; undo.push({name:actorName,resource:`indicator:${indicator.name}`,delta:-delta*amount.value}) } }
+          } else {
+            for (const target of targets) {
+              const name = target.name
+              if (block.resource==='hp'||block.resource==='stress') {
+                if (room.characters.some(c => c.name === name)) {
+                  applyTrack(name, block.resource, amount.value, marked)
+                } else {
+                  const res = applyEnemyTokenTrack(target, block.resource, amount.value, marked)
+                  if (res.status === 'applied' && res.note) enemyNotes.push(res.note)
+                  else if (res.status === 'no_track') missingTrackCount++
+                }
+              }
+              else if (block.resource==='armor') applyTrack(name,block.resource,amount.value,marked)
+              else if (block.resource==='hope') { const character=room.characters.find(c=>c.name===name); if(character) for(let n=0;n<amount.value;n++) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; submit({type:'character.adjustHope',name,generation:character.generation,delta}); character.resources.hope+=delta; undo.push({name,resource:'hope',delta:-delta}) } }
+              else if (block.resource==='fear') { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta}); room.fear.value+=delta*amount.value; undo.push({name:'room',resource:'fear',delta:-delta*amount.value}) }
+              else if (block.resource==='indicator') { const character=room.characters.find(c=>c.name===name); const indicator=character?.resources.indicators?.find(item=>item.name===block.indicatorName); if(character&&indicator) { const delta=block.mode==='heal'||block.mode==='add'?1:-1; for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:character.name,generation:character.generation,id:indicator.id,delta}); indicator.value+=delta*amount.value; undo.push({name,resource:`indicator:${indicator.name}`,delta:-delta*amount.value}) } }
+            }
           }
-           step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${amount.value}${amount.detail ? `（${amount.detail}）` : ''}`; break
+          const enemySuffix = enemyNotes.length > 0 ? `：${enemyNotes.join('、')}` : ''
+          const noTrackSuffix = missingTrackCount > 0 ? '（部分敌人未配置生命/压力槽，需主持人手动记录）' : ''
+          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${amount.value}${enemySuffix}${noTrackSuffix}${amount.detail ? `（${amount.detail}）` : ''}`; break
         }
         case 'apply_status': { const stacks=resolveDynamicInt(block.stacks??1,actor,1,99); for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const status: ActorStatus={id:crypto.randomUUID(),actorKey:target.actor?toActorKey(target.actor):`pc:${target.name}`,statusId:block.statusId,label:block.label,polarity:block.polarity,stacks:stacks.value,visibility:block.visibility??'public',expiresOn:block.expiresOn,effects:block.effects}; statuses.push(status); submit({type:'status.apply',status}) } step.text=`施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}`; break }
         case 'remove_status': {
@@ -232,24 +421,47 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         }
         case 'if_else': {
           const passed = condition(block.condition)
-          step.text = `条件判断：${passed ? '满足' : '不满足'}`
-          await execute(passed ? block.thenBlocks : block.elseBlocks ?? [])
+          const prevTargets = targets
+          const scopedTargets =
+            passed &&
+            block.condition.kind === 'last_roll' &&
+            (block.condition.outcome === 'hit' || block.condition.outcome === 'critical') &&
+            lastRoll.hitTargets !== undefined
+              ? lastRoll.hitTargets
+              : undefined
+          if (scopedTargets) {
+            targets = scopedTargets
+            step.text = `条件判断：满足（命中 ${scopedTargets.length}/${prevTargets.length} 个目标）`
+          } else {
+            step.text = `条件判断：${passed ? '满足' : '不满足'}`
+          }
+          try {
+            await execute(passed ? block.thenBlocks : block.elseBlocks ?? [])
+          } finally {
+            if (scopedTargets && targets === scopedTargets) targets = prevTargets
+          }
           break
         }
         case 'prompt_choice': { flush(); const choices=block.options.map(({id,label})=>({id,label})); if(block.skippable) choices.push({id:'__skip__',label:block.skipLabel??'跳过'}); const chosen=await options.choose?.(block.title,choices) ?? choices[0].id; if(block.skippable && chosen==='__skip__') { step.text=`跳过：${block.title}`; break } const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
         case 'move_token': {
-          const source=room.map?.tokens.find(token=>token.id===options.actor.tokenId)
-          if(!source || !room.map) { step.text='未找到来源棋子'; break }
-           const radius = block.target === 'area' ? MOVE_RANGE_RADIUS[block.range] : undefined
+          const source = findSourceToken()
+          if (!source || !room.map) { step.text='未找到来源棋子'; break }
+          const anchor = block.target === 'self'
+            ? (targets[0]?.actor?.tokenId ? room.map.tokens.find(t => t.id === targets[0].actor?.tokenId) : undefined)
+            : source
+          if (!anchor) { step.text = '未找到参照目标棋子'; break }
+          const radius = block.target === 'area' ? MOVE_RANGE_RADIUS[block.range] : undefined
           const centerDistance = (token: typeof source) => Math.hypot(
-            token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2,
-            token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2,
+            token.x+mapTokenSize(token)/2-anchor.x-mapTokenSize(anchor)/2,
+            token.y+mapTokenSize(token)/2-anchor.y-mapTokenSize(anchor)/2,
           )
-          const moving = block.target === 'area'
-            ? room.map.tokens.filter(token => token.id !== source.id && radius !== undefined && tokenTouchesRange(source,radius,token) &&
-              (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character')))
-              .sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
-             : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is typeof source => !!token).sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
+          const moving = block.target === 'self'
+            ? [source]
+            : block.target === 'area'
+              ? room.map.tokens.filter(token => token.id !== anchor.id && radius !== undefined && tokenTouchesRange(anchor,radius,token) &&
+                (block.faction === undefined || block.faction === 'all' || (block.faction === 'ally' ? token.binding?.kind === 'character' : token.binding?.kind !== 'character')))
+                .sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
+              : targets.map(target => room.map?.tokens.find(token => token.id === target.actor?.tokenId)).filter((token): token is typeof source => !!token).sort((a,b) => (block.direction === 'knockback' ? centerDistance(b)-centerDistance(a) : centerDistance(a)-centerDistance(b)) || a.id.localeCompare(b.id))
           const tokenHasPreventMovement = (token: MapToken): boolean => {
             const keys = new Set<string>()
             if (token.binding?.kind === 'character') keys.add(`pc:${token.binding.characterName}`)
@@ -264,20 +476,20 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             return pool.some(s => keys.has(s.actorKey) && s.effects?.some(e => e.kind === 'prevent_movement'))
           }
           for(const token of moving) {
-            if(token.id === source.id) continue
+            if(token.id === anchor.id) continue
             if(tokenHasPreventMovement(token)) continue
-            const dx=token.x+mapTokenSize(token)/2-source.x-mapTokenSize(source)/2
-            const dy=token.y+mapTokenSize(token)/2-source.y-mapTokenSize(source)/2
+            const dx=token.x+mapTokenSize(token)/2-anchor.x-mapTokenSize(anchor)/2
+            const dy=token.y+mapTokenSize(token)/2-anchor.y-mapTokenSize(anchor)/2
             const dist=Math.hypot(dx,dy)
             if(dist===0) continue
             const ux=dx/dist, uy=dy/dist
-             const targetRadius=block.distanceMode==='to_range' ? MOVE_RANGE_RADIUS[block.targetRange!] : undefined
-             if (targetRadius !== undefined && (block.direction === 'pull' ? tokenTouchesRange(source,targetRadius,token) : !tokenTouchesRange(source,targetRadius,token))) continue
-             const steps=targetRadius !== undefined ? Math.min((options.mapSize ?? MAP_SIZE)*2, Math.ceil(dist)+(options.mapSize ?? MAP_SIZE)) : block.target === 'area'
-               ? block.cells ?? (block.direction === 'knockback' ? Math.max(1,Math.ceil(radius!+1-dist)) : Math.max(0,Math.ceil(dist-1)))
-               : block.direction === 'knockback' ? block.cells! : Math.min(block.cells!,Math.max(0,Math.floor(dist)-1))
+            const targetRadius=block.distanceMode==='to_range' ? MOVE_RANGE_RADIUS[block.targetRange!] : undefined
+            if (targetRadius !== undefined && (block.direction === 'pull' ? tokenTouchesRange(anchor,targetRadius,token) : !tokenTouchesRange(anchor,targetRadius,token))) continue
+            const steps=targetRadius !== undefined ? Math.min((options.mapSize ?? MAP_SIZE)*2, Math.ceil(dist)+(options.mapSize ?? MAP_SIZE)) : block.target === 'area'
+              ? block.cells ?? (block.direction === 'knockback' ? Math.max(1,Math.ceil(radius!+1-dist)) : Math.max(0,Math.ceil(dist-1)))
+              : block.direction === 'knockback' ? block.cells! : Math.min(block.cells!,Math.max(0,Math.floor(dist)-1))
             const sign=block.direction === 'knockback' ? 1 : -1
-             const collision=block.collision ?? 'pass_through'
+            const collision=block.collision ?? 'pass_through'
             const origin={x:token.x,y:token.y}
             let destination=origin
             let previous=origin
@@ -291,13 +503,13 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               const occupied=room.map.tokens.some(other => other.id !== token.id &&
                 candidate.x < other.x+mapTokenSize(other) && candidate.x+size > other.x &&
                 candidate.y < other.y+mapTokenSize(other) && candidate.y+size > other.y)
-              // Pulls end on the source-facing edge, even if pass-through is enabled.
+              // Pulls end on the anchor-facing edge, even if pass-through is enabled.
               if(block.direction==='pull' && occupied &&
-                candidate.x < source.x+mapTokenSize(source) && candidate.x+size > source.x &&
-                candidate.y < source.y+mapTokenSize(source) && candidate.y+size > source.y) break
+                candidate.x < anchor.x+mapTokenSize(anchor) && candidate.x+size > anchor.x &&
+                candidate.y < anchor.y+mapTokenSize(anchor) && candidate.y+size > anchor.y) break
               if(occupied && collision==='stop') break
               if(!occupied) destination=candidate
-               if(targetRadius !== undefined && (block.direction === 'pull' ? tokenTouchesRange(source,targetRadius,{...token,...candidate}) : !tokenTouchesRange(source,targetRadius,{...token,...candidate}))) break
+              if(targetRadius !== undefined && (block.direction === 'pull' ? tokenTouchesRange(anchor,targetRadius,{...token,...candidate}) : !tokenTouchesRange(anchor,targetRadius,{...token,...candidate}))) break
             }
             const {x,y}=destination
             if(x===token.x && y===token.y) continue
@@ -305,7 +517,14 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             submit({type:'map.token.update',id:token.id,patch:{x,y}})
             token.x=x; token.y=y
           }
-           step.text=block.distanceMode === 'to_range' ? `${termZh(ACTION_MODE_ZH, block.direction)}${block.target === 'area' ? '范围目标' : '已选目标'}至${block.targetRange === 'melee' ? '近战' : block.targetRange === 'very_close' ? '邻近' : block.targetRange === 'close' ? '近距离' : '远距离'}` : block.target === 'area' ? `${termZh(ACTION_MODE_ZH, block.direction)}${termZh(ACTION_MODE_ZH, block.faction ?? 'all')}范围目标` : `${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`
+          if (block.target === 'self') {
+            const dirText = block.direction === 'pull' ? '移向目标' : '远离目标'
+            step.text = block.distanceMode === 'to_range'
+              ? `将自身${dirText}至${termZh(ACTION_RANGE_ZH, block.targetRange!)}`
+              : `将自身${dirText} ${block.cells} 格`
+          } else {
+            step.text=block.distanceMode === 'to_range' ? `${termZh(ACTION_MODE_ZH, block.direction)}${block.target === 'area' ? '范围目标' : '已选目标'}至${termZh(ACTION_RANGE_ZH, block.targetRange!)}` : block.target === 'area' ? `${termZh(ACTION_MODE_ZH, block.direction)}${termZh(ACTION_MODE_ZH, block.faction ?? 'all')}范围目标` : `${termZh(ACTION_MODE_ZH, block.direction)} ${block.cells} 格`
+          }
           break
         }
         case 'adjust_clock': {

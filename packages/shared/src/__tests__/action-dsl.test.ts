@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_STATUS_PRESETS, PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
+import { BUILTIN_STATUS_PRESETS, effectiveDamageScaleStat, PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
 import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
@@ -150,5 +150,41 @@ describe('player action contract', () => {
     const sheet: CharacterSheetJson={ruleSetId:'daggerheart',name:'Mage',hope:2,proficiency:[true,false,true],cards:[{type:'subclass',description:'施法属性：知识'}]}
     expect(summaryFromSheet(sheet,resourcesFromSheet(sheet),1,0)).toMatchObject({proficiency:2,spellcastTrait:'knowledge'})
     expect(summaryFromSheet({...sheet,proficiency:[],spellcastTrait:'agility'},resourcesFromSheet(sheet),1,0)).toMatchObject({proficiency:1,spellcastTrait:'agility'})
+  })
+  it('validates self movement, scaleByStat damage and renders all static summary details in Chinese', () => {
+    expect(effectiveDamageScaleStat({ scaleByProficiency: true })).toBe('proficiency')
+    expect(effectiveDamageScaleStat({ scaleByProficiency: true, scaleByStat: 'spellcast' })).toBe('spellcast')
+    expect(effectiveDamageScaleStat({ scaleByProficiency: true, scaleByStat: null })).toBeNull()
+
+    const script = validateActionScript({
+      schemaVersion: 1,
+      id: 'r2_patch_summary',
+      name: '二轮补丁摘要测试',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'select_targets', id: 's1', mode: 'multi', faction: 'enemy', range: 'melee', maxCount: 3 },
+        { kind: 'roll_action_check', id: 'r1', trait: 'primary_weapon', advantage: 'advantage', modifier: 1, difficulty: 'target_defense' },
+        { kind: 'deal_damage', id: 'd1', formula: '1d8+3', useWeapon: 'primary', scaleByStat: 'spellcast', bypassArmor: true, halfDamage: true, damageType: 'magic' },
+        { kind: 'apply_status', id: 'a1', target: 'targets', statusId: 'corroded', label: '腐蚀', polarity: 'debuff', stacks: 2, expiresOn: 'manual' },
+        { kind: 'move_token', id: 'm1', target: 'self', direction: 'pull', distanceMode: 'to_range', targetRange: 'melee' },
+        { kind: 'move_token', id: 'm2', target: 'self', direction: 'knockback', cells: 2, collision: 'stop' },
+        { kind: 'adjust_clock', id: 'c1', clockName: '飞行', mode: 'create', max: 4 },
+        { kind: 'adjust_clock', id: 'c2', clockName: '飞行', mode: 'tick', delta: 1 },
+      ],
+    })
+    const lines = renderActionSummaryZh(script)
+    expect(lines).toEqual([
+      '选择多名敌方目标（近战，最多 3 个）',
+      '进行主手武器动作检定（优势，+1），难度目标难度',
+      '造成主手武器（1d8+3）魔法伤害（按施法属性值缩放、无视护甲、减半）',
+      '施加腐蚀状态（2层）',
+      '将自身移向目标至近战',
+      '将自身远离目标 2 格（遇阻停止）',
+      '创建倒计时「飞行」（最大 4 格）',
+      '推进倒计时「飞行」（变化 +1 格）',
+    ])
+    expect(() => validateActionScript({ ...script, body: [{ kind: 'deal_damage', id: 'bad', formula: '1d8', damageType: 'magic', scaleByStat: 'invalid_stat' }] })).toThrow()
   })
 })
