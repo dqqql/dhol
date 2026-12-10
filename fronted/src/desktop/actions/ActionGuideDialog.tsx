@@ -1,15 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { GUIDE_AI_PROMPT, GUIDE_CHAPTERS } from './action-guide-content'
 
 const ALL_SECTION_IDS = GUIDE_CHAPTERS.flatMap(ch => [ch.id, ...ch.subsections.map(sub => sub.id)])
+const CLOSE_ANIMATION_FALLBACK_MS = 180
 
 export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const promptPreRef = useRef<HTMLPreElement>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
   const [activeId, setActiveId] = useState<string>(GUIDE_CHAPTERS[0].subsections[0].id)
   const [copyStatus, setCopyStatus] = useState<{ kind: 'ok' | 'fallback'; text: string } | null>(null)
+  const [closing, setClosing] = useState(false)
+
+  const requestClose = useCallback(() => {
+    setClosing(prev => (prev ? prev : true))
+  }, [])
 
   useEffect(() => {
     const node = dialogRef.current
@@ -24,6 +34,45 @@ export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
       if (typeof node.close === 'function' && node.open) node.close()
     }
   }, [])
+
+  useEffect(() => {
+    if (!closing) return
+    const node = dialogRef.current
+    const prefersReduced =
+      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const computed = node && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(node) : null
+    const durationSec = computed ? parseFloat(computed.animationDuration || '0') : 0
+    const hasAnimation = Boolean(
+      !prefersReduced &&
+        node &&
+        computed &&
+        computed.animationName &&
+        computed.animationName !== 'none' &&
+        Number.isFinite(durationSec) &&
+        durationSec > 0
+    )
+    if (!hasAnimation || !node) {
+      onCloseRef.current()
+      return
+    }
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      node.removeEventListener('animationend', handleAnimationEnd)
+      window.clearTimeout(fallbackTimer)
+      onCloseRef.current()
+    }
+    const handleAnimationEnd = (event: AnimationEvent) => {
+      if (event.target === node) finish()
+    }
+    node.addEventListener('animationend', handleAnimationEnd)
+    const fallbackTimer = window.setTimeout(finish, Math.max(CLOSE_ANIMATION_FALLBACK_MS, Math.ceil(durationSec * 1000) + 40))
+    return () => {
+      node.removeEventListener('animationend', handleAnimationEnd)
+      window.clearTimeout(fallbackTimer)
+    }
+  }, [closing])
 
   const scrollToSection = (id: string) => {
     setActiveId(id)
@@ -78,20 +127,17 @@ export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
   return (
     <dialog
       ref={dialogRef}
-      className="notes-dialog ae-guide-dialog"
+      className={`notes-dialog ae-guide-dialog${closing ? ' is-closing' : ''}`}
       onCancel={e => {
         e.preventDefault()
-        onClose()
+        requestClose()
       }}
       aria-labelledby="ae-guide-title"
     >
       <div className="notes-dialog__bar ae-guide-bar">
-        <div>
-          <small>内置文档 · 只读</small>
-          <h2 id="ae-guide-title">行动编辑器使用指南</h2>
-        </div>
+        <h2 id="ae-guide-title">行动编辑器使用指南</h2>
         <div className="notes-dialog__actions">
-          <button type="button" className="ae-btn" onClick={onClose}>
+          <button type="button" className="ae-btn" onClick={requestClose}>
             关闭
           </button>
         </div>

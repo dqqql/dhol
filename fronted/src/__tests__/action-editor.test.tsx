@@ -1026,7 +1026,8 @@ describe('ActionEditorDialog', () => {
     const guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
     expect(guideDialog).toBeTruthy()
     expect(guideDialog.hasAttribute('open')).toBe(true)
-    expect(guideDialog.textContent).toContain('内置文档 · 只读')
+    expect(guideDialog.textContent).not.toContain('内置文档 · 只读')
+    expect(guideDialog.textContent).toContain('行动编辑器使用指南')
     expect(guideDialog.textContent).toContain('第一章：新手使用指南')
     expect(guideDialog.textContent).toContain('第二章：AI 帮写提示词（复制即用）')
     // Read-only: no save button and no textarea/input inside guide dialog
@@ -1098,5 +1099,70 @@ describe('ActionEditorDialog', () => {
     await act(async () => { appendBtn.click() })
     expect(container.textContent).toContain('草稿区 (1)')
     expect(container.textContent).toContain('星陨震爆')
+  })
+
+  it('plays closing animation before unmounting guide dialog when CSS animation is active, and closes immediately on reduced motion', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    const guideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '使用指南') as HTMLButtonElement
+    await act(async () => { guideBtn.click() })
+    let guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
+    expect(guideDialog).toBeTruthy()
+
+    const origGetComputedStyle = window.getComputedStyle
+    const computedSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation(el => {
+      const base = origGetComputedStyle.call(window, el)
+      if ((el as Element).classList?.contains('is-closing')) {
+        return { ...base, animationName: 'ae-guide-out', animationDuration: '0.15s' } as CSSStyleDeclaration
+      }
+      return base
+    })
+
+    try {
+      // Closing via Escape/cancel waits for animationend when animation is active
+      await act(async () => {
+        guideDialog.dispatchEvent(new Event('cancel', { bubbles: false, cancelable: true }))
+      })
+      guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
+      expect(guideDialog).toBeTruthy()
+      expect(guideDialog.classList.contains('is-closing')).toBe(true)
+
+      await act(async () => {
+        guideDialog.dispatchEvent(new Event('animationend'))
+      })
+      expect(container.querySelector('.ae-guide-dialog')).toBeNull()
+
+      // With prefers-reduced-motion: reduce, close unmounts immediately without waiting for animationend
+      const origMatchMedia = window.matchMedia
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches: query === '(prefers-reduced-motion: reduce)',
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      })
+      try {
+        await act(async () => { guideBtn.click() })
+        guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
+        const closeBtn = Array.from(guideDialog.querySelectorAll('.notes-dialog__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
+        await act(async () => { closeBtn.click() })
+        expect(container.querySelector('.ae-guide-dialog')).toBeNull()
+      } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia })
+      }
+    } finally {
+      computedSpy.mockRestore()
+    }
   })
 })
