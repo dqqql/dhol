@@ -879,4 +879,43 @@ describe('ActionEditorDialog', () => {
     })
     expect(container.textContent).toContain('造成1d8+3魔法伤害（按施法属性值缩放）')
   })
+
+  it('imports and saves more than 24 actions (e.g. 37 draft cards) while keeping equipped limit at 6', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const onSave = vi.fn()
+    const pack37: ActionScript[] = Array.from({ length: 37 }, (_, i) => ({
+      schemaVersion: 1,
+      id: `draft_${i + 1}`,
+      name: `领域卡 ${i + 1}`,
+      scope: 'character',
+      equipped: false,
+      range: 'melee',
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'broadcast_log', id: `log_${i + 1}`, text: `效果 ${i + 1}` }],
+    }))
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={onSave} onClose={() => undefined} />)
+    })
+
+    const importExportBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('导入 / 导出 JSON')) as HTMLButtonElement
+    await act(async () => { importExportBtn.click() })
+    const textarea = container.querySelector('textarea[aria-label="行动包 JSON"]') as HTMLTextAreaElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, JSON.stringify(pack37))
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      textarea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const confirmImportBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('校验并导入覆盖')) as HTMLButtonElement
+    await act(async () => { confirmImportBtn.click() })
+
+    expect(container.textContent).toContain('草稿区 (37)')
+    expect(container.textContent).toContain('已导入 37 个行动')
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '保存并关闭') as HTMLButtonElement
+    await act(async () => { saveBtn.click() })
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave.mock.calls[0][0]).toHaveLength(37)
+  })
 })

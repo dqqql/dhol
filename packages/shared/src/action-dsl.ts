@@ -58,6 +58,8 @@ export type ActionBlock =
 export interface ActionScript { schemaVersion: 1; id: string; name: string; description?: string; groupName?: string; scope: 'any' | 'character' | 'enemy'; equipped: boolean; range?: ActionRange; tags?: string[]; trigger: { kind: 'on_manual_cast'; buttonLabel?: string }; body: ActionBlock[] }
 export const MAX_BLOCKS = 60
 export const MAX_DEPTH = 3
+export const MAX_ACTIONS_PER_CHARACTER = 64
+export const MAX_ACTION_PACK_BYTES = 128 * 1024
 const identifier = /^[\w-]{1,128}$/
 const enums = <T extends string>(value: unknown, options: readonly T[]): value is T => options.includes(value as T)
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -123,9 +125,9 @@ export function validateActionScript(input: unknown): ActionScript {
   return input as unknown as ActionScript
 }
 export function validateActionPackJson(input: unknown): ActionScript[] {
-  if (!Array.isArray(input) || input.length > 24) throw new Error('INVALID_ACTION_PACK')
+  if (!Array.isArray(input) || input.length > MAX_ACTIONS_PER_CHARACTER) throw new Error('INVALID_ACTION_PACK')
   const actions = input.map(validateActionScript)
-  if (new Set(actions.map(a => a.id)).size !== actions.length || new TextEncoder().encode(JSON.stringify(actions)).length > 16 * 1024) throw new Error('INVALID_ACTION_PACK')
+  if (new Set(actions.map(a => a.id)).size !== actions.length || new TextEncoder().encode(JSON.stringify(actions)).length > MAX_ACTION_PACK_BYTES) throw new Error('INVALID_ACTION_PACK')
   return actions
 }
 export function renderActionSummaryZh(script: ActionScript): string[] {

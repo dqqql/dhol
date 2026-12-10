@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot } from '@dhgc/shared/desktop'
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -216,7 +216,12 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '无效 JSON' }); return }
     const type = typeof input === 'object' && input !== null && 'type' in input ? input.type : undefined
     const isOverlay = type === 'map.overlay.set'
-    if (!isOverlay && messageLength > 64 * 1024) {
+    const maxMessageBytes = isOverlay
+      ? MAP_OVERLAY_MESSAGE_BYTES
+      : type === 'character.saveActions'
+        ? Math.max(64 * 1024, MAX_ACTION_PACK_BYTES + 4 * 1024)
+        : 64 * 1024
+    if (messageLength > maxMessageBytes) {
       this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '消息超过大小限制' })
       return
     }

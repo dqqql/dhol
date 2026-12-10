@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_STATUS_PRESETS, effectiveDamageScaleStat, PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
+import { BUILTIN_STATUS_PRESETS, effectiveDamageScaleStat, MAX_ACTION_PACK_BYTES, MAX_ACTIONS_PER_CHARACTER, PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
 import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
@@ -129,10 +129,21 @@ describe('player action contract', () => {
       body: [{ kind: 'select_targets', id: 'sel', mode: 'area_around_target', faction: 'enemy', range: 'far', aoeRadius: 'self' }],
     })).toThrow()
   })
-  it('rejects invalid dice formulas and excessive nesting', () => {
+  it('rejects invalid dice formulas and enforces updated action pack count and byte limits', () => {
     const preset = PLAYER_ACTION_PRESETS[0]
+    expect(MAX_ACTIONS_PER_CHARACTER).toBe(64)
+    expect(MAX_ACTION_PACK_BYTES).toBe(128 * 1024)
     expect(() => validateActionScript({...preset, body:[{kind:'deal_damage',id:'bad',formula:'process.exit()',damageType:'magic'}]})).toThrow()
-    expect(() => validateActionPackJson(Array.from({length:25},()=>preset))).toThrow()
+    const valid37 = Array.from({ length: 37 }, (_, i) => ({ ...preset, id: `card_${i + 1}` }))
+    expect(validateActionPackJson(valid37)).toHaveLength(37)
+    const overCount = Array.from({ length: MAX_ACTIONS_PER_CHARACTER + 1 }, (_, i) => ({ ...preset, id: `card_${i + 1}` }))
+    expect(() => validateActionPackJson(overCount)).toThrow('INVALID_ACTION_PACK')
+    const oversized = Array.from({ length: 16 }, (_, i) => ({
+      ...preset,
+      id: `huge_${i + 1}`,
+      body: Array.from({ length: 10 }, (_, j) => ({ kind: 'broadcast_log' as const, id: `log_${j}`, text: 'x'.repeat(900) })),
+    }))
+    expect(() => validateActionPackJson(oversized)).toThrow('INVALID_ACTION_PACK')
   })
   it('validates new commands and strips batch envelopes', () => {
     const base={protocolVersion:2,requestId:'request'}

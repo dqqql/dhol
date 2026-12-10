@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent
 import {
   BUILTIN_STATUS_PRESETS,
   effectiveDamageScaleStat,
+  MAX_ACTIONS_PER_CHARACTER,
   MAX_DEPTH,
   PLAYER_ACTION_PRESETS,
   renderActionSummaryZh,
@@ -62,7 +63,7 @@ import {
 import './action-editor.css'
 
 const MAX_EQUIPPED = 6
-const MAX_ACTIONS = 24
+const MAX_ACTIONS = MAX_ACTIONS_PER_CHARACTER
 const DRAFT_SAVE_DEBOUNCE_MS = 300
 const EMPTY_STATUSES: ActorStatus[] = []
 const PALETTE_GROUPS = (['blue', 'red', 'yellow', 'slate'] as const).map(cat => ({
