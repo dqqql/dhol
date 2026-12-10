@@ -327,30 +327,65 @@ const ActionSidebarCard = memo(function ActionSidebarCard({
 }) {
   const range = actionPrimaryRange(action)
   return (
-    <li className={`ae-action-item ${isSelected ? 'is-selected' : ''}`}>
-      <button type="button" className="ae-action-item__main" onClick={() => onSelect(action.id)}>
+    <li className={`ae-action-item ${isSelected ? 'is-selected' : ''}`} onClick={() => onSelect(action.id)}>
+      <button
+        type="button"
+        className="ae-action-item__main"
+        onClick={e => {
+          e.stopPropagation()
+          onSelect(action.id)
+        }}
+      >
         <span className="ae-action-item__name">{action.name}</span>
       </button>
       <div className="ae-action-item__meta">
-        <span className="ae-action-item__tags" onClick={() => onSelect(action.id)}>
+        <span className="ae-action-item__tags">
           {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
           {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
         </span>
         <div className="ae-action-item__ops">
           {equipped ? (
-            <button type="button" onClick={() => onToggleEquip(action.id, false)}>移回草稿</button>
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation()
+                onToggleEquip(action.id, false)
+              }}
+            >
+              移回草稿
+            </button>
           ) : (
             <button
               type="button"
               disabled={equipDisabled}
               title={equipDisabledTitle}
-              onClick={() => onToggleEquip(action.id, true)}
+              onClick={e => {
+                e.stopPropagation()
+                onToggleEquip(action.id, true)
+              }}
             >
               装配
             </button>
           )}
-          <button type="button" onClick={() => onDuplicate(action.id)}>复制</button>
-          <button type="button" className="is-danger" onClick={() => onDelete(action.id)}>删除</button>
+          <button
+            type="button"
+            onClick={e => {
+              e.stopPropagation()
+              onDuplicate(action.id)
+            }}
+          >
+            复制
+          </button>
+          <button
+            type="button"
+            className="is-danger"
+            onClick={e => {
+              e.stopPropagation()
+              onDelete(action.id)
+            }}
+          >
+            删除
+          </button>
         </div>
       </div>
     </li>

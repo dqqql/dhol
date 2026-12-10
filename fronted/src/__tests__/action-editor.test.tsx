@@ -718,7 +718,7 @@ describe('ActionEditorDialog', () => {
     expect(container.querySelector('[data-sim-token="sim-enemy-1"] [data-sim-badge="束"]')).toBeNull()
   })
 
-  it('collapses dry-run sandbox by default, shows performance hint on expand, and runs text trace while collapsed', async () => {
+  it('collapses dry-run sandbox by default, toggles cleanly without lag warning text, and runs text trace while collapsed', async () => {
     const room = createRoomV2Fixture()
     const character = room.characters[0]
     const action: ActionScript = {
@@ -749,12 +749,12 @@ describe('ActionEditorDialog', () => {
     await act(async () => { dryRunBtn.click() })
     expect(container.querySelector('.ae-trace-list')?.textContent).toContain('沙盘收起也可运行')
 
-    // Click to expand -> renders sandbox + '可能会造成轻微卡顿' hint
+    // Click to expand -> renders sandbox without '可能会造成轻微卡顿'
     await act(async () => { toggleBtn.click() })
     expect(toggleBtn.textContent).toContain('收起演练沙盘')
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('.ae-minimap__svg')).toBeTruthy()
-    expect(container.querySelector('.ae-minimap')?.textContent).toContain('可能会造成轻微卡顿')
+    expect(container.textContent).not.toContain('可能会造成轻微卡顿')
 
     // Click to collapse again -> unmounts sandbox SVG
     await act(async () => { toggleBtn.click() })
@@ -762,5 +762,40 @@ describe('ActionEditorDialog', () => {
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('.ae-minimap')).toBeNull()
     expect(container.querySelector('.ae-minimap__svg')).toBeNull()
+  })
+
+  it('allows clicking anywhere on sidebar action card (meta blank area & range tag) to select while op buttons stop propagation', async () => {
+    const room = createRoomV2Fixture()
+    const character = room.characters[0]
+    const actions: ActionScript[] = [
+      { schemaVersion: 1, id: 'c1', name: '行动甲', scope: 'character', equipped: true, range: 'melee', trigger: { kind: 'on_manual_cast' }, body: [] },
+      { schemaVersion: 1, id: 'c2', name: '行动乙', scope: 'character', equipped: false, range: 'far', trigger: { kind: 'on_manual_cast' }, body: [] },
+    ]
+
+    await act(async () => {
+      root.render(<ActionEditorDialog character={character} initialActions={actions} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
+    })
+
+    const nameInput = () => container.querySelector('input[aria-label="行动名称"]') as HTMLInputElement
+    expect(nameInput().value).toBe('行动甲')
+
+    // Click the blank bottom meta area of card 2 (between tag and ops)
+    const cards = Array.from(container.querySelectorAll('.ae-action-item'))
+    const card2Meta = cards[1].querySelector('.ae-action-item__meta') as HTMLElement
+    await act(async () => { card2Meta.click() })
+    expect(nameInput().value).toBe('行动乙')
+    expect(cards[1].classList.contains('is-selected')).toBe(true)
+
+    // Click range tag on card 1 -> switches back to 行动甲
+    const card1Tag = cards[0].querySelector('.ae-tag') as HTMLElement
+    await act(async () => { card1Tag.click() })
+    expect(nameInput().value).toBe('行动甲')
+    expect(cards[0].classList.contains('is-selected')).toBe(true)
+
+    // Clicking '装配' on card 2 moves it to equipped without selecting card 2 (selection remains on 行动甲)
+    const equipCard2Btn = Array.from(cards[1].querySelectorAll('.ae-action-item__ops button')).find(b => b.textContent?.trim() === '装配') as HTMLButtonElement
+    await act(async () => { equipCard2Btn.click() })
+    expect(container.textContent).toContain('装配区 (2/6)')
+    expect(nameInput().value).toBe('行动甲')
   })
 })

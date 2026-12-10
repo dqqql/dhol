@@ -198,7 +198,6 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
     <div className="ae-minimap" aria-label="战术演练沙盘">
       <div className="ae-minimap__head">
         <span>演练沙盘 (7×7)</span>
-        <span className="ae-minimap__perf-warn">可能会造成轻微卡顿</span>
       </div>
       <div className="ae-minimap__toolbar" role="toolbar" aria-label="沙盘单位操作">
         <button

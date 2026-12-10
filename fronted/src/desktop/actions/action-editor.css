@@ -259,6 +259,7 @@
   border-bottom: 1px solid var(--border-subtle, #D0D0C8);
   background: var(--surface, #FFFFFF);
   contain: layout style;
+  cursor: pointer;
 }
 .ae-action-item:last-child { border-bottom: 0; }
 .ae-action-item.is-selected {
@@ -782,11 +783,6 @@
   font-size: 11px;
   font-weight: 900;
   color: var(--ink, #0A0A0A);
-}
-.ae-minimap__head .ae-minimap__perf-warn {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--ink-muted, #6E6E66);
 }
 .ae-minimap__toolbar {
   display: grid;
