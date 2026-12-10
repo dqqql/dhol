@@ -208,7 +208,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .ae-sidebar__tools-row--secondary {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .ae-sidebar__tools-row .ae-btn {
   width: 100%;
@@ -232,6 +232,8 @@
   border-color: var(--blue, #004BD6);
   color: var(--blue, #004BD6);
 }
+.ae-sidebar__tools-row .ae-btn { border-radius: 0; }
+.ae-sidebar__tools-row .ae-btn:hover:not(:disabled) { background: #EDF3FD; color: #004BD6; border-color: #004BD6; }
 .ae-preset-wrap { position: relative; min-width: 0; }
 .ae-preset-wrap > .ae-btn { width: 100%; }
 .ae-preset-menu {

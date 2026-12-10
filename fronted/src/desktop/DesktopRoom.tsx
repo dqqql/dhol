@@ -1164,6 +1164,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
           character={targetChar}
           initialActions={room.characterActions?.[targetChar.name] ?? []}
           room={room}
+          authorName={session.nickname}
           ready={ready}
           onSave={actions => new Promise<void>((resolve, reject) => {
             let requestId: string

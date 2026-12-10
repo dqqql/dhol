@@ -6,6 +6,10 @@ compatibility_date = "2026-04-28"
 name = "ROOMS_V2"
 class_name = "RoomV2DurableObject"
 
+[[durable_objects.bindings]]
+name = "ADMIN_HUB"
+class_name = "AdminHubDurableObject"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomDurableObject"]
@@ -17,6 +21,10 @@ new_sqlite_classes = ["RoomV2DurableObject"]
 [[migrations]]
 tag = "v3-retire-legacy-rooms"
 deleted_classes = ["RoomDurableObject"]
+
+[[migrations]]
+tag = "v4-admin-hub"
+new_sqlite_classes = ["AdminHubDurableObject"]
 
 [vars]
 ALLOWED_ORIGIN = "https://screenol.pages.dev"
