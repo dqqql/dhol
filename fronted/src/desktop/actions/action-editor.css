@@ -1340,6 +1340,106 @@ dialog.ae-guide-dialog.is-closing::backdrop {
   font-size: 13px;
 }
 .ae-guide-callout strong { display: block; margin-bottom: 4px; }
+.ae-guide-callout li strong { display: inline; margin-bottom: 0; }
+.ae-guide-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #111111);
+  background: var(--bg, #F4F4F0);
+  font-size: 13px;
+  font-weight: 800;
+}
+.ae-guide-flow > span:not(.ae-guide-flow__arrow) {
+  padding: 2px 8px;
+  border: 1px solid var(--border, #111111);
+  background: var(--surface, #FFFFFF);
+}
+.ae-guide-flow__arrow {
+  color: var(--ink-secondary, #4A4A45);
+  font-weight: 900;
+}
+.ae-guide-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ae-guide-example-card {
+  border: 1px solid var(--border, #111111);
+  background: #FAF9F6;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ae-guide-example-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ae-guide-example-card__badge {
+  padding: 2px 7px;
+  border: 1px solid var(--border, #111111);
+  background: var(--surface, #FFFFFF);
+  font-size: 11px;
+  font-weight: 900;
+}
+.ae-guide-example-card__head h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 900;
+}
+.ae-guide-example-card__summary {
+  font-size: 13px;
+  color: var(--ink-secondary, #4A4A45);
+}
+.ae-guide-example-card__setup {
+  font-size: 13px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--border, #111111);
+  background: var(--surface, #FFFFFF);
+}
+.ae-guide-steps {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.ae-guide-steps li.is-highlight {
+  padding: 6px 8px;
+  border: 1px solid #E5A000;
+  background: #FFFBEB;
+}
+.ae-guide-warning {
+  border: 1px solid #E5A000;
+  border-left: 4px solid #E5A000;
+  background: #FFFBEB;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.ae-guide-warning strong {
+  display: block;
+  margin-bottom: 2px;
+  color: #92400E;
+}
+.ae-guide-faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ae-guide-faq-item {
+  border: 1px solid var(--border, #111111);
+  background: #FAF9F6;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.ae-guide-faq-item h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 900;
+}
 .ae-guide-prompt-head {
   display: flex;
   flex-wrap: wrap;

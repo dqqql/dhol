@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GUIDE_AI_PROMPT, GUIDE_CHAPTERS } from './action-guide-content'
+import {
+  GUIDE_ADVANCED_MINI_TIPS,
+  GUIDE_AI_PROMPT,
+  GUIDE_AI_STEPS,
+  GUIDE_BLOCK_CATEGORIES,
+  GUIDE_CHAPTERS,
+  GUIDE_EXAMPLE_CARDS,
+  GUIDE_FAQ_ITEMS,
+} from './action-guide-content'
 
 const ALL_SECTION_IDS = GUIDE_CHAPTERS.flatMap(ch => [ch.id, ...ch.subsections.map(sub => sub.id)])
 const CLOSE_ANIMATION_FALLBACK_MS = 180
@@ -171,78 +179,122 @@ export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
         <div ref={contentRef} className="ae-guide-content" onScroll={handleContentScroll}>
           <article className="ae-guide-article">
             <section id="guide-ch1" className="ae-guide-chapter">
-              <h2>第一章：新手使用指南</h2>
+              <h2>第一章：零基础新手入门</h2>
 
               <section id="guide-1-1" className="ae-guide-section">
-                <h3>1.1 快速上手</h3>
+                <h3>1.1 行动编辑器是什么？（1 分钟搞懂）</h3>
+                <p>
+                  不用懂任何编程！把行动编辑器当成<strong>「把一张领域卡拆成从上到下的出招步骤」</strong>就行：就像你平时跑团报招一样，按顺序往下拼——<strong>先花点数 → 选打谁 → 掷骰子 → 打中了就扣血或上状态</strong>。
+                </p>
+                <div className="ae-guide-flow" aria-label="行动执行顺序示意">
+                  <span>1. 花点数</span>
+                  <span className="ae-guide-flow__arrow" aria-hidden="true">→</span>
+                  <span>2. 选打谁</span>
+                  <span className="ae-guide-flow__arrow" aria-hidden="true">→</span>
+                  <span>3. 掷骰子</span>
+                  <span className="ae-guide-flow__arrow" aria-hidden="true">→</span>
+                  <span>4. 命中就扣血 / 上状态</span>
+                </div>
                 <ul>
                   <li>
-                    <strong>装配区 vs 草稿区</strong>：左侧分为<strong>装配区</strong>与<strong>草稿区</strong>。装配区最多可放 <strong>6 个</strong>行动，战斗时在地图对应棋子（Token）上右键即可直接施放；草稿区则相当于你的领域卡与自制技能备选库，可随时与装配区互相切换。
+                    <strong>草稿区 vs 装配区</strong>：左侧列表分成上下两块。<strong>草稿区</strong>就像你的「牌库」，单角色最多可随便存 <strong>64 张</strong>自制技能和领域卡；<strong>装配区</strong>就像「手牌」，最多放 <strong>6 张</strong>——<strong>只有放进装配区的行动，才会在地图右键菜单里出现</strong>。想换技能时，直接点卡片上的「装配」或「移回草稿」就行。
                   </li>
                   <li>
-                    <strong>本地暂存与一次性同步</strong>：编辑过程中的每一步修改都会先自动暂存到本机浏览器，切换行动或意外刷新也不会丢；当你全部调好后，点击右上角<strong>「保存并关闭」</strong>才会一次性同步给房间内的所有人。
+                    <strong>自动暂存 &amp; 什么时候同步全房间</strong>：你每改一步，编辑器都会先自动暂存在当前浏览器里，切换别的行动或不小心刷新网页都不会丢；等你全部拼完，点右上角<strong>「保存并关闭」</strong>或<strong>「×」</strong>，才会一次性同步给房间里的所有人。
                   </li>
                 </ul>
               </section>
 
               <section id="guide-1-2" className="ae-guide-section">
-                <h3>1.2 13 种积木速查</h3>
-                <p>上方积木面板按颜色分成 4 大类，按顺序往下拼即可自动执行：</p>
-                <div className="ae-guide-cat-grid">
-                  <div className="ae-guide-cat-card ae-guide-cat-card--blue">
-                    <h4>触发与检定（蓝）</h4>
-                    <ul>
-                      <li><strong>消耗资源</strong>：先扣希望、恐惧、压力或自定义指示物；余额不够可设为直接中止后续动作。</li>
-                      <li><strong>投掷检定</strong>：用主手/副手武器、施法属性或六维属性掷双十二面骰；选「目标难度」会自动逐一比对每个目标的闪避。</li>
-                      <li><strong>发起反应检定</strong>：让目标角色掷反应骰，常配合「如果…否则…」做减半伤害或豁免判定。</li>
-                    </ul>
-                  </div>
-                  <div className="ae-guide-cat-card ae-guide-cat-card--red">
-                    <h4>伤害与资源（红）</h4>
-                    <ul>
-                      <li><strong>造成伤害</strong>：支持引用武器公式、按熟练度/施法等属性缩放骰数、直接标血或半伤；展开<strong>「条件增伤」</strong>可按目标各自判定（例如目标有「脆弱」状态时额外 +1d8）。</li>
-                      <li><strong>增减/恢复资源</strong>：对自身或已选目标恢复/标记生命、压力、护甲、希望、恐惧或指示物。</li>
-                    </ul>
-                  </div>
-                  <div className="ae-guide-cat-card ae-guide-cat-card--yellow">
-                    <h4>状态与分支（黄）</h4>
-                    <ul>
-                      <li><strong>施加 / 移除状态</strong>：内置「脆弱」「束缚」「隐匿」三种常用状态，也支持自定义标签与到期规则。</li>
-                      <li><strong>如果…否则…</strong>：根据上次掷骰（命中/重击/希望/恐惧/反应结果）、目标状态、生命状态或资源数量分流执行。</li>
-                      <li><strong>分支选择</strong>：施放时弹出按钮让玩家挑一种效果；勾选「允许跳过」后哪怕只配 1 个选项也能当成「可选追加效果」。</li>
-                    </ul>
-                  </div>
-                  <div className="ae-guide-cat-card ae-guide-cat-card--slate">
-                    <h4>目标与世界（灰）</h4>
-                    <ul>
-                      <li><strong>选择目标</strong>：支持自身、单体、多体、自身周围，以及<strong>「目标及其周围」</strong>——先在地图上点选 1 个中心目标，系统再自动把该目标身边爆炸半径内的同阵营单位一起框进来，最适合火球术这类定点范围法术。</li>
-                      <li><strong>移动棋子</strong>：可把敌人击退/拉近，也能选「自身」冲向目标或后撤；距离支持固定格数，或直接<strong>「至射程」</strong>（例如一键冲到近战贴脸、击退至远距离）。</li>
-                      <li><strong>调整倒计时 / 播报叙事卡</strong>：创建或推进场景倒计时条，或在房间战报中播报一段效果说明。</li>
-                    </ul>
-                  </div>
+                <h3>1.2 手把手实战：从零拼出你的第一张卡</h3>
+                <p>跟着下面两个真实领域卡例子走一遍，3 分钟就能上手拼出自己的技能：</p>
+                <div className="ae-guide-examples">
+                  {GUIDE_EXAMPLE_CARDS.map(example => (
+                    <div key={example.title} className="ae-guide-example-card">
+                      <div className="ae-guide-example-card__head">
+                        <span className="ae-guide-example-card__badge">{example.badge}</span>
+                        <h4>{example.title}</h4>
+                      </div>
+                      <p className="ae-guide-example-card__summary">{example.summary}</p>
+                      <p className="ae-guide-example-card__setup">
+                        <strong>开局填好顶部：</strong>
+                        {example.setup}
+                      </p>
+                      <ol className="ae-guide-steps">
+                        {example.steps.map(item => (
+                          <li key={item.step} className={item.highlight ? 'is-highlight' : undefined}>
+                            <strong>{item.step}</strong>：{item.detail}
+                          </li>
+                        ))}
+                      </ol>
+                      {example.pitfall && (
+                        <div className="ae-guide-warning">
+                          <strong>{example.pitfall.title}</strong>
+                          <p>{example.pitfall.body}</p>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
+
                 <div className="ae-guide-callout">
-                  <strong>常用进阶小技巧</strong>
+                  <strong>小进阶：按射程击退 &amp; 动态属性</strong>
                   <ul>
-                    <li><strong>动态属性「数 / 属」与保底</strong>：数量框右侧点「数」切为「属」后，可实时引用角色当前的敏捷、力量、熟练度或施法属性，并可用旁边的下拉框设定「至少 1」「至少 2」或「不设保底」。</li>
-                    <li><strong>3 层嵌套与可跳过分支</strong>：「如果…否则…」和「分支选择」内部可以继续拖入积木，最多支持 3 层嵌套，足以拼出连击、变招与二段触发。</li>
+                    {GUIDE_ADVANCED_MINI_TIPS.map(tip => (
+                      <li key={tip.title}>
+                        <strong>{tip.title}</strong>：{tip.body}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               </section>
 
               <section id="guide-1-3" className="ae-guide-section">
-                <h3>1.3 试跑、指示物联动与导入导出</h3>
+                <h3>1.3 常见积木大白话速查</h3>
+                <p>编辑器上方的积木按钮按颜色分成 4 大类，忘了哪块干嘛用时来这里瞄一眼就行：</p>
+                <div className="ae-guide-cat-grid">
+                  {GUIDE_BLOCK_CATEGORIES.map(category => (
+                    <div key={category.title} className={`ae-guide-cat-card ae-guide-cat-card--${category.tone}`}>
+                      <h4>{category.title}</h4>
+                      <ul>
+                        {category.items.map(item => (
+                          <li key={item.name}>
+                            <strong>{item.name}</strong>：{item.desc}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section id="guide-1-4" className="ae-guide-section">
+                <h3>1.4 试跑验证与新手问答</h3>
                 <ul>
                   <li>
-                    <strong>演练沙盘试跑</strong>：点击右侧<strong>「▶ 模拟运行」</strong>即可用当前数值试跑一遍，不用担心弄脏真实房间；需要测试走位或范围法术时，点<strong>「▸ 展开演练沙盘」</strong>可在 7×7 小地图上自由增减友方/敌人棋子并拖拽站位。
+                    <strong>先看右侧「中文转译」验算</strong>：你每加一块积木，右侧「中文转译」都会实时把它翻译成一段大白话流程。顺序对不对、效果有没有放进「如果命中」里面，扫一眼就能查出来。
                   </li>
                   <li>
-                    <strong>同名指示物自动新建与联动</strong>：使用「增减/恢复资源」选择「指示物」并填入名称（如「剑意」），在「增加」或「恢复」模式下如果角色卡上还没有这个指示物，系统会自动在角色卡上新建同名指示物并写入初始层数，后续步骤（消耗指示物或条件检查）也能立刻读到。
+                    <strong>点「▶ 模拟运行」和「▸ 展开演练沙盘」提前试跑</strong>：点击右侧<strong>「▶ 模拟运行」</strong>可以直接跑一遍战报，完全不会弄脏真实房间；想测走位、击退或范围法术时，再点<strong>「▸ 展开演练沙盘」</strong>，就能在 7×7 小地图里自由增减敌人和盟友、拖着棋子试效果。
                   </li>
                   <li>
-                    <strong>JSON 批量导入导出</strong>：左上角「导出 JSON」可备份或分享整套行动，「导入 JSON」支持粘贴单条行动或行动数组；单角色最多保存 <strong>64 条</strong>行动、总容量上限 <strong>128KB</strong>。
+                    <strong>地图里怎么放技能</strong>：把拼好的行动点「装配」放进装配区，再点右上角「保存并关闭」。回到战斗地图后，在自己角色的棋子上<strong>右键</strong>，就能看到最多 6 个装配好的行动，点一下立刻施放。
+                  </li>
+                  <li>
+                    <strong>指示物自动新建与联动</strong>：如果行动里用「增减/恢复资源」给角色增加或恢复某个名字的指示物（比如「剑意」），就算角色卡上原本还没建过这个名字，系统也会自动帮你新建并记好层数，后续步骤或下次出招都能直接联动扣减。
                   </li>
                 </ul>
+
+                <div className="ae-guide-faq-list">
+                  {GUIDE_FAQ_ITEMS.map((item, index) => (
+                    <div key={item.q} className="ae-guide-faq-item">
+                      <h4>
+                        问 {index + 1}：{item.q}
+                      </h4>
+                      <p>答：{item.a}</p>
+                    </div>
+                  ))}
+                </div>
               </section>
             </section>
 
@@ -250,12 +302,12 @@ export function ActionGuideDialog({ onClose }: { onClose: () => void }) {
               <h2>第二章：AI 帮写提示词（复制即用）</h2>
 
               <section id="guide-2-1" className="ae-guide-section">
-                <h3>2.1 使用步骤</h3>
+                <h3>2.1 零基础 4 步用法</h3>
+                <p>不想自己一块块拖积木？直接把领域卡文字丢给 AI，让它替你拼好再导进来：</p>
                 <ol>
-                  <li>点击下方 2.2 小节的<strong>「一键复制提示词」</strong>按钮。</li>
-                  <li>打开任意大模型聊天窗口，先粘贴这段提示词，再在末尾附上你想拼的领域卡原文或自制技能想法。</li>
-                  <li>等模型返回纯 JSON 后，全选复制它的输出结果。</li>
-                  <li>回到本编辑器左侧顶部，点<strong>「导入 JSON」</strong>粘贴并导入，即可落入草稿区再微调与试跑。</li>
+                  {GUIDE_AI_STEPS.map(step => (
+                    <li key={step}>{step}</li>
+                  ))}
                 </ol>
               </section>
 

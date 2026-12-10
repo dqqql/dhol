@@ -1030,8 +1030,16 @@ describe('ActionEditorDialog', () => {
     expect(guideDialog.querySelector('.notes-editor')).toBeNull()
     expect(guideDialog.textContent).not.toContain('内置文档 · 只读')
     expect(guideDialog.textContent).toContain('行动编辑器使用指南')
-    expect(guideDialog.textContent).toContain('第一章：新手使用指南')
+    expect(guideDialog.textContent).toContain('第一章：零基础新手入门')
     expect(guideDialog.textContent).toContain('第二章：AI 帮写提示词（复制即用）')
+    // Beginner examples & plain-language guidance without bare English in chapter 1
+    const ch1Text = guideDialog.querySelector('#guide-ch1')?.textContent ?? ''
+    expect(ch1Text).toContain('余烬之握')
+    expect(ch1Text).toContain('滂沱剑雨')
+    expect(ch1Text).toContain('护身爆发')
+    expect(ch1Text).toContain('飞行奇术')
+    expect(ch1Text).toContain('满足条件时执行')
+    expect(ch1Text).not.toContain('Token')
     // Read-only: no save button and no textarea/input inside guide dialog
     expect(Array.from(guideDialog.querySelectorAll('button')).some(b => b.textContent?.trim() === '保存')).toBe(false)
     expect(guideDialog.querySelectorAll('textarea, input')).toHaveLength(0)
@@ -1039,12 +1047,13 @@ describe('ActionEditorDialog', () => {
     // TOC items and smooth jump
     const tocItems = Array.from(guideDialog.querySelectorAll('.ae-guide-toc__item')) as HTMLButtonElement[]
     expect(tocItems.map(item => item.textContent?.trim())).toEqual([
-      '第一章：新手使用指南',
-      '1.1 快速上手',
-      '1.2 13 种积木速查',
-      '1.3 试跑、指示物联动与导入导出',
+      '第一章：零基础新手入门',
+      '1.1 行动编辑器是什么？',
+      '1.2 手把手实战：拼出第一张卡',
+      '1.3 常见积木大白话速查',
+      '1.4 试跑验证与新手问答',
       '第二章：AI 帮写提示词（复制即用）',
-      '2.1 使用步骤',
+      '2.1 零基础 4 步用法',
       '2.2 完整系统提示词',
     ])
     const sec22 = guideDialog.querySelector('#guide-2-2') as HTMLElement
