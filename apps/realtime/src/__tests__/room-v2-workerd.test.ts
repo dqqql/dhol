@@ -5,6 +5,7 @@ import daggerheart from '../../../../packages/shared/src/__tests__/fixtures/dagg
 import { signRoomV2Session } from '../room-v2-session'
 import { roomOwnerKeyHash } from '../room-owner-key'
 import { routeRoomV2 } from '../room-v2-http'
+import { routeAdminHub } from '../admin-hub-http'
 import { RoomV2Commands } from '../room-v2-commands'
 import { RoomV2Storage, type StoredMeta } from '../room-v2-storage'
 import type { RoomV2DurableObject } from '../room-v2'
@@ -84,6 +85,60 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 }
 
 describe('Room V2 workerd integration', () => {
+  it('serves global feedback with rate limits and admin-only room management', async () => {
+    const call = (path: string, init?: RequestInit) => routeAdminHub(new Request(`https://test.example/api/v2${path}`, init), env)
+    const preflight = await call('/admin/feedback/test', { method: 'OPTIONS', headers: { Origin: 'https://screenol.pages.dev' } })
+    expect(preflight?.status).toBe(204)
+    expect(preflight?.headers.get('Access-Control-Allow-Methods')).toContain('PATCH')
+    const unconfigured = await routeAdminHub(new Request('https://test.example/api/v2/admin/login', { method: 'POST', body: JSON.stringify({ password: 'any' }) }), { ROOMS_V2: env.ROOMS_V2, ADMIN_HUB: env.ADMIN_HUB, SESSION_SECRET: env.SESSION_SECRET, ADMIN_SECRET: undefined })
+    expect(unconfigured?.status).toBe(503)
+    expect(await unconfigured?.json()).toMatchObject({ code: 'ADMIN_NOT_CONFIGURED' })
+    expect((await call('/admin/overview'))?.status).toBe(401)
+    expect((await call('/admin/login', { method: 'POST', body: JSON.stringify({ password: 'wrong' }) }))?.status).toBe(401)
+    const login = await call('/admin/login', { method: 'POST', body: JSON.stringify({ password: env.ADMIN_SECRET }) })
+    expect(login?.status).toBe(200)
+    const adminToken = (await login!.json() as { token: string }).token
+    const auth = { Authorization: `Bearer ${adminToken}` }
+    const created = await createRoom('ADM001')
+    expect(created.room.inviteCode).toBe('ADM001')
+    const initial = await call('/admin/rooms', { headers: auth })
+    expect((await initial!.json() as { rooms: Array<{ inviteCode: string }> }).rooms.some(room => room.inviteCode === 'ADM001')).toBe(true)
+    const joined = await created.stub.fetch(new Request('https://room-v2.internal/internal/v2/join', { method: 'POST', body: JSON.stringify({ playerId: 'extra-member', nickname: '新成员' }) }))
+    expect(joined.status).toBe(200)
+    const sheet = { ruleSetId: 'daggerheart' as const, name: 'Admin Hero', hope: 2, hp: [true, false], stress: [false], armorBoxes: [false], cards: [] }
+    const replaced = await created.stub.fetch(new Request('https://room-v2.internal/internal/v2/replace', { method: 'POST', body: JSON.stringify({ requestId: 'admin-hero', sheet }) }))
+    expect(replaced.status).toBe(200)
+    const afterLifecycle = await call('/admin/rooms', { headers: auth })
+    expect((await afterLifecycle!.json() as { rooms: Array<{ inviteCode: string; memberCount: number; characterCount: number }> }).rooms.find(room => room.inviteCode === 'ADM001')).toMatchObject({ memberCount: 3, characterCount: 1 })
+    const onlineSocket = await socketFor(created.stub, created.room, created.room.players[0])
+    const onlineRooms = await call('/admin/rooms', { headers: auth })
+    expect((await onlineRooms!.json() as { rooms: Array<{ inviteCode: string; onlineCount: number }> }).rooms.find(room => room.inviteCode === 'ADM001')?.onlineCount).toBe(1)
+    onlineSocket.close()
+    const feedbackBody = { category: 'bug', title: '地图按钮失效', content: '点击按钮没有响应', authorName: '测试玩家', roomCode: 'ADM001', status: 'done', replies: [{ content: '伪造回复' }] }
+    const post = () => call('/feedback', { method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.22' }, body: JSON.stringify(feedbackBody) })
+    const first = await post()
+    expect(first?.status).toBe(201)
+    const id = (await first!.json() as { id: string }).id
+    const publicList = await call('/feedback')
+    const publicItem = (await publicList!.json() as { items: Array<{ id: string; status: string; replies: unknown[]; roomCode?: string }> }).items.find(item => item.id === id)
+    expect(publicItem).toMatchObject({ status: 'pending', replies: [] })
+    expect(publicItem).not.toHaveProperty('roomCode')
+    const forgedPrivate = await call('/feedback?private=1')
+    expect((await forgedPrivate!.json() as { items: Array<{ id: string; roomCode?: string }> }).items.find(item => item.id === id)).not.toHaveProperty('roomCode')
+    expect((await call(`/admin/feedback/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'done' }) }))?.status).toBe(401)
+    expect((await call(`/admin/feedback/${id}`, { method: 'PATCH', headers: auth, body: JSON.stringify({ status: 'in_progress' }) }))?.status).toBe(200)
+    expect((await call(`/admin/feedback/${id}/replies`, { method: 'POST', headers: auth, body: JSON.stringify({ content: '已收到，正在排查。' }) }))?.status).toBe(201)
+    const updated = await call('/feedback?status=in_progress&category=bug')
+    expect((await updated!.json() as { items: Array<{ id: string; replies: Array<{ content: string }> }> }).items.find(item => item.id === id)?.replies[0].content).toBe('已收到，正在排查。')
+    for (let i = 0; i < 4; i++) expect((await post())?.status).toBe(201)
+    expect((await post())?.status).toBe(429)
+    const overview = await call('/admin/overview', { headers: auth })
+    expect(await overview!.json()).toMatchObject({ totalFeedback: 5, inProgressFeedback: 1 })
+    expect((await call('/admin/rooms/ADM001', { method: 'DELETE', headers: auth }))?.status).toBe(200)
+    const rooms = await call('/admin/rooms', { headers: auth })
+    expect((await rooms!.json() as { rooms: Array<{ inviteCode: string; deletedAt: string | null }> }).rooms.find(room => room.inviteCode === 'ADM001')?.deletedAt).toBeTruthy()
+    expect((await call(`/admin/feedback/${id}`, { method: 'DELETE', headers: auth }))?.status).toBe(200)
+  })
   it('restores the creator identity only for a verified owner key and restores GM commands', async () => {
     const created = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms', {
       method: 'POST', body: JSON.stringify({ nickname: '甲', room_name: '重返房间' }),

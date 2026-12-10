@@ -4,9 +4,12 @@ import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
 import { effectiveGmId, RoomV2Storage, type StoredMeta } from './room-v2-storage'
+import type { AdminHubDurableObject } from './admin-hub'
 
 export interface RoomV2Env {
   ROOMS_V2: DurableObjectNamespace<RoomV2DurableObject>
+  ADMIN_HUB?: DurableObjectNamespace<AdminHubDurableObject>
+  ADMIN_SECRET?: string
   SESSION_SECRET: string
   ALLOWED_ORIGIN?: string
   CHARACTER_INGEST_ORIGINS?: string
@@ -22,12 +25,26 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   constructor(ctx: DurableObjectState, env: RoomV2Env) {
     super(ctx, env)
     this.db = new RoomV2Storage(ctx.storage)
-    this.commands = new RoomV2Commands(this.db, event => this.broadcast(event), {
+    this.commands = new RoomV2Commands(this.db, event => { this.broadcast(event); if (event.type === 'character.replaced' || event.type === 'character.deleted') this.reportAdminHub() }, {
       onlineMembers: () => this.onlineMembers(),
       onRollMetric: metric => console.log(JSON.stringify({ type: 'room_v2_roll_metric', ...metric })),
       onMapMetric: metric => console.log(JSON.stringify({ type: 'room_v2_map_metric', ...metric })),
     })
     ctx.blockConcurrencyWhile(async () => { this.db.initialize() })
+  }
+
+  private reportAdminHub(memberDelta = 0, deleted = false, roomMeta?: StoredMeta, excludeOnline?: WebSocket): void {
+    const binding = this.env.ADMIN_HUB
+    if (!binding) return
+    const task = Promise.resolve().then(async () => {
+      const meta = roomMeta ?? this.db.meta()
+      if (!meta) return
+      const characterCount = deleted ? 0 : this.ctx.storage.sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM panel_v2_characters').one().count
+      const report = { inviteCode: meta.inviteCode, roomId: meta.roomId, name: meta.name, createdAt: meta.createdAt,
+        memberCount: meta.players.length, memberDelta, onlineCount: deleted ? 0 : this.onlineMembers(excludeOnline).size, characterCount, deleted }
+      await binding.get(binding.idFromName('global')).fetch(new Request('https://admin.internal/internal/admin-hub/report', { method: 'POST', body: JSON.stringify(report) }))
+    }).catch(() => undefined)
+    try { this.ctx.waitUntil(task) } catch { /* admin reporting cannot interrupt room operations */ }
   }
 
   private onlineMembers(exclude?: WebSocket): Map<string, string> {
@@ -75,11 +92,13 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     if (url.pathname === '/internal/v2/create' && request.method === 'POST') {
       const meta = await request.json() as StoredMeta
       if (!this.db.create(meta)) return json({ code: 'INVITE_COLLISION' }, 409)
+      this.reportAdminHub()
       return json({ room: this.snapshot('', [])!.room, player: meta.players[0] })
     }
     if (url.pathname === '/internal/v2/restore' && request.method === 'POST') {
       const input = await request.json() as { meta: StoredMeta; state: Parameters<RoomV2Storage['restore']>[1] }
       if (!this.db.restore(input.meta, input.state)) return json({ code: 'INVITE_COLLISION' }, 409)
+      this.reportAdminHub()
       return json({ room: this.snapshot('', [])!.room, player: input.meta.players[0] })
     }
     if (url.pathname === '/internal/v2/join' && request.method === 'POST') {
@@ -94,7 +113,18 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       if (meta.players.length > 1 || (isOwner && meta.players[0].nickname !== input.nickname)) {
         this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]], ...(isOwner && (!meta.gmId || meta.gmId === meta.players[0].id) ? { gmNickname: input.nickname } : {}) })
       }
+      this.reportAdminHub(isOwner ? 0 : 1)
       return json({ room: this.snapshot('', [])!.room, player })
+    }
+    if (url.pathname === '/internal/v2/admin-delete' && request.method === 'DELETE') {
+      if (!this.env.ADMIN_SECRET || request.headers.get('X-Admin-Secret') !== this.env.ADMIN_SECRET) return json({ code: 'UNAUTHORIZED' }, 401)
+      const meta = this.db.meta()
+      if (!meta) return json({ code: 'ROOM_NOT_FOUND' }, 404)
+      try { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll() } catch { return json({ code: 'PERSISTENCE_FAILED' }, 503) }
+      this.db.resetAfterDelete()
+      for (const socket of this.ctx.getWebSockets()) socket.close(1008, 'Room deleted')
+      this.reportAdminHub(0, true, meta)
+      return json({ ok: true, roomId: meta.roomId })
     }
     if (url.pathname === '/internal/v2/replace' && request.method === 'POST') {
       const meta = this.db.meta()
@@ -128,6 +158,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       }
       this.db.resetAfterDelete()
       for (const socket of this.ctx.getWebSockets()) socket.close(1008, 'Room deleted')
+      this.reportAdminHub(0, true, meta)
       return json({ ok: true })
     }
     if (url.pathname === '/internal/v2/ws' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
@@ -135,6 +166,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket]
       server.serializeAttachment(session)
       this.ctx.acceptWebSocket(server, [`player:${session.playerId}`])
+      this.reportAdminHub()
       this.broadcastPresence(server)
       return new Response(null, { status: 101, webSocket: client })
     }
@@ -255,10 +287,12 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
     try { socket.close(code, reason) } catch { /* already closed */ }
     this.broadcastPresence(socket, socket)
+    this.reportAdminHub(0, false, undefined, socket)
   }
   async webSocketError(socket: WebSocket): Promise<void> {
     try { socket.close(1011, 'Socket error') } catch { /* already closed */ }
     this.broadcastPresence(socket, socket)
+    this.reportAdminHub(0, false, undefined, socket)
   }
 
   async alarm(): Promise<void> {

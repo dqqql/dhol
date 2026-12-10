@@ -27,6 +27,7 @@ import {
 import { resolveDynamicInt, runActionScript, type DryRunStep } from './action-runner'
 import ActionDryRunMap from './ActionDryRunMap'
 import { ActionGuideDialog } from './ActionGuideDialog'
+import ActionFeedbackDialog from './ActionFeedbackDialog'
 import {
   BLOCK_CATALOG,
   BLOCK_META_MAP,
@@ -393,7 +394,6 @@ const ActionSidebarCard = memo(function ActionSidebarCard({
       </button>
       <div className="ae-action-item__meta">
         <span className="ae-action-item__tags">
-          {action.groupName && <span className="ae-tag ae-tag--group">{action.groupName}</span>}
           {range && <span className="ae-tag">{RANGE_LABELS[range]}</span>}
         </span>
         <div className="ae-action-item__ops">
@@ -1209,6 +1209,7 @@ export default function ActionEditorDialog({
   character,
   initialActions,
   room,
+  authorName = '',
   ready,
   onSave,
   onClose,
@@ -1216,6 +1217,7 @@ export default function ActionEditorDialog({
   character: CharacterSummary
   initialActions: ActionScript[]
   room: RoomV2Model
+  authorName?: string
   ready: boolean
   onSave: (actions: ActionScript[]) => Promise<void> | void
   onClose: () => void
@@ -1243,6 +1245,7 @@ export default function ActionEditorDialog({
   const [selectedId, setSelectedId] = useState<string | null>(() => initialRecovery.actions[0]?.id ?? null)
   const [presetOpen, setPresetOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [jsonModalOpen, setJsonModalOpen] = useState(false)
   const [jsonModalMode, setJsonModalMode] = useState<'import' | 'export'>('import')
   const [jsonText, setJsonText] = useState('')
@@ -1858,7 +1861,10 @@ export default function ActionEditorDialog({
             <div className="ae-sidebar__tools-row ae-sidebar__tools-row--secondary">
               <button type="button" className="ae-btn ae-btn--tool" onClick={() => openJsonModal('import')}>导入 JSON</button>
               <button type="button" className="ae-btn ae-btn--tool" onClick={() => openJsonModal('export')}>导出 JSON</button>
+            </div>
+            <div className="ae-sidebar__tools-row ae-sidebar__tools-row--secondary">
               <button type="button" className="ae-btn ae-btn--tool ae-btn--guide" onClick={() => setGuideOpen(true)}>使用指南</button>
+              <button type="button" className="ae-btn ae-btn--tool ae-btn--guide" onClick={() => setFeedbackOpen(true)}>反馈/建议</button>
             </div>
           </div>
 
@@ -2071,9 +2077,6 @@ export default function ActionEditorDialog({
                 >
                   {sandboxOpen ? '▾ 收起演练沙盘' : '▸ 展开演练沙盘'}
                 </button>
-                {!sandboxOpen && (
-                  <span className="ae-sandbox-toggle__note">默认收起以保持切换流畅</span>
-                )}
               </div>
               {sandboxOpen && (
                 <ActionDryRunMap
@@ -2142,6 +2145,7 @@ export default function ActionEditorDialog({
       )}
 
       {guideOpen && <ActionGuideDialog onClose={() => setGuideOpen(false)} />}
+      {feedbackOpen && <ActionFeedbackDialog onClose={() => setFeedbackOpen(false)} authorName={authorName} roomCode={room.inviteCode} />}
     </dialog>
   )
 }

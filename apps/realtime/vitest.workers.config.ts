@@ -9,7 +9,7 @@ export default defineWorkersConfig({
         singleWorker: true,
         isolatedStorage: false,
         wrangler: { configPath: './wrangler.toml' },
-        miniflare: { bindings: { SESSION_SECRET: 'stage-eight-workerd-secret' } },
+        miniflare: { bindings: { SESSION_SECRET: 'stage-eight-workerd-secret', ADMIN_SECRET: 'integration-admin-secret' } },
       },
     },
   },

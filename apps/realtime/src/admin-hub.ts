@@ -1,0 +1,114 @@
+import { DurableObject } from 'cloudflare:workers'
+import type { RoomV2Env } from './room-v2'
+
+export type FeedbackCategory = 'bug' | 'feature' | 'ux'
+export type FeedbackStatus = 'pending' | 'in_progress' | 'done' | 'rejected'
+export const FEEDBACK_CATEGORIES: FeedbackCategory[] = ['bug', 'feature', 'ux']
+export const FEEDBACK_STATUSES: FeedbackStatus[] = ['pending', 'in_progress', 'done', 'rejected']
+
+type RoomReport = { inviteCode: string; roomId: string; name: string; createdAt: string; memberCount: number; onlineCount: number; characterCount: number; memberDelta?: number; deleted?: boolean }
+type FeedbackRow = { id: string; category: FeedbackCategory; title: string; content: string; author_name: string; room_code: string | null; status: FeedbackStatus; created_at: string; updated_at: string }
+type ReplyRow = { id: string; feedback_id: string; author_label: string; content: string; created_at: string }
+
+const json = (value: unknown, status = 200) => Response.json(value, { status })
+const validText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= max && value.length <= max
+
+export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
+  constructor(ctx: DurableObjectState, env: RoomV2Env) {
+    super(ctx, env)
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS admin_rooms (invite_code TEXT PRIMARY KEY, room_id TEXT NOT NULL, name TEXT NOT NULL, member_count INTEGER NOT NULL DEFAULT 0, online_count INTEGER NOT NULL DEFAULT 0, character_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, last_active_at TEXT NOT NULL, deleted_at TEXT);
+      CREATE TABLE IF NOT EXISTS feedback_items (id TEXT PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, author_name TEXT NOT NULL, room_code TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS feedback_replies (id TEXT PRIMARY KEY, feedback_id TEXT NOT NULL, author_label TEXT NOT NULL DEFAULT '管理员', content TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS feedback_rate_limits (ip TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS feedback_created_at ON feedback_items(created_at DESC);
+      CREATE INDEX IF NOT EXISTS feedback_reply_item ON feedback_replies(feedback_id, created_at);
+    `)
+  }
+
+  private list(status?: string | null, category?: string | null, privateView = false) {
+    const rows = this.ctx.storage.sql.exec<FeedbackRow>('SELECT * FROM feedback_items ORDER BY created_at DESC').toArray()
+    return rows.filter(row => (!status || row.status === status) && (!category || row.category === category)).map(row => {
+      const replies = this.ctx.storage.sql.exec<ReplyRow>('SELECT * FROM feedback_replies WHERE feedback_id = ? ORDER BY created_at, id', row.id).toArray()
+        .map(reply => ({ id: reply.id, authorLabel: reply.author_label, content: reply.content, createdAt: reply.created_at }))
+      return { id: row.id, category: row.category, title: row.title, content: row.content, authorName: row.author_name,
+        ...(privateView ? { roomCode: row.room_code } : {}), status: row.status, createdAt: row.created_at, updatedAt: row.updated_at, replies }
+    })
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    const path = url.pathname
+    if (path === '/internal/admin-hub/report' && request.method === 'POST') {
+      const report = await request.json() as RoomReport
+      if (!/^[A-Z0-9]{6}$/.test(report.inviteCode) || !report.roomId || !report.name) return json({ code: 'INVALID_REPORT' }, 400)
+      const now = new Date().toISOString()
+      const memberCount = Math.max(0, Math.floor(report.memberCount))
+      const onlineCount = Math.max(0, Math.floor(report.onlineCount))
+      const characterCount = Math.max(0, Math.floor(report.characterCount))
+      this.ctx.storage.sql.exec(`INSERT INTO admin_rooms (invite_code, room_id, name, member_count, online_count, character_count, created_at, last_active_at, deleted_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(invite_code) DO UPDATE SET room_id = excluded.room_id, name = excluded.name,
+          member_count = CASE WHEN admin_rooms.room_id = excluded.room_id THEN MAX(admin_rooms.member_count + ?, excluded.member_count) ELSE excluded.member_count END,
+          online_count = excluded.online_count, character_count = excluded.character_count,
+          created_at = CASE WHEN admin_rooms.room_id = excluded.room_id THEN admin_rooms.created_at ELSE excluded.created_at END,
+          last_active_at = excluded.last_active_at, deleted_at = excluded.deleted_at
+        WHERE admin_rooms.deleted_at IS NULL OR admin_rooms.room_id != excluded.room_id OR excluded.deleted_at IS NOT NULL`,
+        report.inviteCode, report.roomId, report.name, memberCount, report.deleted ? 0 : onlineCount, characterCount,
+        report.createdAt, now, report.deleted ? now : null, report.memberDelta ?? 0)
+      return json({ ok: true })
+    }
+    if (path === '/internal/admin-hub/feedback' && request.method === 'GET') return json({ items: this.list(url.searchParams.get('status'), url.searchParams.get('category'), url.searchParams.get('private') === '1') })
+    if (path === '/internal/admin-hub/feedback' && request.method === 'POST') {
+      const input = await request.json() as Record<string, unknown>
+      if (!FEEDBACK_CATEGORIES.includes(input.category as FeedbackCategory) || !validText(input.title, 80) || !validText(input.content, 1200) || !validText(input.authorName, 32)) return json({ code: 'VALIDATION_ERROR' }, 400)
+      const ip = typeof input.ip === 'string' ? input.ip.slice(0, 128) : 'unknown'
+      const nowMs = Date.now()
+      const prior = this.ctx.storage.sql.exec<{ window_start: number; count: number }>('SELECT window_start, count FROM feedback_rate_limits WHERE ip = ?', ip).toArray()[0]
+      if (prior && nowMs - prior.window_start < 600_000 && prior.count >= 5) return json({ code: 'RATE_LIMITED' }, 429)
+      this.ctx.storage.sql.exec('INSERT INTO feedback_rate_limits (ip, window_start, count) VALUES (?, ?, ?) ON CONFLICT(ip) DO UPDATE SET window_start = excluded.window_start, count = excluded.count', ip, prior && nowMs - prior.window_start < 600_000 ? prior.window_start : nowMs, prior && nowMs - prior.window_start < 600_000 ? prior.count + 1 : 1)
+      this.ctx.storage.sql.exec('DELETE FROM feedback_rate_limits WHERE window_start < ?', nowMs - 600_000)
+      const id = crypto.randomUUID(), now = new Date(nowMs).toISOString()
+      const roomCode = typeof input.roomCode === 'string' && /^[A-Z0-9]{6}$/i.test(input.roomCode) ? input.roomCode.toUpperCase() : null
+      this.ctx.storage.sql.exec('INSERT INTO feedback_items (id, category, title, content, author_name, room_code, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, input.category, input.title.trim(), input.content.trim(), input.authorName.trim(), roomCode, 'pending', now, now)
+      return json({ id, status: 'pending' }, 201)
+    }
+    if (path === '/internal/admin-hub/overview' && request.method === 'GET') {
+      const rooms = this.ctx.storage.sql.exec<{ member_count: number; online_count: number; deleted_at: string | null }>('SELECT member_count, online_count, deleted_at FROM admin_rooms').toArray()
+      const feedback = this.ctx.storage.sql.exec<{ status: FeedbackStatus }>('SELECT status FROM feedback_items').toArray()
+      return json({ totalRooms: rooms.length, activeRooms: rooms.filter(room => !room.deleted_at).length, totalOnlineUsers: rooms.filter(room => !room.deleted_at).reduce((sum, room) => sum + room.online_count, 0), totalMembers: rooms.reduce((sum, room) => sum + room.member_count, 0), totalFeedback: feedback.length, pendingFeedback: feedback.filter(item => item.status === 'pending').length, inProgressFeedback: feedback.filter(item => item.status === 'in_progress').length, doneFeedback: feedback.filter(item => item.status === 'done').length, rejectedFeedback: feedback.filter(item => item.status === 'rejected').length })
+    }
+    if (path === '/internal/admin-hub/rooms' && request.method === 'GET') {
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 80)
+      const rows = this.ctx.storage.sql.exec<{ invite_code: string; name: string; member_count: number; online_count: number; character_count: number; created_at: string; last_active_at: string; deleted_at: string | null }>('SELECT * FROM admin_rooms ORDER BY last_active_at DESC').toArray()
+      return json({ rooms: rows.filter(room => !q || room.invite_code.toLowerCase().includes(q) || room.name.toLowerCase().includes(q)).map(room => ({ inviteCode: room.invite_code, name: room.name, onlineCount: room.online_count, memberCount: room.member_count, characterCount: room.character_count, createdAt: room.created_at, lastActiveAt: room.last_active_at, deletedAt: room.deleted_at })) })
+    }
+    const feedbackMatch = path.match(/^\/internal\/admin-hub\/feedback\/([\w-]+)(\/replies)?$/)
+    if (feedbackMatch) {
+      const id = feedbackMatch[1]
+      const exists = this.ctx.storage.sql.exec('SELECT id FROM feedback_items WHERE id = ?', id).toArray().length > 0
+      if (!exists) return json({ code: 'NOT_FOUND' }, 404)
+      if (request.method === 'PATCH' && !feedbackMatch[2]) {
+        let input: Record<string, unknown>
+        try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
+        if (!input || typeof input !== 'object' || !FEEDBACK_STATUSES.includes(input.status as FeedbackStatus)) return json({ code: 'VALIDATION_ERROR' }, 400)
+        this.ctx.storage.sql.exec('UPDATE feedback_items SET status = ?, updated_at = ? WHERE id = ?', input.status, new Date().toISOString(), id)
+        return json({ ok: true })
+      }
+      if (request.method === 'POST' && feedbackMatch[2]) {
+        let input: Record<string, unknown>
+        try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
+        if (!input || typeof input !== 'object' || !validText(input.content, 1000)) return json({ code: 'VALIDATION_ERROR' }, 400)
+        const replyId = crypto.randomUUID(), now = new Date().toISOString()
+        this.ctx.storage.sql.exec('INSERT INTO feedback_replies (id, feedback_id, author_label, content, created_at) VALUES (?, ?, ?, ?, ?)', replyId, id, '管理员', input.content.trim(), now)
+        return json({ id: replyId, createdAt: now }, 201)
+      }
+      if (request.method === 'DELETE' && !feedbackMatch[2]) {
+        this.ctx.storage.sql.exec('DELETE FROM feedback_replies WHERE feedback_id = ?', id)
+        this.ctx.storage.sql.exec('DELETE FROM feedback_items WHERE id = ?', id)
+        return json({ ok: true })
+      }
+    }
+    return json({ code: 'NOT_FOUND' }, 404)
+  }
+}

@@ -193,6 +193,7 @@ describe('ActionEditorDialog', () => {
 
     // Move from Drafts to Equipped via inline card button
     const cardEquipBtn = Array.from(container.querySelectorAll('.ae-action-item__ops button')).find(b => b.textContent?.trim() === '装配') as HTMLButtonElement
+    expect(container.querySelector('.ae-action-item .ae-tag--group')).toBeNull()
     expect(cardEquipBtn).toBeTruthy()
     await act(async () => { cardEquipBtn.click() })
     expect(container.textContent).toContain('装配区 (1/6)')
@@ -1013,14 +1014,16 @@ describe('ActionEditorDialog', () => {
       root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
     })
 
-    // Sidebar two-row layout check
+    // Sidebar three-row layout check
     const toolRows = container.querySelectorAll('.ae-sidebar__tools-row')
-    expect(toolRows).toHaveLength(2)
+    expect(toolRows).toHaveLength(3)
     expect(Array.from(toolRows[0].querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['+ 空白行动', '从模板新建 ▾'])
-    expect(Array.from(toolRows[1].querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['导入 JSON', '导出 JSON', '使用指南'])
+    expect(Array.from(toolRows[1].querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['导入 JSON', '导出 JSON'])
+    expect(Array.from(toolRows[2].querySelectorAll('button')).map(b => b.textContent?.trim())).toEqual(['使用指南', '反馈/建议'])
+    expect(container.textContent).not.toContain('默认收起以保持切换流畅')
 
     // Open read-only guide dialog
-    const guideBtn = Array.from(toolRows[1].querySelectorAll('button')).find(b => b.textContent?.trim() === '使用指南') as HTMLButtonElement
+    const guideBtn = Array.from(toolRows[2].querySelectorAll('button')).find(b => b.textContent?.trim() === '使用指南') as HTMLButtonElement
     await act(async () => { guideBtn.click() })
 
     const guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
