@@ -7,24 +7,28 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function stubBrowserStorage(): Storage {
+  const memory = new Map<string, string>()
+  const storage: Storage = {
+    get length() { return memory.size },
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => { memory.set(key, value) },
+    removeItem: (key: string) => { memory.delete(key) },
+    clear: () => { memory.clear() },
+    key: (i: number) => Array.from(memory.keys())[i] ?? null,
+  }
+  vi.stubGlobal('localStorage', storage)
+  vi.stubGlobal('window', { location: { search: '', origin: 'https://screenol.pages.dev' }, localStorage: storage })
+  return storage
+}
+
 describe('DesktopLanding history display', () => {
   it('renders history rooms when saved nickname exists and has history', () => {
-    const memory = new Map<string, string>()
-    const storage: Storage = {
-      get length() { return memory.size },
-      getItem: (key: string) => memory.get(key) ?? null,
-      setItem: (key: string, value: string) => { memory.set(key, value) },
-      removeItem: (key: string) => { memory.delete(key) },
-      clear: () => { memory.clear() },
-      key: (i: number) => Array.from(memory.keys())[i] ?? null,
-    }
+    const storage = stubBrowserStorage()
 
     saveSavedNickname('不冻港', storage)
     saveRoomHistoryItem('不冻港', 'NEB4F8', '冰风谷避难所', storage)
     saveRoomHistoryItem('不冻港', 'K7X9PQ', '冒险者酒馆', storage)
-
-    vi.stubGlobal('localStorage', storage)
-    vi.stubGlobal('window', { location: { search: '', origin: 'https://screenol.pages.dev' }, localStorage: storage })
 
     const html = renderToStaticMarkup(<DesktopLanding onEnter={() => {}} />)
 
@@ -38,21 +42,28 @@ describe('DesktopLanding history display', () => {
   })
 
   it('does not render history section when nickname is empty', () => {
-    const memory = new Map<string, string>()
-    const storage: Storage = {
-      get length() { return memory.size },
-      getItem: (key: string) => memory.get(key) ?? null,
-      setItem: (key: string, value: string) => { memory.set(key, value) },
-      removeItem: (key: string) => { memory.delete(key) },
-      clear: () => { memory.clear() },
-      key: (i: number) => Array.from(memory.keys())[i] ?? null,
-    }
-
-    vi.stubGlobal('localStorage', storage)
-    vi.stubGlobal('window', { location: { search: '', origin: 'https://screenol.pages.dev' }, localStorage: storage })
+    stubBrowserStorage()
 
     const html = renderToStaticMarkup(<DesktopLanding onEnter={() => {}} />)
 
     expect(html).not.toContain('landing-history')
+  })
+
+  it('renders character sheet builder notice and links in the top header and announcements', () => {
+    stubBrowserStorage()
+
+    const html = renderToStaticMarkup(<DesktopLanding onEnter={() => {}} />)
+    const headMatch = html.match(/<header class="landing-window__head">[\s\S]*?<\/header>/)
+
+    expect(headMatch).not.toBeNull()
+    const headHtml = headMatch![0]
+    expect(headHtml).toContain('landing-window__notice')
+    expect(headHtml).toContain('玩家请从SRD车卡器')
+    expect(headHtml).toContain('直接发送角色卡至房间，无需文件导入')
+    expect(headHtml).toContain('href="https://dhsheet.top"')
+    expect(headHtml).toContain('href="https://daggerheart.cn/pbdh"')
+    expect(headHtml).toContain('target="_blank"')
+    expect(headHtml).toContain('rel="noreferrer"')
+    expect(html).toContain('landing-announcements-slot')
   })
 })

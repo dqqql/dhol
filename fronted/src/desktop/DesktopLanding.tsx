@@ -225,7 +225,9 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
           {/* 顶部标题栏 */}
           <header className="landing-window__head">
             <h1>匕首港</h1>
-
+            <p className="landing-window__notice">
+              玩家请从SRD车卡器<a href="https://dhsheet.top" target="_blank" rel="noreferrer">dhsheet.top</a>或者pbdh车卡器<a href="https://daggerheart.cn/pbdh" target="_blank" rel="noreferrer">daggerheart.cn/pbdh</a>直接发送角色卡至房间，无需文件导入
+            </p>
           </header>
 
           <div className="landing-window__body">
