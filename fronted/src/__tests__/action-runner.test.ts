@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
 import { LEGACY_TEST_PRESETS as PLAYER_ACTION_PRESETS } from './legacy-action-presets'
-import { formatActionRoomSummary, resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
+import { actionCostBadge } from '../desktop/actions/action-editor-helpers'
+import { formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
 const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
@@ -24,6 +25,28 @@ describe('action runner', () => {
     await runActionScript({ mode: 'live', script, actor: { kind: 'character', name: 'Hero' }, room: room(), sync: { submit(command) { commands.push(command); return '' } }, getImprovised: () => ({ advantageCount: 2, experienceBonus: 5, experienceCount: 2 }), roll: () => 6 })
     expect(commands).toContainEqual(expect.objectContaining({ type: 'dice.roll', payload: expect.objectContaining({ modifier_mode: 'advantage', advantage_count: 2, modifier: 7 }) }))
     expect(commands).toContainEqual(expect.objectContaining({ type: 'room.batch', commands: expect.arrayContaining([expect.objectContaining({ type: 'character.adjustHope', delta: -1 })]) }))
+  })
+  it('uses the server result without rolling locally when live events are available', async () => {
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{
+      kind: 'roll_action_check' as const, id: 'roll', trait: 'agility' as const, advantage: 'normal' as const, difficulty: 10,
+    }] }
+    const request = { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 2, dice: [] }
+    const roll = vi.fn(() => 3)
+    const waitForEvent = vi.fn(async () => ({
+      type: 'dice.rolled' as const, requestId: 'live-roll', seq: 2,
+      roll: {
+        id: 'roll', created_at: new Date().toISOString(), actor_player_id: 'player', actor_name: 'Hero',
+        normalized_formula: '2d12+2', request, mode: request.mode, modifier_mode: request.modifier_mode,
+        results: [{ total: 15, critical: false, outcome: 'hope' as const, primary_rolls: [9, 4], terms: [] }],
+      },
+    }))
+    const result = await runActionScript({
+      mode: 'live', script, actor: { kind: 'character', name: 'Hero' }, room: room(), roll,
+      sync: { submit: () => 'live-roll', waitForEvent: waitForEvent as never },
+    })
+    expect(roll).not.toHaveBeenCalled()
+    expect(waitForEvent).toHaveBeenCalledOnce()
+    expect(result.trace[0]).toMatchObject({ total: 15, outcome: 'hit' })
   })
   it('finishes a choice branch after map target confirmation, roll, and damage', async () => {
     const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice' as const, id: 'choice', title: '冰刺', skippable: true, options: [{ id: 'throw', label: '作为武器投射攻击', blocks: [
@@ -64,7 +87,8 @@ describe('action runner', () => {
     expect(cancelledRoll).not.toHaveBeenCalled()
   })
   it.each([
-    ['d8+2', 6], ['d10 物理', 4], ['1d6+1 (phy)', 5], ['', 4], ['无法解析', 4],
+    ['d8+2', 6], ['d10 物理', 4], ['1d6+1 (phy)', 5], ['敏捷：1d8＋2 物理', 6],
+    ['灵巧：d6 + 1d4 － 1（魔法）', 7], ['4', 4], ['0d8+3', 3], ['', 4], ['无法解析', 4],
   ])('uses weapon damage formula %s or falls back to the block', async (weapon, expected) => {
     const state = room()
     state.characters[0].primaryWeaponDamage = weapon
@@ -572,5 +596,60 @@ describe('action runner', () => {
       expect.objectContaining({ type: 'character.addIndicator', name: 'Ally', indicatorName: '守护印记', value: 1 }),
     ]))
     expect(batchCommands.some(c => c.indicatorName === '不存在')).toBe(false)
+  })
+  it('forwards bypassArmor on live damage prompts, formats dynamic pay_resource costs, and computes enemy undo patches', async () => {
+    const state = room()
+    state.automation = normalizeRoomAutomation({ enabled: true, actionEditor: true, autoEnemyDamage: true })
+    state.characters.push({ ...structuredClone(character), name: 'TargetPC', generation: 2 })
+    state.characterBindings = { TargetPC: 'player-target' }
+    state.map = {
+      tokens: [{
+        id: 'tok-enemy-1', image: 'golem', name: '哥布林', labelColor: '#E6332A', x: 2, y: 2,
+        binding: { kind: 'enemy', enemyId: 'e-1', enemyName: '哥布林' },
+        enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 3 },
+      }],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'pay_resource' as const, id: 'pay', actor: 'self' as const, resource: 'hope' as const, amount: { kind: 'stat' as const, stat: 'spellcast' as const, min: 1 }, onInsufficient: 'warn' as const },
+        { kind: 'deal_damage' as const, id: 'pierce', formula: '8', damageType: 'magic' as const, bypassArmor: true },
+      ],
+    }
+    expect(actionCostBadge(script)).toBe('施法属性值（至少 1） 希望')
+
+    const submitted: Array<Record<string, unknown>> = []
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: 'TargetPC', actor: { kind: 'character', name: 'TargetPC', generation: 2 }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: { submit(command) { submitted.push(command as Record<string, unknown>); return 'req-1' } },
+    })
+    const promptCmd = submitted.find(c => c.type === 'combat.sendDamagePrompt') as { prompt?: { bypassArmor?: boolean } } | undefined
+    expect(promptCmd?.prompt?.bypassArmor).toBe(true)
+
+    const enemyScript = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'modify_resource' as const, id: 'st', target: 'targets' as const, resource: 'stress' as const, mode: 'mark' as const, amount: 2 }],
+    }
+    const enemyRes = await runActionScript({
+      mode: 'live',
+      script: enemyScript,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: { submit() { return 'req-2' } },
+    })
+    // Stress overflowed from 2/3 -> 3/3 and spilled 1 onto HP (1/6 -> 2/6)
+    expect(enemyRes.mapTokens?.[0].enemyStatus).toEqual({ hpMarked: 2, hpMax: 6, stressMarked: 3, stressMax: 3 })
+    const undoPatches = resolveEnemyUndoPatches(enemyRes.mapTokens, enemyRes.undo)
+    expect(undoPatches).toEqual([{
+      tokenId: 'tok-enemy-1',
+      enemyId: 'e-1',
+      enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 3 },
+    }])
   })
 })

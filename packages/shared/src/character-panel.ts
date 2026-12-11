@@ -1,4 +1,5 @@
 import type { CharacterResources, CharacterSummary, RuleSetId } from './room-v2-model'
+import { ACTION_TRAIT_ZH } from './action-terms-zh'
 
 export const CHARACTER_ATTRIBUTES = ['agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge'] as const
 export type CharacterAttribute = typeof CHARACTER_ATTRIBUTES[number]
@@ -65,7 +66,7 @@ function weaponDisplay(sheet: CharacterSheetJson, slot: 'primary' | 'secondary')
   }
 }
 
-const BUILTIN_PROFESSIONS: Record<string, string> = {
+export const BUILTIN_PROFESSIONS: Record<string, string> = {
   bard: '吟游诗人',
   druid: '德鲁伊',
   guardian: '守护者',
@@ -181,11 +182,10 @@ export function resourcesFromSheet(sheet: CharacterSheetJson): CharacterResource
 
 export function summaryFromSheet(sheet: CharacterSheetJson, resources: CharacterResources, generation: number, position: number): CharacterSummary {
   const proficiency = Array.isArray(sheet.proficiency) ? Math.max(1, sheet.proficiency.filter(Boolean).length) : Number.isInteger(sheet.proficiency) && (sheet.proficiency as number) >= 1 ? sheet.proficiency as number : null
-  const traitNames: Record<CharacterAttribute, string> = { agility: '敏捷', strength: '力量', finesse: '灵巧', instinct: '本能', presence: '风度', knowledge: '知识' }
   const findTrait = (value: unknown): CharacterAttribute | null => {
     if (typeof value !== 'string') return null
     const lower = value.toLowerCase()
-    return CHARACTER_ATTRIBUTES.find(trait => lower.includes(trait) || value.includes(traitNames[trait])) ?? null
+    return CHARACTER_ATTRIBUTES.find(trait => lower.includes(trait) || value.includes(ACTION_TRAIT_ZH[trait])) ?? null
   }
   const cardTrait = Array.isArray(sheet.cards) ? sheet.cards.map(card => {
     if (!card || typeof card !== 'object') return null
@@ -223,15 +223,4 @@ export function summaryFromSheet(sheet: CharacterSheetJson, resources: Character
       ...experienceRows(sheet.experience, sheet.experienceValues, 'standard'),
     ],
   }
-}
-
-export interface StoredCharacter { roomId: string; name: string; generation: number; position: number; sheet: CharacterSheetJson; resources: CharacterResources }
-
-/** Pure replacement model for the later SQL transaction; no shallow merge of old JSON. */
-export function replaceCharacter(characters: StoredCharacter[], roomId: string, sheet: CharacterSheetJson, generation: number): StoredCharacter[] {
-  const name = characterNameKey(sheet.name)
-  const position = characters.find(character => character.roomId === roomId && character.name === name)?.position
-    ?? Math.max(-1, ...characters.filter(character => character.roomId === roomId).map(character => character.position)) + 1
-  const replacement: StoredCharacter = { roomId, name, generation, position, sheet: JSON.parse(JSON.stringify(sheet)) as CharacterSheetJson, resources: resourcesFromSheet(sheet) }
-  return [...characters.filter(character => character.roomId !== roomId || character.name !== name), replacement]
 }

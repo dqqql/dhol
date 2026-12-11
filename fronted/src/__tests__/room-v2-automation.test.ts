@@ -123,6 +123,9 @@ describe('room automation event projection', () => {
     expect(full).toContain('生命已满')
     const minor = render({ ...basePrompt, suggestedHp: 1 }, resources)
     expect(minor).toContain('标记 1 护甲 · 标 0 点生命')
+    const bypass = render({ ...basePrompt, bypassArmor: true }, resources)
+    expect(bypass).toContain('直接伤害（无视护甲）')
+    expect(bypass).not.toContain('标记 1 护甲')
   })
   it('applies settings and atomic dice side effects together', () => {
     const initial = createRoomV2Fixture()

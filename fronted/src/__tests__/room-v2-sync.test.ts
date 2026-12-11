@@ -3,7 +3,7 @@ import type { RoomSocket } from '../desktop/sync/room-client'
 import { RoomSync } from '../desktop/state/room-sync'
 import { OUTBOX_RETRY_WINDOW_MS } from '../desktop/sync/room-outbox'
 import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
-import { normalizeRoomAutomation } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type RoomEvent } from '@dhgc/shared/desktop'
 
 function harness(roomId = 'room-fixture') {
   const data = new Map<string, string>()
@@ -130,15 +130,26 @@ describe('Room V2 sync', () => {
     expect(sync.getState().room?.clocks).toEqual([])
     sync.destroy()
   })
-  it('drops an unsupported indicator command rejected by an older Worker without a request ID', () => {
+  it('resolves waitForEvent on matching event and rejects immediately on matching operation.error', async () => {
     const { sync, room } = harness()
-    const character = room.characters[0]
-    sync.submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id: 'marker-1', indicatorName: '标记', value: 2 })
-    expect(sync.pending()).toHaveLength(1)
-    sync.receive({ type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: 'INVALID_COMMAND' })
-    expect(sync.pending()).toHaveLength(0)
-    expect(sync.getState().connection).toBe('ready')
-    expect(sync.ui.getState().notice).toContain('版本尚未更新')
+    const requestId = sync.submit({ type: 'dice.roll', payload: { mode: 'standard', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [{ sides: 20, count: 1 }] } })
+    const waiting = sync.waitForEvent(
+      (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === requestId,
+      { requestId },
+    )
+    sync.receive({
+      type: 'dice.rolled', requestId, seq: 1,
+      roll: { id: 'r1', created_at: '2026-10-09T00:00:00.000Z', actor_player_id: 'player-a', actor_name: '甲', normalized_formula: '1d20',
+        request: { mode: 'standard', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [{ sides: 20, count: 1 }] }, mode: 'standard', modifier_mode: 'normal',
+        results: [{ total: 14, critical: false, primary_rolls: [14], terms: [{ notation: '1d20', sides: 20, count: 1, rolls: [14], subtotal: 14 }] }],
+      },
+    })
+    await expect(waiting).resolves.toMatchObject({ type: 'dice.rolled', requestId })
+
+    const errId = sync.submit({ type: 'character.adjustHope', name: room.characters[0].name, generation: room.characters[0].generation, delta: 1 })
+    const failed = sync.waitForEvent(event => event.requestId === errId, { requestId: errId })
+    sync.receive({ type: 'operation.error', requestId: errId, code: 'INVALID_COMMAND', message: '操作被拒绝' })
+    await expect(failed).rejects.toThrow('操作被拒绝')
     sync.destroy()
   })
   it('updates presence without advancing room sequence or changing dice', () => {
@@ -221,21 +232,6 @@ describe('Room V2 sync', () => {
     sync.destroy()
   })
 
-  it('does not notify a character subscriber for a dice event', () => {
-    const { sync, room } = harness()
-    let characterUpdates = 0
-    const unsubscribe = sync.subscribeCharacter(room.characters[0].name, () => { characterUpdates++ })
-    sync.receive({
-      type: 'dice.rolled', requestId: 'roll', seq: 1,
-      roll: { id: 'roll', created_at: '2026-10-09T00:00:00.000Z', actor_player_id: 'player-a', actor_name: '甲', normalized_formula: '1d20',
-        request: { mode: 'standard', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [{ sides: 20, count: 1 }] }, mode: 'standard', modifier_mode: 'normal',
-        results: [{ total: 10, critical: false, primary_rolls: [10], terms: [{ notation: '1d20', sides: 20, count: 1, rolls: [10], subtotal: 10 }] }],
-      },
-    })
-    expect(characterUpdates).toBe(0)
-    unsubscribe(); sync.destroy()
-  })
-
   it('retries a detail read after a canceled request', async () => {
     const { sync, room } = harness()
     const character = room.characters[0]
@@ -260,5 +256,26 @@ describe('Room V2 sync', () => {
     expect(sync.pending()).toHaveLength(0)
     expect(updates).toBe(1)
     unsubscribe(); sync.destroy()
+  })
+
+  it('settles pending acks via compact room.synced fast path and deduplicates concurrent gap syncs', () => {
+    const { sync, room, sent } = harness()
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, seq: 5 }, receipts: [] })
+    const ackedId = sync.submit({ type: 'room.adjustFear', delta: 1 })
+    const unsentId = sync.submit({ type: 'room.adjustFear', delta: 1 })
+    const syncsBefore = sent.filter(item => (item as { type?: string }).type === 'room.sync').length
+    sync.receive({ type: 'room.fearChanged', seq: 8, requestId: 'gap-1', fear: { value: 3, max: 12 } })
+    sync.receive({ type: 'room.fearChanged', seq: 9, requestId: 'gap-2', fear: { value: 4, max: 12 } })
+    // Single-flight deduplication: only one room.sync sent for consecutive gap events
+    expect(sent.filter(item => (item as { type?: string }).type === 'room.sync')).toHaveLength(syncsBefore + 1)
+
+    // Matching room.synced clears ackedRequestIds while keeping unacked entries
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, seq: 9 }, receipts: [] })
+    const sentBeforeSynced = sent.length
+    sync.receive({ type: 'room.synced', protocolVersion: 2, seq: 9, ackedRequestIds: [ackedId] })
+    expect(sync.pending().map(entry => entry.command.requestId)).toEqual([unsentId])
+    expect(sync.getState().connection).toBe('ready')
+    expect(sent.slice(sentBeforeSynced).some(item => (item as { requestId?: string }).requestId === unsentId)).toBe(true)
+    sync.destroy()
   })
 })

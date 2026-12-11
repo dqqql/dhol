@@ -335,7 +335,7 @@ describe('Room V2 workerd integration', () => {
 
       const authorization = `Bearer ${await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })}`
       const backup = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: authorization } }))).json() as { room: Record<string, unknown>; characters: unknown[] }
-      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characterActions', 'characterBindings', 'characters', 'clocks', 'fear', 'name', 'statuses'])
+      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characterActions', 'characterBindings', 'characters', 'clocks', 'dice', 'fear', 'map', 'name', 'statuses', 'xCard'])
       expect(backup.characters).toHaveLength(1)
       const restored = await routeRoomV2(new Request('https://worker.test/api/v2/rooms/restore', { method: 'POST', body: JSON.stringify({ nickname: '恢复', backup }) }), env)
       expect(restored?.status).toBe(200)
@@ -354,7 +354,6 @@ describe('Room V2 workerd integration', () => {
     const { stub, room } = await createRoom('WRK014')
     const a = await socketFor(stub, room, room.players[0])
     const b = await socketFor(stub, room, room.players[1])
-    const legacy = await socketFor(stub, room, room.players[1])
     try {
       const sync = { type: 'room.sync', protocolVersion: 2, mapEvents: true, afterSeq: 0, pendingRequestIds: [] }
       for (const socket of [a, b]) {
@@ -368,10 +367,9 @@ describe('Room V2 workerd integration', () => {
         return ack
       }
       const token = { id: 'same-cell', image: 'hero', name: '队长', labelColor: '#263950', x: 4, y: 6 }
-      const legacySnapshot = nextMessage(legacy, 'room.snapshot')
-      const created = await send(a, 'token-add', { type: 'map.token.create', token })
-      expect((await legacySnapshot).room).toMatchObject({ seq: created.seq })
-      expect((await legacySnapshot).room.map).toBeUndefined()
+      const createdEvent = nextMessage(b, 'map.token.changed', 'token-add')
+      await send(a, 'token-add', { type: 'map.token.create', token })
+      expect(await createdEvent).toMatchObject({ token })
       await Promise.all([
         send(a, 'token-move', { type: 'map.token.update', id: token.id, patch: { x: 12, y: 8 } }),
         send(b, 'token-name', { type: 'map.token.update', id: token.id, patch: { name: '领队', labelColor: '#833614' } }),
@@ -404,11 +402,12 @@ describe('Room V2 workerd integration', () => {
       }), env)
       const restored = await restore(backup)
       expect(restored?.status).toBe(200)
-      expect(await restored?.json()).toMatchObject({ room: { map: { tokens: [], strokes: [] } } })
-      expect(backup.room).not.toHaveProperty('map')
+      expect(await restored?.json()).toMatchObject({ room: { map: { tokens: [{ ...token, name: '领队', x: 12, y: 8, labelColor: '#833614', size: 3, enemyStatus }], strokes: [stroke] } } })
+      expect(backup.room).toHaveProperty('map')
       const legacyMap = { tokens: [{ ...token, name: '领队', x: 12, y: 8, labelColor: '#833614', size: 3 }], strokes: [stroke] }
       expect(await (await restore({ ...backup, room: { ...backup.room, map: legacyMap } }))?.json()).toMatchObject({ room: { map: legacyMap } })
-      const oldRoom = backup.room
+      const oldRoom = { ...backup.room }
+      delete oldRoom.map
       expect(await (await restore({ ...backup, room: oldRoom }))?.json()).toMatchObject({ room: { map: { tokens: [], strokes: [] } } })
 
       await runInDurableObject(stub, async (_, state) => {
@@ -436,7 +435,6 @@ describe('Room V2 workerd integration', () => {
     } finally {
       a.close()
       b.close()
-      legacy.close()
     }
   })
 
@@ -822,7 +820,7 @@ describe('Room V2 workerd integration', () => {
     expect(removed?.status).toBe(200)
   })
   it('persists action packs and filtered statuses, rolls batches back, and resolves interactions once', async () => {
-    const { stub } = await createRoom('BDG666')
+    const { stub, room } = await createRoom('BDG666')
     await runInDurableObject(stub, async (_, state) => {
       const db = new RoomV2Storage(state.storage)
       const sheet = { ruleSetId: 'daggerheart' as const, name: 'Hero', hope: 2, hp: [true, false], stress: [false], armorBoxes: [false], cards: [] }
@@ -839,7 +837,8 @@ describe('Room V2 workerd integration', () => {
       expect(db.snapshot('player-a',[])?.room.statuses).toHaveLength(1)
       const batch=parseMutationCommand({type:'room.batch',protocolVersion:2,requestId:'batch',commands:[{type:'character.setMark',name:'Hero',generation:1,resource:'hp',index:0,marked:false},{type:'room.adjustFear',delta:1}]})
       const result=await commands.mutate('player-a','甲',batch)
-      expect(result.event).toMatchObject({type:'room.batched',events:[{type:'character.resourcesChanged'},{type:'room.fearChanged'}]})
+      expect(result.event).toMatchObject({type:'room.batched',events:[{type:'character.resourcesChanged',statuses:[]},{type:'room.fearChanged'}]})
+      expect(db.expireStatuses('pc:Hero', 'on_hp_cleared')).toBeUndefined()
       expect(db.snapshot('player-a',[])?.room.statuses).toEqual([])
       expect(db.snapshot('player-a',[])?.room.fear.value).toBe(1)
       await commands.mutate('player-a','甲',parseMutationCommand({type:'room.batch',protocolVersion:2,requestId:'batch-log',commands:[{type:'room.appendLog',text:'寒霜蔓延'}]}))
@@ -855,6 +854,8 @@ describe('Room V2 workerd integration', () => {
       await commands.mutate('player-a','甲',parseMutationCommand({type:'character.delete',protocolVersion:2,requestId:'delete-hero',name:'Hero',generation:1}))
       expect(db.snapshot('player-a',[])?.room.characterActions).toEqual({})
     })
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    expect((await stub.fetch(new Request('https://room-v2.internal/internal/v2/delete', { method: 'DELETE', headers: { Authorization: `Bearer ${gmToken}` } }))).status).toBe(200)
   })
   it('keeps ordinary rooms on the released modules and rejects action writes', async () => {
     const { stub } = await createRoom('WRKBET')
@@ -865,5 +866,83 @@ describe('Room V2 workerd integration', () => {
       expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { actionEditor: false, mapEnabled: true, enemyEnabled: true } })
       await expect(commands.mutate('player-a', '甲', parseMutationCommand({ type: 'status.remove', protocolVersion: 2, requestId: 'blocked', actorKey: 'pc:Hero', statusId: 'burning' }))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
     })
+  })
+
+  it('responds to ping with pong, uses compact room.synced fast path, filters gm_only on non-GM export, and round-trips map/dice/xCard backup', async () => {
+    const { stub, room } = await createRoom('BDG666')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+
+    // 1. Plain text ping -> pong heartbeat
+    const pong = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for pong')), 3000)
+      const onMsg = (event: MessageEvent) => {
+        if (event.data === 'pong') {
+          clearTimeout(timer)
+          gmSocket.removeEventListener('message', onMsg)
+          resolve(event.data)
+        }
+      }
+      gmSocket.addEventListener('message', onMsg)
+    })
+    gmSocket.send('ping')
+    await expect(pong).resolves.toBe('pong')
+
+    // 2. Commit mutations (fear, map token, dice roll, xcard, gm_only + public statuses)
+    const send = async (requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(gmSocket, 'operation.ack', requestId)
+      gmSocket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack as Promise<{ seq: number }>
+    }
+    await send('m-auto', { type: 'room.updateAutomation', patch: { enabled: true, actionEditor: true, autoEnemyDamage: true } })
+    await send('m-token', { type: 'map.token.create', token: { id: 'tok-1', image: 'warrior', name: '勇者', labelColor: '#004BD6', x: 3, y: 4 } })
+    await send('m-stroke', { type: 'map.stroke.add', stroke: { id: 'str-1', color: '#111111', width: 0.16, points: [[1, 1], [2, 2]] } })
+    await send('m-dice', { type: 'dice.roll', payload: { mode: 'standard', modifier_mode: 'normal', repeat: 1, modifier: 2, dice: [{ sides: 20, count: 1 }] } })
+    await send('m-xcard', { type: 'xcard.set', active: true })
+    await send('m-pub-status', { type: 'status.apply', status: { id: 'st-pub', actorKey: 'enemy:e1', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' } })
+    const lastAck = await send('m-gm-status', { type: 'status.apply', status: { id: 'st-gm', actorKey: 'enemy:e1', statusId: 'hidden', label: '隐匿', polarity: 'neutral', stacks: 1, visibility: 'gm_only', expiresOn: 'manual' } })
+
+    // 3. room.sync with matching afterSeq returns compact room.synced with ackedRequestIds
+    const syncedPromise = nextMessage(gmSocket, 'room.synced')
+    gmSocket.send(JSON.stringify({ type: 'room.sync', protocolVersion: 2, afterSeq: lastAck.seq, pendingRequestIds: ['m-gm-status', 'unknown-id'], mapEvents: true }))
+    await expect(syncedPromise).resolves.toEqual({
+      type: 'room.synced',
+      protocolVersion: 2,
+      seq: lastAck.seq,
+      ackedRequestIds: ['m-gm-status'],
+    })
+
+    // 4. room.sync with stale afterSeq falls back to full room.snapshot
+    const snapPromise = nextMessage(gmSocket, 'room.snapshot')
+    gmSocket.send(JSON.stringify({ type: 'room.sync', protocolVersion: 2, afterSeq: lastAck.seq - 1, pendingRequestIds: [], mapEvents: true }))
+    const snap = await snapPromise as { room: { seq: number; automation: { autoEnemyDamage: boolean } } }
+    expect(snap.room.seq).toBe(lastAck.seq)
+    expect(snap.room.automation.autoEnemyDamage).toBe(true)
+
+    // 5. P0-01: Non-GM export filters gm_only statuses; GM export preserves them; P1-10: map/dice/xCard preserved
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const playerToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-b', nickname: '乙' })
+    const playerExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${playerToken}` } }))).json() as { room: { statuses: Array<{ id: string }>; map: { tokens: unknown[]; strokes: unknown[] }; dice: unknown[]; xCard: { active: boolean } } }
+    expect(playerExport.room.statuses.map(s => s.id)).toEqual(['st-pub'])
+    expect(playerExport.room.map.tokens).toHaveLength(1)
+    expect(playerExport.room.map.strokes).toHaveLength(1)
+    expect(playerExport.room.dice).toHaveLength(1)
+    expect(playerExport.room.xCard.active).toBe(true)
+
+    const gmExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { statuses: Array<{ id: string }> } }
+    expect(gmExport.room.statuses.map(s => s.id)).toEqual(['st-pub', 'st-gm'])
+
+    // 6. Export -> Restore round-trip retains map, dice, and xCard
+    const restoredResponse = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': 'roundtrip-test' },
+      body: JSON.stringify({ nickname: '甲', backup: gmExport }),
+    }), env)
+    expect(restoredResponse?.status).toBe(200)
+    const restoredPayload = await restoredResponse!.json() as { room: { map: { tokens: Array<{ id: string }>; strokes: Array<{ id: string }> }; dice: unknown[]; xCard: { active: boolean } } }
+    expect(restoredPayload.room.map.tokens.map(t => t.id)).toEqual(['tok-1'])
+    expect(restoredPayload.room.map.strokes.map(s => s.id)).toEqual(['str-1'])
+    expect(restoredPayload.room.dice).toHaveLength(1)
+    expect(restoredPayload.room.xCard.active).toBe(true)
+
+    gmSocket.close()
   })
 })

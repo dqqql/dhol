@@ -1,7 +1,15 @@
 import {
+  ACTION_EXPIRY_ZH,
+  ACTION_POLARITY_ZH,
+  ACTION_RANGE_ZH,
+  ACTION_RESOURCE_ZH,
+  ACTION_TRAIT_ZH,
   BUILTIN_STATUS_PRESETS,
+  CHARACTER_ATTRIBUTES,
+  MOVE_RANGE_RADIUS,
   mapTokenSize,
   MAX_DEPTH,
+  renderDynamicIntZh,
   type ActionBlock,
   type ActionCondition,
   type ActionRange,
@@ -13,7 +21,7 @@ import {
   type StatusExpiry,
   type StatusPolarity,
 } from '@dhgc/shared/desktop'
-import { MAP_RANGES, tokenTouchesRange } from '../map/map-geometry'
+import { tokenTouchesRange } from '../map/map-geometry'
 
 export type BlockCategory = 'blue' | 'red' | 'yellow' | 'slate'
 
@@ -45,59 +53,39 @@ export const BLOCK_META_MAP: Record<ActionBlock['kind'], BlockMeta> = Object.fro
 ) as Record<ActionBlock['kind'], BlockMeta>
 
 export const RANGE_OPTIONS: Array<{ value: ActionRange; label: string }> = [
-  { value: 'self', label: '自身' },
-  { value: 'melee', label: '近战 (1格)' },
-  { value: 'very_close', label: '邻近 (3格)' },
-  { value: 'close', label: '近距离 (6格)' },
-  { value: 'far', label: '远距离 (12格)' },
+  { value: 'self', label: ACTION_RANGE_ZH.self },
+  ...(['melee', 'very_close', 'close', 'far'] as const).map(value => ({
+    value,
+    label: `${ACTION_RANGE_ZH[value]} (${MOVE_RANGE_RADIUS[value]}格)`,
+  })),
 ]
 
-export const RANGE_LABELS: Record<ActionRange, string> = {
-  self: '自身',
-  melee: '近战',
-  very_close: '邻近',
-  close: '近距离',
-  far: '远距离',
-  very_far: '极远',
-}
+export const RANGE_LABELS: Record<ActionRange, string> = ACTION_RANGE_ZH
 
-export const TRAIT_OPTIONS: Array<{ value: CharacterAttribute; label: string }> = [
-  { value: 'agility', label: '敏捷' },
-  { value: 'strength', label: '力量' },
-  { value: 'finesse', label: '灵巧' },
-  { value: 'instinct', label: '本能' },
-  { value: 'presence', label: '风度' },
-  { value: 'knowledge', label: '知识' },
-]
+export const TRAIT_OPTIONS: Array<{ value: CharacterAttribute; label: string }> = CHARACTER_ATTRIBUTES.map(value => ({
+  value,
+  label: ACTION_TRAIT_ZH[value],
+}))
 
 export const ROLL_TRAIT_OPTIONS: Array<{ value: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; label: string }> = [
-  { value: 'primary_weapon', label: '主手武器' },
-  { value: 'secondary_weapon', label: '副手武器' },
-  { value: 'spellcast', label: '施法属性' },
+  ...(['primary_weapon', 'secondary_weapon', 'spellcast'] as const).map(value => ({ value, label: ACTION_TRAIT_ZH[value] })),
   ...TRAIT_OPTIONS,
 ]
 
-export const RESOURCE_OPTIONS: Array<{ value: ActionResourceKind; label: string }> = [
-  { value: 'hope', label: '希望' },
-  { value: 'stress', label: '压力' },
-  { value: 'hp', label: '生命' },
-  { value: 'armor', label: '护甲' },
-  { value: 'fear', label: '恐惧 (房间)' },
-  { value: 'indicator', label: '指示物' },
-]
+export const RESOURCE_OPTIONS: Array<{ value: ActionResourceKind; label: string }> = (['hope', 'stress', 'hp', 'armor', 'fear', 'indicator'] as const).map(value => ({
+  value,
+  label: value === 'fear' ? `${ACTION_RESOURCE_ZH.fear} (房间)` : ACTION_RESOURCE_ZH[value],
+}))
 
-export const EXPIRY_OPTIONS: Array<{ value: StatusExpiry; label: string }> = [
-  { value: 'manual', label: '手动移除' },
-  { value: 'on_next_roll', label: '下次掷骰后清除' },
-  { value: 'on_hp_cleared', label: '恢复生命后清除' },
-  { value: 'end_of_scene', label: '场景结束清除' },
-]
+export const EXPIRY_OPTIONS: Array<{ value: StatusExpiry; label: string }> = (['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as const).map(value => ({
+  value,
+  label: ACTION_EXPIRY_ZH[value],
+}))
 
-export const POLARITY_OPTIONS: Array<{ value: StatusPolarity; label: string }> = [
-  { value: 'debuff', label: '负面' },
-  { value: 'buff', label: '增益' },
-  { value: 'neutral', label: '中性' },
-]
+export const POLARITY_OPTIONS: Array<{ value: StatusPolarity; label: string }> = (['debuff', 'buff', 'neutral'] as const).map(value => ({
+  value,
+  label: ACTION_POLARITY_ZH[value],
+}))
 
 export function newId(prefix = 'blk'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`
@@ -161,21 +149,15 @@ export function syncActionBlocksRange(
 }
 
 export function actionRangeRadius(range: ActionRange): number {
-  switch (range) {
-    case 'self': return 0
-    case 'melee': return MAP_RANGES[0].radius
-    case 'very_close': return MAP_RANGES[1].radius
-    case 'close': return MAP_RANGES[2].radius
-    case 'far':
-    case 'very_far': return MAP_RANGES[3].radius
-  }
+  if (range === 'self') return 0
+  return range === 'very_far' ? MOVE_RANGE_RADIUS.far : MOVE_RANGE_RADIUS[range]
 }
 
 export function matchesMapTokenFaction(
-  token: MapToken,
-  faction: 'enemy' | 'ally' | 'any'
+  token: { binding?: { kind: 'character' | 'enemy' } | null },
+  faction: 'enemy' | 'ally' | 'any' | 'all'
 ): boolean {
-  if (faction === 'any') return true
+  if (faction === 'any' || faction === 'all') return true
   if (faction === 'ally') return token.binding?.kind === 'character'
   return token.binding?.kind !== 'character'
 }
@@ -230,7 +212,7 @@ export function createDefaultBlock(kind: ActionBlock['kind'], actionRange?: Acti
     case 'request_reaction_roll':
       return { kind: 'request_reaction_roll', id, trait: 'agility', difficulty: 'last_roll_total' }
     case 'deal_damage':
-      return { kind: 'deal_damage', id, formula: '1d8', useWeapon: null, scaleByProficiency: false, damageType: 'physical', bypassArmor: false, halfDamage: false, mode: 'normal_threshold' }
+      return { kind: 'deal_damage', id, formula: '1d8', useWeapon: null, damageType: 'physical', bypassArmor: false, halfDamage: false, mode: 'normal_threshold' }
     case 'modify_resource':
       return { kind: 'modify_resource', id, target: 'self', resource: 'hp', mode: 'heal', amount: 1 }
     case 'apply_status': {
@@ -603,9 +585,9 @@ export function actionCostBadge(action: ActionScript): string | null {
   const pay = action.body.find((b): b is Extract<ActionBlock, { kind: 'pay_resource' }> => b.kind === 'pay_resource')
   if (!pay) return null
   const label = pay.resource === 'indicator'
-    ? (pay.indicatorName ?? '指示物')
-    : RESOURCE_OPTIONS.find(r => r.value === pay.resource)?.label.split(' ')[0] ?? pay.resource
-  return `${pay.amount} ${label}`
+    ? (pay.indicatorName ?? ACTION_RESOURCE_ZH.indicator)
+    : ACTION_RESOURCE_ZH[pay.resource]
+  return `${renderDynamicIntZh(pay.amount)} ${label}`
 }
 
 export function actionPrimaryRange(action: ActionScript): ActionRange | undefined {
@@ -803,21 +785,6 @@ export function extractDryRunPreviewConfig(action: ActionScript | null): DryRunP
   }
 }
 
-export function dryRunPreviewConfigKey(action: ActionScript | null): string {
-  const cfg = extractDryRunPreviewConfig(action)
-  return cfg ? JSON.stringify(cfg) : ''
-}
-
-export function parseDryRunPreviewConfigKey(key: string): DryRunPreviewConfig | null {
-  return key ? (JSON.parse(key) as DryRunPreviewConfig) : null
-}
-
-function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 'all'): boolean {
-  if (faction === 'any' || faction === 'all') return true
-  if (faction === 'enemy') return token.role === 'enemy'
-  return token.role === 'ally' || token.role === 'caster'
-}
-
 export function computeDryRunPreview(
   actionOrConfig: ActionScript | DryRunPreviewConfig | null,
   tokens: SimToken[],
@@ -844,7 +811,7 @@ export function computeDryRunPreview(
     const moveArea = config.moveAreaBlock
     if (moveArea) {
       const radius = actionRangeRadius(moveArea.range)
-      const inRange = tokens.filter(t => t.id !== caster.id && tokenTouchesRange(caster, radius, t) && matchesSimFaction(t, moveArea.faction ?? 'all'))
+      const inRange = tokens.filter(t => t.id !== caster.id && tokenTouchesRange(caster, radius, t) && matchesMapTokenFaction(t, moveArea.faction ?? 'all'))
       return {
         selectedTokenIds: new Set(inRange.map(t => t.id)),
         castRing: { cx: caster.x + 0.5, cy: caster.y + 0.5, radius, color: SIM_RANGE_COLORS[moveArea.range] },
@@ -891,7 +858,7 @@ export function computeDryRunPreview(
 
   if (selectBlock.mode === 'multi') {
     const maxCount = selectBlock.maxCount ?? 3
-    const candidates = tokens.filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
+    const candidates = tokens.filter(t => t.id !== caster.id && matchesMapTokenFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
     const ordered = primary && candidates.some(t => t.id === primary.id)
       ? [primary, ...candidates.filter(t => t.id !== primary.id)]
       : candidates
@@ -906,7 +873,7 @@ export function computeDryRunPreview(
 
   if (selectBlock.mode === 'area_around_self') {
     const resolved = tokens
-      .filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
+      .filter(t => t.id !== caster.id && matchesMapTokenFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
       .slice(0, resolveMaxCount(selectBlock.maxCount ?? 12))
     return {
       selectedTokenIds: new Set(resolved.map(t => t.id)),

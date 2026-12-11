@@ -2,7 +2,7 @@ import type { DiceRollRecord, DiceRollRequest } from './dice-types'
 import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
-import { TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
+import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusPolarity } from './action-dsl'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
@@ -22,6 +22,7 @@ export interface CombatDamagePrompt {
   damageDetail: string
   severity: 'minor' | 'major' | 'severe'
   suggestedHp: 1 | 2 | 3
+  bypassArmor?: boolean
   createdAt: string
 }
 export type DamagePromptAction = 'mark_hp' | 'armor_and_hp' | 'ignore'
@@ -91,8 +92,9 @@ export type RoomEvent = EventBase & (
   | MapChange
 )
 export interface RoomSnapshot { type: 'room.snapshot'; protocolVersion: 2; room: RoomV2Model; receipts: MutationAck[] }
+export interface RoomSynced { type: 'room.synced'; protocolVersion: 2; seq: number; ackedRequestIds: string[] }
 export interface RoomPresence { type: 'room.presence'; protocolVersion: 2; members: RoomMember[] }
-export type RoomServerMessage = RoomSnapshot | RoomPresence | RoomEvent | MutationAck | MutationError
+export type RoomServerMessage = RoomSnapshot | RoomSynced | RoomPresence | RoomEvent | MutationAck | MutationError
 
 export function parseSyncRequest(value: unknown): SyncRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_COMMAND')
@@ -169,13 +171,15 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       break
     case 'room.updateAutomation': {
       const patch = command.patch
-      const keys = ['mapEnabled', 'enemyEnabled', 'enabled', 'reactionRollToggle', 'autoFearOnFearRoll', 'autoHopeOnHopeRoll', 'mapCombatBinding', 'damagePromptOnHit', 'actionEditor']
+      const booleanKeys = Object.keys(DEFAULT_ROOM_AUTOMATION).filter(key => typeof DEFAULT_ROOM_AUTOMATION[key as keyof RoomAutomationSettings] === 'boolean')
+      const playerSlotKeys = Object.keys(DEFAULT_ROOM_AUTOMATION.playerTokenStatus).filter(key => key !== 'enabled')
+      const enemySlotKeys = Object.keys(DEFAULT_ROOM_AUTOMATION.enemyTokenStatus).filter(key => key !== 'enabled' && key !== 'visibleToPlayers')
       const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
       const slot = (value: unknown): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' ? typeof item === 'boolean' : key === 'side' && TOKEN_STATUS_SIDES.includes(item as typeof TOKEN_STATUS_SIDES[number]))
-      const nested = (value: unknown, enemy: boolean): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' || enemy && key === 'visibleToPlayers' ? typeof item === 'boolean' : (enemy ? ['hp', 'stress'] : ['hope', 'armor', 'stress', 'hp']).includes(key) && slot(item))
-      if (patch && typeof patch === 'object' && !Array.isArray(patch) && (Object.getPrototypeOf(patch) === Object.prototype || Object.getPrototypeOf(patch) === null)) {
+      const nested = (value: unknown, enemy: boolean): boolean => plain(value) && Object.entries(value).every(([key, item]) => key === 'enabled' || enemy && key === 'visibleToPlayers' ? typeof item === 'boolean' : (enemy ? enemySlotKeys : playerSlotKeys).includes(key) && slot(item))
+      if (plain(patch)) {
         const entries = Object.entries(patch)
-        if (entries.length > 0 && entries.every(([key, item]) => keys.includes(key) ? typeof item === 'boolean' : key === 'playerTokenStatus' ? nested(item, false) : key === 'enemyTokenStatus' && nested(item, true))) {
+        if (entries.length > 0 && entries.every(([key, item]) => booleanKeys.includes(key) ? typeof item === 'boolean' : key === 'playerTokenStatus' ? nested(item, false) : key === 'enemyTokenStatus' && nested(item, true))) {
           return { type: command.type, protocolVersion: 2, requestId: command.requestId, patch: patch as RoomAutomationPatch }
         }
       }
@@ -232,6 +236,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         typeof prompt.critical !== 'boolean' || typeof prompt.damageTotal !== 'number' || !Number.isFinite(prompt.damageTotal) || prompt.damageTotal <= 0 ||
         typeof prompt.damageDetail !== 'string' || !prompt.damageDetail.trim() || prompt.damageDetail.trim().length > 256 ||
         !['minor', 'major', 'severe'].includes(String(prompt.severity)) || (prompt.suggestedHp !== 1 && prompt.suggestedHp !== 2 && prompt.suggestedHp !== 3) ||
+        (prompt.bypassArmor !== undefined && typeof prompt.bypassArmor !== 'boolean') ||
         prompt.createdAt !== undefined) break
       try {
         return { ...command, prompt: { ...prompt, targetCharacterName: characterNameKey(prompt.targetCharacterName as string), attackerName: prompt.attackerName.trim(), damageDetail: prompt.damageDetail.trim() } } as unknown as MutationCommand

@@ -13,7 +13,7 @@ describe('Room V2 recovery contract', () => {
     const receipts = new Map<string, { payload_hash: string; seq: number; result_json: string }>()
     const db: CommandStorage = {
       receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-      metaRow: () => ({ room_json: '{}', seq, fear: 0, xcard_json: null }),
+      metaRow: () => ({ room_json: '{"players":[]}', seq, fear: 0, xcard_json: null }),
       characterHeader: name => name === character.name ? { name, generation: 1, position: 0 } : null,
       resources: () => structuredClone(resources), nextPosition: () => 1,
       transaction: callback => callback(),
@@ -62,7 +62,7 @@ describe('Room V2 recovery contract', () => {
     const sheet = daggerheart as CharacterSheetJson
     const db: CommandStorage = {
       receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-      metaRow: () => ({ room_json: '{}', seq, fear: 0, xcard_json: null }),
+      metaRow: () => ({ room_json: '{"players":[]}', seq, fear: 0, xcard_json: null }),
       characterHeader: name => generation === null ? null : { name, generation, position: 0 },
       resources: () => resources ? structuredClone(resources) : null,
       nextPosition: () => 0,

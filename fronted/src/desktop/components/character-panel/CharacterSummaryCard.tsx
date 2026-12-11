@@ -1,15 +1,10 @@
 import { memo, useState } from 'react'
-import { BUILTIN_STATUS_PRESETS, type ActorStatus, type CharacterSummary, type StatusPolarity, type TrackResource } from '@dhgc/shared/desktop'
+import { ACTION_EXPIRY_ZH, ACTION_TRAIT_ZH, CHARACTER_ATTRIBUTES, type ActorStatus, type CharacterSummary, type TrackResource } from '@dhgc/shared/desktop'
+import { stripWeaponTraitPrefix } from '../../combat/damage-formula'
+import StatusAddPopover from '../StatusAddPopover'
 import ResourceTrack from './ResourceTrack'
 
-const attributes: Array<[keyof CharacterSummary['attributes'], string]> = [
-  ['agility', '敏捷'], ['strength', '力量'], ['finesse', '灵巧'],
-  ['instinct', '本能'], ['presence', '风度'], ['knowledge', '知识'],
-]
-
-function weaponDamageDice(damage: string | null): string | null {
-  return damage?.replace(/^(?:敏捷|力量|灵巧|本能|风度|知识)\s*[：:]\s*/, '').trim() || null
-}
+const attributes: Array<[keyof CharacterSummary['attributes'], string]> = CHARACTER_ATTRIBUTES.map(key => [key, ACTION_TRAIT_ZH[key]])
 
 function CharacterSummaryCard({
   character,
@@ -57,12 +52,9 @@ function CharacterSummaryCard({
   const [addingIndicator, setAddingIndicator] = useState(false)
   const [indicatorName, setIndicatorName] = useState('')
   const [indicatorValue, setIndicatorValue] = useState('1')
-  const [addingStatus, setAddingStatus] = useState(false)
-  const [customStatusLabel, setCustomStatusLabel] = useState('')
-  const [customStatusPolarity, setCustomStatusPolarity] = useState<StatusPolarity>('debuff')
   const value = (item: string | null) => item ?? '—'
-  const primaryDamageDice = weaponDamageDice(character.primaryWeaponDamage)
-  const secondaryDamageDice = weaponDamageDice(character.secondaryWeaponDamage)
+  const primaryDamageDice = stripWeaponTraitPrefix(character.primaryWeaponDamage)
+  const secondaryDamageDice = stripWeaponTraitPrefix(character.secondaryWeaponDamage)
   const hopeSlots = Array.from({ length: character.resources.hopeMax || 6 }, (_, i) => i < character.resources.hope)
   const indicators = character.resources.indicators ?? []
 
@@ -113,64 +105,13 @@ function CharacterSummaryCard({
           <span
             key={status.id}
             className={`character-status-tag character-status-tag--${status.polarity} ${status.visibility === 'gm_only' ? 'is-gm-only' : ''}`}
-            title={`${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${status.expiresOn === 'manual' ? '手动移除' : status.expiresOn === 'on_next_roll' ? '下次掷骰后清除' : status.expiresOn === 'on_hp_cleared' ? '恢复生命后清除' : '场景结束清除'}）`}
+            title={`${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${ACTION_EXPIRY_ZH[status.expiresOn]}）`}
           >
             <span className="character-status-tag__label">{status.label}{status.stacks > 1 ? ` ×${status.stacks}` : ''}</span>
             {onRemoveStatus && <button type="button" className="character-status-tag__remove" aria-label={`移除状态 ${status.label}`} disabled={!ready} onClick={() => onRemoveStatus(status)}>×</button>}
           </span>
         ))}
-        {onApplyStatus && (
-          <span className="character-status-add-wrap">
-            <button type="button" className="character-status-add-btn" disabled={!ready} onClick={() => setAddingStatus(open => !open)}>+ 状态</button>
-            {addingStatus && (
-              <div className="character-status-popover" role="group" aria-label="添加角色状态">
-                <div className="character-status-presets">
-                  {BUILTIN_STATUS_PRESETS.map(preset => (
-                    <button key={preset.statusId} type="button" className={`character-status-preset character-status-preset--${preset.polarity}`} onClick={() => {
-                      onApplyStatus({
-                        id: crypto.randomUUID(),
-                        actorKey: `pc:${character.name}`,
-                        statusId: preset.statusId,
-                        label: preset.label,
-                        polarity: preset.polarity,
-                        stacks: 1,
-                        visibility: 'public',
-                        expiresOn: 'manual',
-                        effects: preset.effects.map(e => ({ ...e })),
-                      })
-                      setAddingStatus(false)
-                    }}>{preset.label}</button>
-                  ))}
-                </div>
-                <form className="character-status-custom" onSubmit={event => {
-                  event.preventDefault()
-                  const trimmed = customStatusLabel.trim()
-                  if (!trimmed) return
-                  onApplyStatus({
-                    id: crypto.randomUUID(),
-                    actorKey: `pc:${character.name}`,
-                    statusId: `custom_${Date.now().toString(36)}`,
-                    label: trimmed,
-                    polarity: customStatusPolarity,
-                    stacks: 1,
-                    visibility: 'public',
-                    expiresOn: 'manual',
-                  })
-                  setCustomStatusLabel('')
-                  setAddingStatus(false)
-                }}>
-                  <input maxLength={24} placeholder="自定义状态" value={customStatusLabel} onChange={event => setCustomStatusLabel(event.target.value)} />
-                  <select aria-label="状态性质" value={customStatusPolarity} onChange={event => setCustomStatusPolarity(event.target.value as StatusPolarity)}>
-                    <option value="debuff">负面</option>
-                    <option value="buff">增益</option>
-                    <option value="neutral">中性</option>
-                  </select>
-                  <button type="submit" className="button--primary">添加</button>
-                </form>
-              </div>
-            )}
-          </span>
-        )}
+        {onApplyStatus && <StatusAddPopover actorKey={`pc:${character.name}`} onApplyStatus={onApplyStatus} disabled={!ready} />}
       </div>
     )}
     {addingIndicator && <form className="indicator-popover" onSubmit={event => { event.preventDefault(); const number = Number(indicatorValue); if (!indicatorName.trim() || !Number.isSafeInteger(number) || number < 1 || number > 999) return; onAddIndicator(indicatorName.trim(), number); setIndicatorName(''); setIndicatorValue('1'); setAddingIndicator(false) }}>

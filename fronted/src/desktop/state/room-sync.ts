@@ -1,4 +1,4 @@
-import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomV2Model } from '@dhgc/shared/desktop'
+import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -82,6 +82,7 @@ export class RoomSync {
   readonly client: RoomClient
   private subscribers = new Set<() => void>()
   private eventSubscribers = new Set<(event: RoomEvent) => void>()
+  private errorSubscribers = new Set<(error: MutationError) => void>()
   private connection: ConnectionStatus = 'disconnected'
   private reason: string | null = null
   private save: SaveStatus = 'saved'
@@ -116,19 +117,43 @@ export class RoomSync {
   start(): void { this.client.connect() }
   subscribe(listener: () => void): () => void { this.subscribers.add(listener); return () => { this.subscribers.delete(listener) } }
   subscribeEvent(listener: (event: RoomEvent) => void): () => void { this.eventSubscribers.add(listener); return () => { this.eventSubscribers.delete(listener) } }
-  subscribeSelector<T>(selector: (state: RoomSyncState) => T, listener: () => void, equal: (left: T, right: T) => boolean = Object.is): () => void {
-    let previous = selector(this.viewState)
-    return this.subscribe(() => {
-      const current = selector(this.viewState)
-      if (!equal(previous, current)) { previous = current; listener() }
+  waitForEvent<T extends RoomEvent = RoomEvent>(
+    match: (event: RoomEvent) => event is T,
+    options?: { requestId?: string; timeoutMs?: number; timeoutMessage?: string },
+  ): Promise<T>
+  waitForEvent(
+    match: (event: RoomEvent) => boolean,
+    options?: { requestId?: string; timeoutMs?: number; timeoutMessage?: string },
+  ): Promise<RoomEvent>
+  waitForEvent(
+    match: (event: RoomEvent) => boolean,
+    options?: { requestId?: string; timeoutMs?: number; timeoutMessage?: string },
+  ): Promise<RoomEvent> {
+    const timeoutMs = options?.timeoutMs ?? 15_000
+    const timeoutMessage = options?.timeoutMessage ?? '等待服务端响应超时'
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        stopEvent()
+        this.errorSubscribers.delete(onError)
+        this.clearTimer(timer)
+      }
+      const stopEvent = this.subscribeEvent(event => {
+        if (!match(event)) return
+        cleanup()
+        resolve(event)
+      })
+      const onError = (error: MutationError) => {
+        if (!options?.requestId || error.requestId !== options.requestId) return
+        cleanup()
+        reject(new Error(error.message))
+      }
+      if (options?.requestId) this.errorSubscribers.add(onError)
+      const timer = this.setTimer(() => {
+        cleanup()
+        reject(new Error(timeoutMessage))
+      }, timeoutMs)
     })
   }
-  character(name: string): CharacterSummary | undefined { return this.viewState.room?.characters.find(item => item.name === name) }
-  subscribeCharacter(name: string, listener: () => void): () => void {
-    return this.subscribeSelector(state => state.room?.characters.find(item => item.name === name), listener, sameCharacter)
-  }
-  subscribeDice(listener: () => void): () => void { return this.subscribeSelector(state => state.room?.dice, listener) }
-  subscribeConnection(listener: () => void): () => void { return this.subscribeSelector(state => state.connection, listener) }
   private emit(): void {
     const room = this.confirmed.getState().room
     let projected = room ? project(room, this.outbox.list()) : null
@@ -187,7 +212,39 @@ export class RoomSync {
     if (notify) this.emit()
   }
 
+  private discardStaleOutbox(): void {
+    if (this.outbox.discardExpired() > 0) {
+      this.staleOutbox = true
+      this.save = 'failed'
+      this.reason = '超过 30 天的未确认操作已停止重发，请核对房间状态'
+      this.ui.setNotice(this.reason)
+    }
+  }
+
+  private receiveSynced(message: RoomSynced): void {
+    this.client.syncSettled()
+    const current = this.confirmed.getState().room
+    if (!current || message.seq !== current.seq) {
+      this.client.sync(true)
+      return
+    }
+    for (const requestId of message.ackedRequestIds) {
+      if (this.outbox.list().some(entry => entry.command.requestId === requestId)) {
+        this.finish(requestId, false)
+      }
+    }
+    for (const entry of this.outbox.list()) {
+      if (entry.ackSeq !== null && current.seq >= entry.ackSeq) this.finish(entry.command.requestId, false)
+    }
+    this.discardStaleOutbox()
+    if (this.highestSeenSeq > current.seq) { this.client.sync(true); return }
+    this.client.ready()
+    for (const entry of this.outbox.list()) if (entry.ackSeq === null) this.sendPending(entry.command)
+    this.emit()
+  }
+
   private receiveSnapshot(message: RoomSnapshot): void {
+    this.client.syncSettled()
     if (message.room.roomId !== this.options.roomId) return
     const current = this.confirmed.getState().room
     if (!current || message.room.seq >= current.seq) this.confirmed.setRoom(message.room)
@@ -204,12 +261,7 @@ export class RoomSync {
     for (const entry of this.outbox.list()) {
       if (entry.ackSeq !== null && appliedSeq >= entry.ackSeq) this.finish(entry.command.requestId, false)
     }
-    if (this.outbox.discardExpired() > 0) {
-      this.staleOutbox = true
-      this.save = 'failed'
-      this.reason = '超过 30 天的未确认操作已停止重发，请核对房间状态'
-      this.ui.setNotice(this.reason)
-    }
+    this.discardStaleOutbox()
     for (const entry of this.outbox.list()) {
       const command = entry.command
       if ('name' in command && 'generation' in command) {
@@ -220,7 +272,7 @@ export class RoomSync {
         }
       }
     }
-    if (this.highestSeenSeq > appliedSeq) { this.client.sync(); return }
+    if (this.highestSeenSeq > appliedSeq) { this.client.sync(true); return }
     this.client.ready()
     for (const entry of this.outbox.list()) if (entry.ackSeq === null) this.sendPending(entry.command)
     this.emit()
@@ -229,6 +281,7 @@ export class RoomSync {
   receive(message: RoomServerMessage): void {
     if (this.destroyed) return
     if (message.type === 'room.snapshot') { this.receiveSnapshot(message); return }
+    if (message.type === 'room.synced') { this.receiveSynced(message); return }
     if (message.type === 'room.presence') {
       const current = this.confirmed.getState().room
       if (current) { this.confirmed.setRoom({ ...current, members: message.members }); this.emit() }
@@ -243,19 +296,6 @@ export class RoomSync {
       return
     }
     if (message.type === 'operation.error') {
-      // Older Workers lose the request ID while rejecting commands they do not know.
-      // Drop the unsupported indicator operation instead of resending it every 8 seconds.
-      if (message.code === 'INVALID_COMMAND' && !message.requestId) {
-        const unsupported = this.outbox.list().find(entry => entry.command.type === 'character.addIndicator' || entry.command.type === 'character.adjustIndicator')
-        if (unsupported) {
-          this.finish(unsupported.command.requestId, false)
-          this.ui.setNotice('指示物暂不可用：房间服务版本尚未更新')
-          this.save = 'failed'
-          this.reason = '房间服务尚未支持指示物，请稍后重试'
-          this.emit()
-          return
-        }
-      }
       const failed = this.outbox.list().find(entry => entry.command.requestId === message.requestId)?.command
       if (message.code === 'CHARACTER_REPLACED' || message.code === 'INVALID_COMMAND' || message.code === 'REQUEST_ID_REUSED' || message.code === 'ROOM_EXPIRED' || failed?.type === 'map.stroke.add') {
         if (failed?.type === 'map.stroke.add' && !this.outbox.list().some(({ command }) => command.type === 'map.stroke.delete' && command.id === failed.stroke.id)) {
@@ -269,6 +309,7 @@ export class RoomSync {
         this.save = 'failed'
         this.reason = message.message
       }
+      for (const listener of this.errorSubscribers) listener(message)
       this.emit()
       return
     }
@@ -312,6 +353,7 @@ export class RoomSync {
     this.ui.destroy()
     this.detailCache.clear()
     this.eventSubscribers.clear()
+    this.errorSubscribers.clear()
     this.subscribers.clear()
   }
 }

@@ -9,11 +9,21 @@ export type ParsedDamageFormula =
   | { kind: 'flat'; value: number; normalized: string }
   | { kind: 'error'; message: string }
 
+export function stripWeaponTraitPrefix(raw: string | null | undefined): string {
+  return raw?.trim().replace(/^(?:敏捷|力量|灵巧|本能|风度|知识)\s*[：:]\s*/, '') ?? ''
+}
+
+export function parseWeaponFormula(raw: string | null | undefined): ParsedDamageFormula {
+  const text = stripWeaponTraitPrefix(raw)
+  const formula = /(?:^|[：:]\s*)([+＋\-－]?(?:\d*d\d+|\d+)(?:\s*[+＋\-－]\s*(?:\d*d\d+|\d+))*)(?=\s|[（(]|$)/i.exec(text)?.[1]
+  return parseDamageFormula(formula ?? '', 0)
+}
+
 /**
  * Parse a damage string such as "1d8+3", "2d6 + 1d4 - 1", or a fixed number like "5"
  * into standard DicePoolEntry[] + modifier accepted by the room dice protocol.
  */
-export function parseDamageFormula(raw: string): ParsedDamageFormula {
+export function parseDamageFormula(raw: string, minimumDice = 1): ParsedDamageFormula {
   const cleaned = raw
     .trim()
     .replaceAll('＋', '+')
@@ -46,8 +56,8 @@ export function parseDamageFormula(raw: string): ParsedDamageFormula {
       }
       const count = dieMatch[1] ? Number(dieMatch[1]) : 1
       const sides = Number(dieMatch[2])
-      if (!Number.isSafeInteger(count) || count < 1 || count > MAX_DICE_PER_TYPE) {
-        return { kind: 'error', message: `单种骰子数量需在 1 ~ ${MAX_DICE_PER_TYPE} 之间` }
+      if (!Number.isSafeInteger(count) || count < minimumDice || count > MAX_DICE_PER_TYPE) {
+        return { kind: 'error', message: `单种骰子数量需在 ${minimumDice} ~ ${MAX_DICE_PER_TYPE} 之间` }
       }
       if (!ALLOWED_SIDES.has(sides)) {
         return { kind: 'error', message: `仅支持 d4/d6/d8/d10/d12/d20/d100（不支持 d${sides}）` }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_STATUS_PRESETS, effectiveDamageScaleStat, MAX_ACTION_PACK_BYTES, MAX_ACTIONS_PER_CHARACTER, PLAYER_ACTION_PRESETS, renderActionSummaryZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
+import { BUILTIN_STATUS_PRESETS, effectiveDamageScaleStat, MAX_ACTION_PACK_BYTES, MAX_ACTIONS_PER_CHARACTER, PLAYER_ACTION_PRESETS, renderActionSummaryZh, renderDynamicIntZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
 import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
@@ -77,7 +77,7 @@ describe('player action contract', () => {
       equipped: false,
       trigger: { kind: 'on_manual_cast' },
       body: [
-        { kind: 'pay_resource', id: 'b1', actor: 'self', resource: 'meta_currency', amount: 1 },
+        { kind: 'pay_resource', id: 'b1', actor: 'self', resource: 'hope', amount: 1 },
         { kind: 'select_targets', id: 'b2', mode: 'self', faction: 'ally', range: 'self' },
         { kind: 'roll_action_check', id: 'b3', trait: 'secondary_weapon', advantage: 'advantage', difficulty: 'target_defense' },
         { kind: 'request_reaction_roll', id: 'b4', trait: 'agility', difficulty: 'last_roll_total' },
@@ -206,5 +206,18 @@ describe('player action contract', () => {
       '推进倒计时「飞行」（变化 +1 格）',
     ])
     expect(() => validateActionScript({ ...script, body: [{ kind: 'deal_damage', id: 'bad', formula: '1d8', damageType: 'magic', scaleByStat: 'invalid_stat' }] })).toThrow()
+    expect(() => validateActionScript({ ...script, body: [{ kind: 'pay_resource', id: 'bad_res', actor: 'self', resource: 'meta_currency', amount: 1 }] })).toThrow()
+    expect(() => validateActionScript({ ...script, body: [{ kind: 'apply_status', id: 'bad_eff', target: 'targets', statusId: 'x', label: 'X', polarity: 'buff', expiresOn: 'manual', effects: [{ kind: 'damage_mod', value: 1 }] }] })).toThrow()
+    // Historical JSON with removed optional fields like groupName remains accepted (unknown keys ignored).
+    expect(() => validateActionScript({ ...script, groupName: '旧分组', trigger: { kind: 'on_manual_cast', buttonLabel: '旧按钮' } })).not.toThrow()
+    expect(renderDynamicIntZh({ kind: 'stat', stat: 'spellcast', min: 1 })).toBe('施法属性值（至少 1）')
+    const bonusWithRes = validateActionScript({
+      ...script,
+      body: [{
+        kind: 'deal_damage', id: 'd_res', formula: '1d8', damageType: 'magic',
+        conditionalBonuses: [{ id: 'cb1', formula: '1d6', condition: { kind: 'resource_check', target: 'room', resource: 'fear', op: 'gte', value: 3 } }],
+      }],
+    })
+    expect(renderActionSummaryZh(bonusWithRes)[0]).toContain('若房间恐惧不少于 3，额外造成1d6伤害')
   })
 })

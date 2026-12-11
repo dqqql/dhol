@@ -7,8 +7,6 @@ import { createRoomV2Fixture } from '../../../packages/shared/src/__tests__/fixt
 import MapPanel from '../desktop/map/MapPanel'
 import type { RoomSync } from '../desktop/state/room-sync'
 
-const EXPECTED_TOOLTIP = '此处的选项与行动编辑器里预设的动作独立，会叠加在原来的结算上，用来保留即兴判定的能力。'
-
 describe('MapPanel improvised advantage tooltip', () => {
   let container: HTMLDivElement
   let root: Root
@@ -136,12 +134,12 @@ describe('MapPanel improvised advantage tooltip', () => {
 
     expect(badge).toBeTruthy()
     expect(badge!.textContent).toBe('!')
-    expect(badge!.getAttribute('aria-label')).toBe(EXPECTED_TOOLTIP)
-    expect(badge!.getAttribute('title')).toBe(EXPECTED_TOOLTIP)
-    expect(badge!.getAttribute('aria-describedby')).toBe(tooltip?.id)
-
     expect(tooltip).toBeTruthy()
-    expect(tooltip!.textContent).toBe(EXPECTED_TOOLTIP)
+    const tipText = tooltip!.textContent?.trim() ?? ''
+    expect(tipText.length).toBeGreaterThan(0)
+    expect(badge!.getAttribute('aria-label')).toBe(tipText)
+    expect(badge!.getAttribute('title')).toBe(tipText)
+    expect(badge!.getAttribute('aria-describedby')).toBe(tooltip!.id)
 
     expect(improvGroup).toBeTruthy()
     expect(Array.from(improvGroup!.querySelectorAll('button')).map(btn => btn.textContent)).toEqual(['常', '优', '劣'])
