@@ -795,13 +795,29 @@
 }
 .ae-summary-list {
   margin: 0;
-  padding-left: 18px;
+  padding-left: 4px;
   display: flex;
   flex-direction: column;
   gap: 5px;
   font-size: 12px;
   line-height: 1.5;
+}
+.ae-summary-line {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+.ae-summary-line__prefix {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+.ae-summary-line__text {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ae-dryrun { display: flex; flex-direction: column; gap: 10px; }

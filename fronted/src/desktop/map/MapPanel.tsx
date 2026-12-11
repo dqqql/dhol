@@ -1282,7 +1282,7 @@ export default function MapPanel({
               else runPlayerAction(aimingCharacter, actionAimSource, actionAiming.action, effectiveActionTargetTokens)
             }}
           >
-            {attackBusy ? '执行中…' : '确认执行'}
+            {(attackBusy && !actionAiming.resolve) ? '执行中…' : '确认执行'}
           </button>
           <button type="button" onClick={cancelActionAiming}>取消 (Esc)</button>
         </div>

@@ -57,11 +57,11 @@ export async function routeAdminHub(request: Request, env: RoomV2Env): Promise<R
     return cors(result.status === 404 ? json({ code: 'NOT_FOUND' }, 404) : result)
   }
   if (admin && path === '/api/v2/admin/feedback' && request.method === 'GET') return cors(await hub.fetch('https://admin.internal/internal/admin-hub/feedback?private=1'))
-  const feedbackMatch = path.match(/^\/api\/v2\/admin\/feedback\/([\w-]+)(\/replies)?$/)
+  const feedbackMatch = path.match(/^\/api\/v2\/admin\/feedback\/([\w-]+)(\/replies|\/status)?$/)
   if (admin && feedbackMatch && ['PATCH', 'POST', 'DELETE'].includes(request.method)) {
     const body = request.method === 'DELETE' ? undefined : await request.text()
     if (body && utf8Bytes(body) > 4000) return cors(json({ code: 'VALIDATION_ERROR' }, 413))
-    return cors(await hub.fetch(new Request(`https://admin.internal/internal/admin-hub/feedback/${feedbackMatch[1]}${feedbackMatch[2] ?? ''}`, { method: request.method, body })))
+    return cors(await hub.fetch(new Request(`https://admin.internal/internal/admin-hub/feedback/${feedbackMatch[1]}${feedbackMatch[2] ?? ''}`, { method: request.method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body })))
   }
   return cors(json({ code: 'NOT_FOUND' }, 404))
 }

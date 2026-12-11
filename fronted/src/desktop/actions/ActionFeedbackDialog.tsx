@@ -41,7 +41,7 @@ export default function ActionFeedbackDialog({ onClose, authorName, roomCode }: 
     finally { setSending(false) }
   }
   return <dialog ref={dialog} className={`ae-feedback-dialog ${closing ? 'is-closing' : ''}`} aria-label="反馈与建议" onCancel={event => { event.preventDefault(); setClosing(true) }}>
-    <header className="ae-feedback-header"><div><small>COMMUNITY / FEEDBACK</small><h2>反馈 / 建议</h2><p>所有房间的建议公开可见，管理员回复也会显示在这里。</p></div><button type="button" onClick={() => setClosing(true)} aria-label="关闭反馈">✕</button></header>
+    <header className="ae-feedback-header"><h2>反馈 / 建议</h2><button type="button" onClick={() => setClosing(true)} aria-label="关闭反馈">✕</button></header>
     <div className="ae-feedback-controls">
       <label>状态<select aria-label="状态筛选" value={status} onChange={event => { setLoading(true); setStatus(event.target.value) }}><option value="">全部</option>{Object.entries(FEEDBACK_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>分类<select aria-label="分类筛选" value={category} onChange={event => { setLoading(true); setCategory(event.target.value) }}><option value="">全部</option>{Object.entries(FEEDBACK_CATEGORY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>

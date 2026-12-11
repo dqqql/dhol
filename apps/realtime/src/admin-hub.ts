@@ -97,19 +97,19 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
       const rows = this.ctx.storage.sql.exec<{ invite_code: string; name: string; member_count: number; online_count: number; character_count: number; created_at: string; last_active_at: string; deleted_at: string | null }>('SELECT * FROM admin_rooms ORDER BY last_active_at DESC').toArray()
       return json({ rooms: rows.filter(room => !q || room.invite_code.toLowerCase().includes(q) || room.name.toLowerCase().includes(q)).map(room => ({ inviteCode: room.invite_code, name: room.name, onlineCount: room.online_count, memberCount: room.member_count, characterCount: room.character_count, createdAt: room.created_at, lastActiveAt: room.last_active_at, deletedAt: room.deleted_at })) })
     }
-    const feedbackMatch = path.match(/^\/internal\/admin-hub\/feedback\/([\w-]+)(\/replies)?$/)
+    const feedbackMatch = path.match(/^\/internal\/admin-hub\/feedback\/([\w-]+)(\/replies|\/status)?$/)
     if (feedbackMatch) {
       const id = feedbackMatch[1]
       const exists = this.ctx.storage.sql.exec('SELECT id FROM feedback_items WHERE id = ?', id).toArray().length > 0
       if (!exists) return json({ code: 'NOT_FOUND' }, 404)
-      if (request.method === 'PATCH' && !feedbackMatch[2]) {
+      if ((request.method === 'PATCH' && !feedbackMatch[2]) || (request.method === 'POST' && feedbackMatch[2] === '/status')) {
         let input: Record<string, unknown>
         try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
         if (!input || typeof input !== 'object' || !FEEDBACK_STATUSES.includes(input.status as FeedbackStatus)) return json({ code: 'VALIDATION_ERROR' }, 400)
         this.ctx.storage.sql.exec('UPDATE feedback_items SET status = ?, updated_at = ? WHERE id = ?', input.status, new Date().toISOString(), id)
         return json({ ok: true })
       }
-      if (request.method === 'POST' && feedbackMatch[2]) {
+      if (request.method === 'POST' && feedbackMatch[2] === '/replies') {
         let input: Record<string, unknown>
         try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
         if (!input || typeof input !== 'object' || !validText(input.content, 1000)) return json({ code: 'VALIDATION_ERROR' }, 400)
