@@ -31,7 +31,7 @@ describe('room automation event projection', () => {
     expect(renderToStaticMarkup(createElement(DicePanel, { ...props, automation: normalizeRoomAutomation(), reactionMode: false }))).not.toContain('反应掷骰 · 已开启')
   })
   it('renders the three preset positions and the section-wide switch', () => {
-    const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, betaRoom: true, ready: true, onChange: () => undefined, onClose: () => undefined }))
+    const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
     const manual = render(normalizeRoomAutomation())
     expect(manual).toContain('所有规则自动化均默认关闭，可随时单独启停。')
     expect(manual).toContain('aria-label="自动化预设" aria-valuetext="完全手动"')
@@ -76,7 +76,7 @@ describe('room automation event projection', () => {
     expect(full).not.toHaveProperty('enemyEnabled')
     expect(full?.enemyTokenStatus).not.toHaveProperty('visibleToPlayers')
 
-    const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, betaRoom: true, ready: true, onChange: () => undefined, onClose: () => undefined }))
+    const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
     const baseOff = render(normalizeRoomAutomation({ enabled: false, mapEnabled: true, enemyEnabled: true }))
     expect(baseOff).toContain('00 / 基础桌面模块')
     expect(baseOff).toContain('aria-checked="true" aria-label="启用地图"')
@@ -151,10 +151,10 @@ describe('room automation event projection', () => {
     const deleted = applyRoomEvent(resolved, { type: 'character.deleted', requestId: 'delete', seq: 3, name: character.name, generation: character.generation })
     expect(deleted.characterBindings).toEqual({})
   })
-  it('hides beta controls in ordinary rooms', () => {
+  it('shows base module and action editor controls in all rooms', () => {
     const markup = renderToStaticMarkup(createElement(AutomationDialog, { automation: normalizeRoomAutomation(), ready: true, onChange: () => undefined, onClose: () => undefined }))
-    expect(markup).not.toContain('00 / 基础桌面模块')
-    expect(markup).not.toContain('03 / 行动编辑器')
+    expect(markup).toContain('00 / 基础桌面模块')
+    expect(markup).toContain('03 / 行动编辑器')
     expect(markup).toContain('01 / 主界面与二元骰')
   })
 })

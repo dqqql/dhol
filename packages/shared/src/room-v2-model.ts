@@ -4,10 +4,6 @@ import type { ActionScript, ActorStatus } from './action-dsl'
 import type { CharacterAttribute } from './character-panel'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
-export const ACTION_EDITOR_BETA_INVITE_CODE = 'BDG666'
-export function isActionEditorBetaRoom(inviteCode?: string | null): boolean {
-  return (inviteCode ?? '').trim().toUpperCase() === ACTION_EDITOR_BETA_INVITE_CODE
-}
 export type TrackResource = 'hp' | 'stress' | 'armor' | 'gold'
 export interface CharacterIndicator { id: string; name: string; value: number }
 export interface CharacterResources {

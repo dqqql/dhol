@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
-import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation, isActionEditorBetaRoom } from '../room-v2-model'
+import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
 
 describe('v2 protocol', () => {
-  it('recognizes only the BDG666 beta invite code', () => {
-    expect(isActionEditorBetaRoom(' bdg666 ')).toBe(true)
-    expect(isActionEditorBetaRoom('ABC123')).toBe(false)
-    expect(isActionEditorBetaRoom(null)).toBe(false)
-  })
   it('accepts only valid GM target identifiers', () => {
     const base = { protocolVersion: 2, requestId: 'gm-transfer', type: 'room.setGm' }
     expect(parseMutationCommand({ ...base, targetPlayerId: 'player-2' })).toMatchObject({ type: 'room.setGm', targetPlayerId: 'player-2' })

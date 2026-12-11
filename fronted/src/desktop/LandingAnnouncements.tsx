@@ -33,7 +33,7 @@ export default function LandingAnnouncements() {
         </summary>
         <div className="landing-announcement__content">
           {item.body.split(/\n\s*\n/).filter(Boolean).map((block, blockIndex) => {
-            const lines = block.split('\n')
+            const lines = block.split('\n').map(line => line.trimStart())
             return lines.every(line => line.startsWith('- '))
               ? <ul key={blockIndex}>{lines.map((line, lineIndex) => <li key={lineIndex}>{inlineText(line.slice(2))}</li>)}</ul>
               : <p key={blockIndex} className={blockIndex === 0 ? 'landing-announcement__intro' : undefined}>{inlineText(block)}</p>

@@ -858,14 +858,18 @@ describe('Room V2 workerd integration', () => {
     const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
     expect((await stub.fetch(new Request('https://room-v2.internal/internal/v2/delete', { method: 'DELETE', headers: { Authorization: `Bearer ${gmToken}` } }))).status).toBe(200)
   })
-  it('keeps ordinary rooms on the released modules and rejects action writes', async () => {
+  it('allows module switches and action writes in ordinary rooms', async () => {
     const { stub } = await createRoom('WRKBET')
     await runInDurableObject(stub, async (_, state) => {
       const db = new RoomV2Storage(state.storage)
       const commands = new RoomV2Commands(db, () => undefined)
       const change = await commands.mutate('player-a', '甲', parseMutationCommand({ type: 'room.updateAutomation', protocolVersion: 2, requestId: 'gate', patch: { enabled: true, actionEditor: true, mapEnabled: false, enemyEnabled: false } }))
-      expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { actionEditor: false, mapEnabled: true, enemyEnabled: true } })
-      await expect(commands.mutate('player-a', '甲', parseMutationCommand({ type: 'status.remove', protocolVersion: 2, requestId: 'blocked', actorKey: 'pc:Hero', statusId: 'burning' }))).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+      expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { actionEditor: true, mapEnabled: false, enemyEnabled: false } })
+      expect(db.snapshot('player-a', [])?.room.automation).toMatchObject({ actionEditor: true, mapEnabled: false, enemyEnabled: false })
+      await commands.mutate('player-a', '甲', parseMutationCommand({ type: 'status.apply', protocolVersion: 2, requestId: 'open-apply', status: { id: 'st-open', actorKey: 'enemy:e1', statusId: 'burning', label: '燃烧', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' } }))
+      expect(db.snapshot('player-a', [])?.room.statuses?.map(s => s.id)).toEqual(['st-open'])
+      await commands.mutate('player-a', '甲', parseMutationCommand({ type: 'status.remove', protocolVersion: 2, requestId: 'open-remove', actorKey: 'enemy:e1', statusId: 'burning' }))
+      expect(db.snapshot('player-a', [])?.room.statuses).toEqual([])
     })
   })
 

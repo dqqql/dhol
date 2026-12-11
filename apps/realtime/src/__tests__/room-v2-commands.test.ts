@@ -37,12 +37,13 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
 }
 
 describe('Room V2 command commits', () => {
-  it('gates action mutations and module switches outside BDG666', async () => {
+  it('allows action mutations and module switches in any room', async () => {
     const room = fixture(undefined, 'gm', undefined, 'ABC123')
     room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
-    await expect(room.commands.mutate('gm', '主持人', { type: 'character.saveActions', protocolVersion: 2, requestId: 'blocked', name: '阿岚', generation: 1, actions: [] })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const saved = await room.commands.mutate('gm', '主持人', { type: 'character.saveActions', protocolVersion: 2, requestId: 'open-room-save', name: '阿岚', generation: 1, actions: [] })
+    expect(saved.event).toMatchObject({ type: 'character.actionsChanged', name: '阿岚', actions: [] })
     const change = await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'switch', patch: { enabled: true, actionEditor: true, mapEnabled: false, enemyEnabled: false } })
-    expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, actionEditor: false, mapEnabled: true, enemyEnabled: true } })
+    expect(change.event).toMatchObject({ type: 'room.automationChanged', automation: { enabled: true, actionEditor: true, mapEnabled: false, enemyEnabled: false } })
   })
   it('restricts status edits and unbound action saves to their owners or GM', async () => {
     const room = fixture()

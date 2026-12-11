@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { normalizeRoomAutomation, isActionEditorBetaRoom, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -197,7 +197,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   }, [damagePrompt, room?.characters])
   const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
-  const betaRoom = isActionEditorBetaRoom(room?.inviteCode)
   const submit = (command: Parameters<RoomSync['submit']>[0]) => { try { sync.submit(command) } catch { /* status explains the failure */ } }
 
   useEffect(() => {
@@ -965,7 +964,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
             isGm={isGm}
             memberNames={memberNames}
             onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
-            actionEditorEnabled={betaRoom && automation.enabled && automation.actionEditor}
+            actionEditorEnabled={automation.enabled && automation.actionEditor}
             characterActions={room.characterActions}
             statuses={room.statuses}
             onApplyStatus={(status: Omit<ActorStatus, 'createdAt'>) => submit({ type: 'status.apply', status })}
@@ -1043,7 +1042,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       pending={sync.pending()}
       connected={ready}
       onClose={() => setMapOpen(false)}
-      automation={betaRoom ? automation : { ...automation, actionEditor: false }}
+      automation={automation}
       isGm={isGm}
       myBoundCharacterName={myBoundCharacterName}
       enemyHand={enemyHand}
@@ -1093,7 +1092,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         }}
       />
     )}
-    {actionEditorName && room && betaRoom && (() => {
+    {actionEditorName && room && (() => {
       const targetChar = room.characters.find(c => c.name === actionEditorName)
       if (!targetChar) return null
       return (
@@ -1154,7 +1153,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
-    {automationOpen && <AutomationDialog automation={automation} betaRoom={betaRoom} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
+    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">

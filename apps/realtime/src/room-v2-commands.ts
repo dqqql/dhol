@@ -1,4 +1,4 @@
-import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, isActionEditorBetaRoom, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -34,7 +34,7 @@ type MetaRow = NonNullable<ReturnType<CommandStorage['metaRow']>>
 function loadCommandContext(metaRow: MetaRow) {
   const roomMeta = JSON.parse(metaRow.room_json) as StoredMeta
   return {
-    metaRow, roomMeta, gmId: effectiveGmId(roomMeta), beta: isActionEditorBetaRoom(roomMeta.inviteCode),
+    metaRow, roomMeta, gmId: effectiveGmId(roomMeta),
     automation: normalizeRoomAutomation(metaRow.automation_json ? JSON.parse(metaRow.automation_json) : null),
     bindings: metaRow.character_bindings_json ? JSON.parse(metaRow.character_bindings_json) as Record<string, string> : {},
     xCardActive: undefined as boolean | undefined,
@@ -206,8 +206,7 @@ export class RoomV2Commands {
 
   private applyCommand(actor: string, nickname: string, command: MutationCommand, seq: number, context: CommandContext): { event: RoomEvent | null; write: () => void } {
     const requestId = command.requestId
-    const { metaRow, roomMeta, gmId, beta, bindings, automation } = context
-    if (!beta && ['character.saveActions', 'status.apply', 'status.remove', 'action.sendInteraction', 'action.resolveInteraction'].includes(command.type)) throw new CommandFailure('INVALID_COMMAND', '行动编辑器仅在灰度房间开放')
+    const { metaRow, roomMeta, gmId, bindings, automation } = context
     if (command.type === 'room.appendLog') {
       const entry = { id: crypto.randomUUID(), text: command.text, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname, ...(command.tag ? { tag: command.tag } : {}) }
       return { event: { type: 'room.logAppended', requestId, seq, entry }, write: () => this.db.saveRoomLog(seq, entry) }
@@ -370,7 +369,7 @@ export class RoomV2Commands {
     }
     if (command.type === 'room.updateAutomation') {
       if (actor !== gmId) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可修改自动化设置')
-      const next = mergeRoomAutomation(automation, beta ? command.patch : { ...command.patch, actionEditor: false, autoEnemyDamage: false, mapEnabled: true, enemyEnabled: true })
+      const next = mergeRoomAutomation(automation, command.patch)
       if (JSON.stringify(automation) === JSON.stringify(next)) return { event: null, write: () => undefined }
       return { event: { type: 'room.automationChanged', requestId, seq, automation: next }, write: () => { context.automation = next } }
     }
