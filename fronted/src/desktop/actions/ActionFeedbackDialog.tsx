@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useModalDialog } from '../components/useModalDialog'
 import { apiBase } from '../desktop-api'
 import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUS_LABELS, type FeedbackItem } from './feedback-types'
 import './action-feedback.css'
 
 export default function ActionFeedbackDialog({ onClose, authorName, roomCode }: { onClose: () => void; authorName: string; roomCode: string }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModalDialog()
   const [closing, setClosing] = useState(false)
   const [items, setItems] = useState<FeedbackItem[]>([])
   const [status, setStatus] = useState('')
@@ -14,7 +15,6 @@ export default function ActionFeedbackDialog({ onClose, authorName, roomCode }: 
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
-  useEffect(() => { const node = dialog.current; if (node && !node.open) node.showModal(); return () => { if (node?.open) node.close() } }, [])
   useEffect(() => { if (!closing) return; const timer = setTimeout(onClose, 160); return () => clearTimeout(timer) }, [closing, onClose])
   useEffect(() => {
     let live = true

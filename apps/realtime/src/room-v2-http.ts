@@ -1,3 +1,4 @@
+import { corsFor } from './http-cors'
 import { normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateActionPackJson, validateActorStatus, validateCharacterDelivery, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomV2Model } from '@dhgc/shared/desktop'
 import { roomV2RateLimited } from './character-ingest'
 import { signRoomV2Session } from './room-v2-session'
@@ -18,22 +19,6 @@ function response(body: unknown, status = 200): Response { return Response.json(
 function stub(env: RoomV2Env, inviteCode: string): DurableObjectStub { return env.ROOMS_V2.getByName(inviteCode) }
 function internal(path: string, init?: RequestInit): Request { return new Request(`https://room-v2.internal${path}`, init) }
 function text(value: unknown, max: number): string { return typeof value === 'string' ? value.trim().slice(0, max) : '' }
-function originAllowed(request: Request, env: RoomV2Env): boolean {
-  const origin = request.headers.get('origin')
-  return !origin || !env.ALLOWED_ORIGIN || origin === env.ALLOWED_ORIGIN
-}
-
-function cors(request: Request, env: RoomV2Env, result: Response): Response {
-  const origin = request.headers.get('origin')
-  if (!origin || (env.ALLOWED_ORIGIN && origin !== env.ALLOWED_ORIGIN)) return result
-  const headers = new Headers(result.headers)
-  headers.set('Access-Control-Allow-Origin', origin)
-  headers.set('Vary', 'Origin')
-  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key, X-Room-Owner-Key')
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
-  return new Response(result.body, { status: result.status, headers })
-}
-
 async function sessionResponse(request: Request, env: RoomV2Env, room: RoomV2Model, player: { id: string; nickname: string }, ownerKey?: string): Promise<Response> {
   const token = await signRoomV2Session(env.SESSION_SECRET, {
     roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname,
@@ -141,16 +126,18 @@ async function restore(request: Request, env: RoomV2Env): Promise<Response> {
 export async function routeRoomV2(request: Request, env: RoomV2Env): Promise<Response | null> {
   const url = new URL(request.url)
   if (!url.pathname.startsWith('/api/v2/rooms')) return null
-  if (!originAllowed(request, env)) return response({ code: 'ORIGIN_NOT_ALLOWED' }, 403)
-  if (request.method === 'OPTIONS') return cors(request, env, new Response(null, { status: 204 }))
-  if (request.method !== 'GET' && request.method !== 'POST' && request.method !== 'DELETE') return cors(request, env, response({ code: 'METHOD_NOT_ALLOWED' }, 405))
+  const origin = request.headers.get('Origin')
+  if (origin && env.ALLOWED_ORIGIN && origin !== env.ALLOWED_ORIGIN) return response({ code: 'ORIGIN_NOT_ALLOWED' }, 403)
+  const cors = corsFor(origin, 'GET, POST, DELETE, OPTIONS', 'Content-Type, Authorization, Idempotency-Key, X-Room-Owner-Key')
+  if (request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
+  if (request.method !== 'GET' && request.method !== 'POST' && request.method !== 'DELETE') return cors(response({ code: 'METHOD_NOT_ALLOWED' }, 405))
   let result: Response
   if (url.pathname === '/api/v2/rooms' && request.method === 'POST') result = await create(request, env)
   else if (url.pathname === '/api/v2/rooms/join' && request.method === 'POST') result = await join(request, env)
   else if (url.pathname === '/api/v2/rooms/restore' && request.method === 'POST') result = await restore(request, env)
   else {
     const match = url.pathname.match(/^\/api\/v2\/rooms\/([A-Z0-9]{6})(\/.*)?$/i)
-    if (!match) return cors(request, env, response({ code: 'NOT_FOUND' }, 404))
+    if (!match) return cors(response({ code: 'NOT_FOUND' }, 404))
     const inviteCode = match[1].toUpperCase()
     const tail = match[2] ?? ''
     const token = url.searchParams.get('token')
@@ -165,5 +152,5 @@ export async function routeRoomV2(request: Request, env: RoomV2Env): Promise<Res
     else if (tail.startsWith('/characters/') && request.method === 'GET') result = await stub(env, inviteCode).fetch(internal(`/internal/v2${tail}?${url.searchParams.toString()}`, { headers }))
     else result = response({ code: 'NOT_FOUND' }, 404)
   }
-  return cors(request, env, result)
+  return cors(result)
 }

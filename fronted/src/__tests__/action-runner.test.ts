@@ -26,6 +26,28 @@ describe('action runner', () => {
     expect(commands).toContainEqual(expect.objectContaining({ type: 'dice.roll', payload: expect.objectContaining({ modifier_mode: 'advantage', advantage_count: 2, modifier: 7 }) }))
     expect(commands).toContainEqual(expect.objectContaining({ type: 'room.batch', commands: expect.arrayContaining([expect.objectContaining({ type: 'character.adjustHope', delta: -1 })]) }))
   })
+  it('uses the server result without rolling locally when live events are available', async () => {
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{
+      kind: 'roll_action_check' as const, id: 'roll', trait: 'agility' as const, advantage: 'normal' as const, difficulty: 10,
+    }] }
+    const request = { mode: 'dual' as const, modifier_mode: 'normal' as const, repeat: 1, modifier: 2, dice: [] }
+    const roll = vi.fn(() => 3)
+    const waitForEvent = vi.fn(async () => ({
+      type: 'dice.rolled' as const, requestId: 'live-roll', seq: 2,
+      roll: {
+        id: 'roll', created_at: new Date().toISOString(), actor_player_id: 'player', actor_name: 'Hero',
+        normalized_formula: '2d12+2', request, mode: request.mode, modifier_mode: request.modifier_mode,
+        results: [{ total: 15, critical: false, outcome: 'hope' as const, primary_rolls: [9, 4], terms: [] }],
+      },
+    }))
+    const result = await runActionScript({
+      mode: 'live', script, actor: { kind: 'character', name: 'Hero' }, room: room(), roll,
+      sync: { submit: () => 'live-roll', waitForEvent: waitForEvent as never },
+    })
+    expect(roll).not.toHaveBeenCalled()
+    expect(waitForEvent).toHaveBeenCalledOnce()
+    expect(result.trace[0]).toMatchObject({ total: 15, outcome: 'hit' })
+  })
   it('finishes a choice branch after map target confirmation, roll, and damage', async () => {
     const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice' as const, id: 'choice', title: '冰刺', skippable: true, options: [{ id: 'throw', label: '作为武器投射攻击', blocks: [
       { kind: 'select_targets' as const, id: 'pick', mode: 'single' as const, faction: 'enemy' as const, range: 'far' as const },
@@ -65,7 +87,8 @@ describe('action runner', () => {
     expect(cancelledRoll).not.toHaveBeenCalled()
   })
   it.each([
-    ['d8+2', 6], ['d10 物理', 4], ['1d6+1 (phy)', 5], ['', 4], ['无法解析', 4],
+    ['d8+2', 6], ['d10 物理', 4], ['1d6+1 (phy)', 5], ['敏捷：1d8＋2 物理', 6],
+    ['灵巧：d6 + 1d4 － 1（魔法）', 7], ['4', 4], ['0d8+3', 3], ['', 4], ['无法解析', 4],
   ])('uses weapon damage formula %s or falls back to the block', async (weapon, expected) => {
     const state = room()
     state.characters[0].primaryWeaponDamage = weapon

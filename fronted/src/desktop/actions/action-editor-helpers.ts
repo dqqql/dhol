@@ -154,10 +154,10 @@ export function actionRangeRadius(range: ActionRange): number {
 }
 
 export function matchesMapTokenFaction(
-  token: MapToken,
-  faction: 'enemy' | 'ally' | 'any'
+  token: { binding?: { kind: 'character' | 'enemy' } | null },
+  faction: 'enemy' | 'ally' | 'any' | 'all'
 ): boolean {
-  if (faction === 'any') return true
+  if (faction === 'any' || faction === 'all') return true
   if (faction === 'ally') return token.binding?.kind === 'character'
   return token.binding?.kind !== 'character'
 }
@@ -785,21 +785,6 @@ export function extractDryRunPreviewConfig(action: ActionScript | null): DryRunP
   }
 }
 
-export function dryRunPreviewConfigKey(action: ActionScript | null): string {
-  const cfg = extractDryRunPreviewConfig(action)
-  return cfg ? JSON.stringify(cfg) : ''
-}
-
-export function parseDryRunPreviewConfigKey(key: string): DryRunPreviewConfig | null {
-  return key ? (JSON.parse(key) as DryRunPreviewConfig) : null
-}
-
-function matchesSimFaction(token: SimToken, faction: 'enemy' | 'ally' | 'any' | 'all'): boolean {
-  if (faction === 'any' || faction === 'all') return true
-  if (faction === 'enemy') return token.role === 'enemy'
-  return token.role === 'ally' || token.role === 'caster'
-}
-
 export function computeDryRunPreview(
   actionOrConfig: ActionScript | DryRunPreviewConfig | null,
   tokens: SimToken[],
@@ -826,7 +811,7 @@ export function computeDryRunPreview(
     const moveArea = config.moveAreaBlock
     if (moveArea) {
       const radius = actionRangeRadius(moveArea.range)
-      const inRange = tokens.filter(t => t.id !== caster.id && tokenTouchesRange(caster, radius, t) && matchesSimFaction(t, moveArea.faction ?? 'all'))
+      const inRange = tokens.filter(t => t.id !== caster.id && tokenTouchesRange(caster, radius, t) && matchesMapTokenFaction(t, moveArea.faction ?? 'all'))
       return {
         selectedTokenIds: new Set(inRange.map(t => t.id)),
         castRing: { cx: caster.x + 0.5, cy: caster.y + 0.5, radius, color: SIM_RANGE_COLORS[moveArea.range] },
@@ -873,7 +858,7 @@ export function computeDryRunPreview(
 
   if (selectBlock.mode === 'multi') {
     const maxCount = selectBlock.maxCount ?? 3
-    const candidates = tokens.filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
+    const candidates = tokens.filter(t => t.id !== caster.id && matchesMapTokenFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
     const ordered = primary && candidates.some(t => t.id === primary.id)
       ? [primary, ...candidates.filter(t => t.id !== primary.id)]
       : candidates
@@ -888,7 +873,7 @@ export function computeDryRunPreview(
 
   if (selectBlock.mode === 'area_around_self') {
     const resolved = tokens
-      .filter(t => t.id !== caster.id && matchesSimFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
+      .filter(t => t.id !== caster.id && matchesMapTokenFaction(t, selectBlock.faction) && tokenTouchesRange(caster, castRadius, t))
       .slice(0, resolveMaxCount(selectBlock.maxCount ?? 12))
     return {
       selectedTokenIds: new Set(resolved.map(t => t.id)),

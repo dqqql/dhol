@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RoomV2Commands, CommandFailure, type CommandStorage } from '../room-v2-commands'
 import { roomActionText } from '../room-v2-log'
 import type { CombatDamagePrompt, RoomEvent } from '@dhgc/shared/desktop'
@@ -23,8 +23,7 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
     transaction: callback => { if (failNext) { failNext = false; throw new Error('disk failed') } return callback() },
     advance: (next, nextFear, _xCard, automation) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation) },
     saveReceipt: (actor, requestId, hash, receiptSeq, result) => { receipts.set(`${actor}:${requestId}`, { payload_hash: hash, seq: receiptSeq, result_json: JSON.stringify(result) }) },
-    saveResources: () => undefined, saveCharacter: () => undefined, deleteCharacter: name => { const next = { ...bindings }; delete next[name]; bindings = next },
-    characterBindings: () => bindings,
+    saveResources: () => undefined, saveCharacter: () => undefined, deleteCharacter: () => undefined,
     saveCharacterBindings: next => { bindings = next },
     damagePrompt: id => prompts.get(id) ?? null,
     saveDamagePrompt: prompt => { prompts.set(prompt.id, { prompt, resolved: false }) },
@@ -249,6 +248,20 @@ describe('Room V2 command commits', () => {
     expect(reset.event?.log?.text).toContain('重置倒计时【援军】0/4')
     const deleted = await batch('clock-delete-batch', [{ type: 'clock.delete', id: 'clock-batch' }])
     expect(deleted.event?.log?.text).toContain('已删除倒计时【援军】')
+  })
+  it('reads batch metadata once and applies each fear and automation change in order', async () => {
+    const room = fixture()
+    const readMeta = vi.spyOn(room.db, 'metaRow')
+    await room.commands.mutate('gm', 'GM', {
+      type: 'room.batch', protocolVersion: 2, requestId: 'metadata-batch', commands: [
+        { type: 'room.adjustFear', delta: 1 }, { type: 'room.adjustFear', delta: 1 },
+        { type: 'room.updateAutomation', patch: { enabled: true } },
+        { type: 'room.updateAutomation', patch: { actionEditor: true } },
+      ],
+    })
+    expect(readMeta).toHaveBeenCalledTimes(1)
+    expect(room.state().fear).toBe(5)
+    expect(JSON.parse(room.state().automation_json!)).toMatchObject({ enabled: true, actionEditor: true })
   })
   it('syncs six character indicators and compacts the row when a counter reaches zero', async () => {
     const room = fixture()

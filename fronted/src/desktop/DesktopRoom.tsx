@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { normalizeRoomAutomation, isActionEditorBetaRoom, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type TrackResource } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, isActionEditorBetaRoom, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -23,7 +23,7 @@ import CombatDamageModal from './combat/CombatDamageModal'
 import ActionEditorDialog from './actions/ActionEditorDialog'
 import ActionChoiceModal from './actions/ActionChoiceModal'
 import ReactionRollModal from './actions/ReactionRollModal'
-import { formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, type ActionTarget, type ResourceUndoEntry } from './actions/action-runner'
+import { formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -33,7 +33,7 @@ import {
   saveEnemyLibrary,
 } from './combat/enemy-storage'
 import type { AttackRollAdvantage, CombatToastData, EnemyHandCard, EnemyTemplate, LightAbsorbFlight } from './combat/enemy-types'
-import { clearRoomBrowserState, loadLegacyCountdowns } from './room-browser-state'
+import { clearRoomBrowserState } from './room-browser-state'
 import { clearRoomOwnerKey, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomHistoryItem, saveRoomOwnerKey } from './room-history'
 import './components/character-panel/character-panel.css'
 import './combat/combat.css'
@@ -49,8 +49,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
 
   const lifecycle = useRef(0)
   const dicePanelRef = useRef<HTMLElement>(null)
-  const quickRollSequence = useRef(0)
-  const legacyClocksQueued = useRef(false)
   const ownerRecoveryAttempt = useRef<string | null>(null)
   const [diceTab, setDiceTab] = useState<DicePanelTab>('dual')
   const [reactionMode, setReactionMode] = useState(false)
@@ -69,7 +67,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const [mapOpen, setMapOpen] = useState(false)
   const [enemyLibrary, setEnemyLibrary] = useState<EnemyTemplate[]>(() => loadEnemyLibrary(localStorage))
   const [enemyHand, setEnemyHand] = useState<EnemyHandCard[]>(() => loadEnemyHand(localStorage, session.roomId))
-  const lastEnemyTokenStatus = useRef(new Map<string, string>())
+  const lastEnemyTokenStatus = useRef(new Map<string, MapToken['enemyStatus'] | null>())
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null)
   const [selectedTargetKey, setSelectedTargetKey] = useState<string | null>(null)
   const [attackAdvantage, setAttackAdvantage] = useState<AttackRollAdvantage>('normal')
@@ -138,7 +136,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     lifecycle.current = epoch
     sync.start()
     return () => {
-      quickRollSequence.current += 1
       queueMicrotask(() => { if (lifecycle.current === epoch) sync.destroy() })
     }
   }, [sync])
@@ -200,52 +197,32 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   }, [damagePrompt, room?.characters])
   const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
-  // The Pages frontend can deploy before the realtime Worker. Older snapshots
-  // have no clocks field, so keep the room usable until the Worker is updated.
-  const clocksSupported = Array.isArray(room?.clocks)
+  const betaRoom = isActionEditorBetaRoom(room?.inviteCode)
   const submit = (command: Parameters<RoomSync['submit']>[0]) => { try { sync.submit(command) } catch { /* status explains the failure */ } }
 
   useEffect(() => {
     if (!ready || !isGm || !room?.map || !automation.mapEnabled || !automation.enemyEnabled) return
+    const sameStatus = (a: MapToken['enemyStatus'] | null | undefined, b: MapToken['enemyStatus'] | null | undefined) =>
+      (a ?? null) === (b ?? null) || (Boolean(a && b) && a!.hpMarked === b!.hpMarked && a!.hpMax === b!.hpMax && a!.stressMarked === b!.stressMarked && a!.stressMax === b!.stressMax)
     for (const token of room.map.tokens) {
       if (token.binding?.kind !== 'enemy') continue
       const enemyId = token.binding.enemyId
       const card = enemyHand.find(item => item.instanceId === enemyId)
       if (!card) continue
-      const observed = JSON.stringify(token.enemyStatus ?? null)
+      const observed = token.enemyStatus ?? null
       const previous = lastEnemyTokenStatus.current.get(token.id)
       lastEnemyTokenStatus.current.set(token.id, observed)
-      if (previous !== undefined && previous !== observed && token.enemyStatus) {
+      if (previous !== undefined && !sameStatus(previous, observed) && token.enemyStatus) {
         const { hpMarked, stressMarked } = token.enemyStatus
         setEnemyHand(current => current.map(item => item.instanceId === enemyId && (item.hpMarked !== hpMarked || item.stressMarked !== stressMarked) ? { ...item, hpMarked, stressMarked } : item))
         continue
       }
       const enemyStatus = { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax }
-      if (token.enemyStatus?.hpMarked !== card.hpMarked || token.enemyStatus?.hpMax !== card.hpMax || token.enemyStatus?.stressMarked !== card.stressMarked || token.enemyStatus?.stressMax !== card.stressMax) {
+      if (!sameStatus(token.enemyStatus, enemyStatus)) {
         try { sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus } }) } catch { /* sync state reports the error */ }
       }
     }
-  }, [ready, isGm, room?.map, enemyHand, automation.enabled, automation.mapEnabled, automation.enemyEnabled, automation.enemyTokenStatus.enabled, automation.enemyTokenStatus.visibleToPlayers, sync])
-
-  useEffect(() => {
-    if (!ready || !room || !clocksSupported || legacyClocksQueued.current) return
-    const legacy = loadLegacyCountdowns(localStorage, session.roomId)
-    if (!legacy.length) return
-    try {
-      let count = room.clocks.length
-      const knownIds = new Set(room.clocks.map(clock => clock.id))
-      for (const clock of legacy) {
-        if (knownIds.has(clock.id) || count >= 20) continue
-        sync.submit({ type: 'clock.create', id: clock.id, name: clock.name.trim(), max: clock.max, value: clock.value })
-        count++
-        knownIds.add(clock.id)
-      }
-      if (legacy.every(clock => knownIds.has(clock.id))) {
-        legacyClocksQueued.current = true
-        localStorage.removeItem(`dhol-countdowns-${session.roomId}`)
-      }
-    } catch { /* outbox retains queued operations; retry any remaining clocks on reconnect */ }
-  }, [ready, room, clocksSupported, session.roomId, sync])
+  }, [ready, isGm, room?.map, enemyHand, automation.mapEnabled, automation.enemyEnabled, sync])
 
   useEffect(() => {
     if (room && ui.page >= pageCount(room.characters.length)) sync.ui.setPage(pageCount(room.characters.length) - 1)
@@ -308,15 +285,12 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     submit({ type: 'xcard.set', active })
   }
 
-  async function quickRollStat(character: CharacterSummary, statName: string, statVal: string) {
+  function quickRollStat(character: CharacterSummary, statName: string, statVal: string) {
     const modifier = Number(statVal)
     if (!ready || !Number.isFinite(modifier)) return
 
-    const sequence = ++quickRollSequence.current
     setDiceTab('dual')
-    await scrollToDicePanel(dicePanelRef.current)
-    if (sequence !== quickRollSequence.current || sync.getState().connection !== 'ready') return
-
+    dicePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     submit({ type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [], source_character_name: character.name, ...(automation.enabled && automation.reactionRollToggle && reactionMode ? { reaction: true } : {}) } })
     addRoomLog(`${character.name} 掷${statName}（${modifier >= 0 ? '+' : ''}${modifier}）`)
   }
@@ -560,45 +534,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     }
   }
 
-  function waitForServerDiceRecord(requestId: string, prevIds: Set<string>): Promise<DiceRollRecord> {
-    return new Promise((resolve, reject) => {
-      let settled = false
-      const cleanup = () => {
-        unsubscribe()
-        window.clearTimeout(timeoutId)
-      }
-      const check = () => {
-        if (settled) return
-        const currentState = sync.getState()
-        if (currentState.connection !== 'ready' || !currentState.room) {
-          settled = true
-          cleanup()
-          reject(new Error('连接状态异常，掷骰已中断'))
-          return
-        }
-        const stillPending = sync.pending().some(entry => entry.command.requestId === requestId)
-        if (!stillPending) {
-          const added = [...currentState.room.dice]
-            .reverse()
-            .find(record => !prevIds.has(record.id) && record.actor_player_id === session.playerId)
-          if (added) {
-            settled = true
-            cleanup()
-            resolve(added)
-          }
-        }
-      }
-      const unsubscribe = sync.subscribe(check)
-      const timeoutId = window.setTimeout(() => {
-        if (settled) return
-        settled = true
-        cleanup()
-        reject(new Error('等待服务器返回掷骰结果超时'))
-      }, 10000)
-      check()
-    })
-  }
-
   function showToast(toast: CombatToastData) {
     setCombatToast(toast)
     scheduleCombatTimer(() => {
@@ -622,7 +557,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     setDiceTab('standard')
 
     try {
-      const prevHitIds = new Set((sync.getState().room?.dice ?? []).map(item => item.id))
       const hitRequestId = sync.submit({
         type: 'dice.roll',
         payload: {
@@ -634,7 +568,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         },
       })
 
-      const hitRecord = await waitForServerDiceRecord(hitRequestId, prevHitIds)
+      const { roll: hitRecord } = await sync.waitForEvent(
+        (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === hitRequestId,
+        { requestId: hitRequestId, timeoutMs: 10_000, timeoutMessage: '等待服务器返回掷骰结果超时' },
+      )
       const hitResult = hitRecord.results[0]
       const hitTotal = hitResult?.total ?? 0
       const naturalD20 = hitResult?.kept_primary ?? hitResult?.primary_rolls[0]
@@ -671,7 +608,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         damageTotal = parsedDamage.value
         damageDetail = `固定伤害 ${damageTotal}`
       } else {
-        const prevDmgIds = new Set((sync.getState().room?.dice ?? []).map(item => item.id))
         const dmgRequestId = sync.submit({
           type: 'dice.roll',
           payload: {
@@ -682,7 +618,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
             dice: parsedDamage.dice,
           },
         })
-        const dmgRecord = await waitForServerDiceRecord(dmgRequestId, prevDmgIds)
+        const { roll: dmgRecord } = await sync.waitForEvent(
+          (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === dmgRequestId,
+          { requestId: dmgRequestId, timeoutMs: 10_000, timeoutMessage: '等待服务器返回掷骰结果超时' },
+        )
         const dmgResult = dmgRecord.results[0]
         damageTotal = dmgResult?.total ?? 0
         const termsText = (dmgResult?.terms ?? []).map(t => `${t.notation}[${t.rolls.join(',')}]`).join(' + ')
@@ -769,30 +708,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargetTokens: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) {
     const currentRoom = sync.getState().room
     if (!currentRoom || !ready) return
-    const resolveTargets = (tokens: MapToken[]): ActionTarget[] => tokens.map(token => {
-      const binding = token.binding
-      if (binding?.kind === 'character') {
-        const c = currentRoom.characters.find(item => item.name === binding.characterName)
-        return {
-          name: c?.name ?? token.name,
-          actor: { kind: 'character', name: c?.name ?? binding.characterName, generation: c?.generation, tokenId: token.id },
-          defense: Number(c?.evasion) || 12,
-          thresholdMajor: Number(c?.minorThreshold) || 7,
-          thresholdSevere: Number(c?.majorThreshold) || 14,
-        }
-      }
-      if (binding?.kind === 'enemy') {
-        const e = enemyHand.find(item => item.instanceId === binding.enemyId)
-        return {
-          name: e?.name ?? binding.enemyName,
-          actor: { kind: 'enemy', instanceId: binding.enemyId, enemyName: e?.name ?? binding.enemyName, tokenId: token.id },
-          defense: e?.difficulty ?? 12,
-          thresholdMajor: e?.majorThreshold ?? 7,
-          thresholdSevere: e?.severeThreshold ?? 14,
-        }
-      }
-      return { name: token.name, actor: { kind: 'enemy', instanceId: `unbound:${token.id}`, enemyName: token.name, tokenId: token.id }, defense: 12, thresholdMajor: 7, thresholdSevere: 14 }
-    })
+    const resolveTargets = (tokens: MapToken[]) => tokens.map(token => tokenToActionTarget(token, currentRoom.characters, enemyHand))
     const targets = resolveTargets(targetTokens)
 
     const choose = (title: string, options: Array<{ id: string; label: string }>) =>
@@ -800,25 +716,20 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         setActionChoice({ title, options, resolve, reject })
       })
 
-    const awaitInteraction = (interactionId: string) =>
-      new Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>(resolve => {
-        setAwaitingInteractionId(interactionId)
-        let settled = false
-        const finish = (res: { outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }) => {
-          if (settled) return
-          settled = true
-          stop()
-          window.clearTimeout(timer)
-          setAwaitingInteractionId(curr => (curr === interactionId ? null : curr))
-          resolve(res)
-        }
-        const stop = sync.subscribeEvent(event => {
-          if (event.type === 'action.interactionResolved' && event.interactionId === interactionId) {
-            finish({ outcome: event.outcome, rollTotal: event.rollTotal })
-          }
-        })
-        const timer = window.setTimeout(() => finish({ outcome: 'ignore' }), 20_000)
-      })
+    const awaitInteraction = async (interactionId: string): Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }> => {
+      setAwaitingInteractionId(interactionId)
+      try {
+        const event = await sync.waitForEvent(
+          (item): item is Extract<RoomEvent, { type: 'action.interactionResolved' }> => item.type === 'action.interactionResolved' && item.interactionId === interactionId,
+          { timeoutMs: 20_000 },
+        )
+        return { outcome: event.outcome, rollTotal: event.rollTotal }
+      } catch {
+        return { outcome: 'ignore' }
+      } finally {
+        setAwaitingInteractionId(curr => (curr === interactionId ? null : curr))
+      }
+    }
 
     try {
       const result = await runActionScript({
@@ -870,7 +781,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   async function handleReactionRoll(prompt: ActionInteractionPrompt) {
     const targetChar = room?.characters.find(c => c.name === prompt.targetCharacterName)
     const modifier = Number(targetChar?.attributes[prompt.trait]) || 0
-    const prevIds = new Set((sync.getState().room?.dice ?? []).map(item => item.id))
     const reqId = sync.submit({
       type: 'dice.roll',
       payload: {
@@ -884,7 +794,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       },
     })
     try {
-      const record = await waitForServerDiceRecord(reqId, prevIds)
+      const { roll: record } = await sync.waitForEvent(
+        (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === reqId,
+        { requestId: reqId, timeoutMs: 10_000, timeoutMessage: '等待服务器返回掷骰结果超时' },
+      )
       const total = record.results[0]?.total ?? 0
       const outcome = total >= prompt.difficulty ? 'success' : 'fail'
       submit({ type: 'action.resolveInteraction', interactionId: prompt.id, outcome, rollTotal: total })
@@ -1018,14 +931,13 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
                 }
               />
               <CountdownTracker
-                clocks={clocksSupported ? room.clocks : []}
-                ready={ready && clocksSupported}
+                clocks={room.clocks}
+                ready={ready}
                 onCreate={(name, max) => submit({ type: 'clock.create', id: crypto.randomUUID(), name, max })}
                 onAdjust={(id, delta) => submit({ type: 'clock.adjust', id, delta })}
                 onReset={id => submit({ type: 'clock.reset', id })}
                 onDelete={id => submit({ type: 'clock.delete', id })}
               />
-              {!clocksSupported && <p role="status">房间服务尚未更新，倒计时暂不可用。</p>}
             </div>
           </section>
 
@@ -1053,7 +965,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
             isGm={isGm}
             memberNames={memberNames}
             onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
-            actionEditorEnabled={isActionEditorBetaRoom(room.inviteCode) && automation.enabled && automation.actionEditor}
+            actionEditorEnabled={betaRoom && automation.enabled && automation.actionEditor}
             characterActions={room.characterActions}
             statuses={room.statuses}
             onApplyStatus={(status: Omit<ActorStatus, 'createdAt'>) => submit({ type: 'status.apply', status })}
@@ -1131,7 +1043,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       pending={sync.pending()}
       connected={ready}
       onClose={() => setMapOpen(false)}
-      automation={isActionEditorBetaRoom(room.inviteCode) ? automation : { ...automation, actionEditor: false }}
+      automation={betaRoom ? automation : { ...automation, actionEditor: false }}
       isGm={isGm}
       myBoundCharacterName={myBoundCharacterName}
       enemyHand={enemyHand}
@@ -1181,7 +1093,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         }}
       />
     )}
-    {actionEditorName && room && isActionEditorBetaRoom(room.inviteCode) && (() => {
+    {actionEditorName && room && betaRoom && (() => {
       const targetChar = room.characters.find(c => c.name === actionEditorName)
       if (!targetChar) return null
       return (
@@ -1192,21 +1104,13 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
           room={room}
           authorName={session.nickname}
           ready={ready}
-          onSave={actions => new Promise<void>((resolve, reject) => {
-            let requestId: string
-            try { requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions }) }
-            catch (error) { reject(error); return }
-            let stopped = false
-            const finish = (error?: Error) => { if (stopped) return; stopped = true; clearTimeout(timer); unsubscribe(); if (error) reject(error); else resolve() }
-            const inspect = () => {
-              const confirmed = sync.getConfirmed()?.characterActions?.[targetChar.name]
-              if (JSON.stringify(confirmed) === JSON.stringify(actions)) { finish(); return }
-              if (!sync.pending().some(entry => entry.command.requestId === requestId)) finish(new Error(sync.getState().reason ?? '服务端未保存行动，请重试'))
-            }
-            const unsubscribe = sync.subscribe(inspect)
-            const timer = setTimeout(() => finish(new Error('等待服务端确认超时，请重试')), 20000)
-            inspect()
-          })}
+          onSave={async actions => {
+            const requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })
+            await sync.waitForEvent(
+              event => event.type === 'character.actionsChanged' && event.requestId === requestId,
+              { requestId, timeoutMs: 20_000, timeoutMessage: '等待服务端确认超时，请重试' },
+            )
+          }}
           onClose={() => setActionEditorName(null)}
         />
       )
@@ -1250,7 +1154,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
-    {automationOpen && <AutomationDialog automation={automation} betaRoom={isActionEditorBetaRoom(room?.inviteCode)} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
+    {automationOpen && <AutomationDialog automation={automation} betaRoom={betaRoom} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">
@@ -1274,36 +1178,4 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
       </div>
     )}
   </main>
-}
-
-function scrollToDicePanel(panel: HTMLElement | null): Promise<void> {
-  if (!panel) return Promise.resolve()
-
-  panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
-
-  return new Promise(resolve => {
-    const startedAt = performance.now()
-    let previousTop = panel.getBoundingClientRect().top
-    let stableFrames = 0
-    let frame = 0
-
-    const finish = () => {
-      cancelAnimationFrame(frame)
-      resolve()
-    }
-
-    const checkPosition = (now: number) => {
-      const top = panel.getBoundingClientRect().top
-      stableFrames = Math.abs(top - previousTop) < 1 ? stableFrames + 1 : 0
-      previousTop = top
-
-      if ((now - startedAt >= 120 && stableFrames >= 3) || now - startedAt >= 1200) {
-        finish()
-        return
-      }
-      frame = requestAnimationFrame(checkPosition)
-    }
-
-    frame = requestAnimationFrame(checkPosition)
-  })
 }

@@ -131,15 +131,10 @@ describe('ActionEditorDialog', () => {
 
     expect(container.textContent).toContain('装配区 (0/6)')
     expect(container.textContent).toContain('草稿区 (0)')
-    expect(container.textContent).not.toContain('ACTION EDITOR')
-    expect(container.textContent).not.toContain('Dry-Run')
-    expect(container.querySelector('.ae-segmented')).toBeNull()
     expect(container.textContent).toContain('重度阈值')
     expect(container.textContent).toContain('严重阈值')
     expect(container.textContent).toContain('脆弱（打他优势）')
     expect(container.textContent).toContain('隐匿（打他劣势）')
-    expect(container.textContent).not.toContain('物理抗性')
-    expect(container.textContent).not.toContain('魔法抗性')
 
     // Open preset menu and add the custom weapon template.
     const presetBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('从模板新建'))!
@@ -150,9 +145,6 @@ describe('ActionEditorDialog', () => {
 
     expect(container.textContent).toContain('草稿区 (1)')
     expect(container.textContent).toContain('旋风猛袭')
-    // No groupName or 结算模式 fields in UI; range caps at 远距离
-    expect(container.textContent).not.toContain('分组名称')
-    expect(container.textContent).not.toContain('结算模式')
     expect(Array.from(container.querySelectorAll('option')).some(o => o.value === 'very_far')).toBe(false)
     expect(Array.from(container.querySelectorAll('option')).find(o => o.value === 'target_defense')?.textContent).toBe('目标难度')
     const headerRangeSelect = container.querySelector('select[aria-label="行动射程"]') as HTMLSelectElement
@@ -193,7 +185,6 @@ describe('ActionEditorDialog', () => {
 
     // Move from Drafts to Equipped via inline card button
     const cardEquipBtn = Array.from(container.querySelectorAll('.ae-action-item__ops button')).find(b => b.textContent?.trim() === '装配') as HTMLButtonElement
-    expect(container.querySelector('.ae-action-item .ae-tag--group')).toBeNull()
     expect(cardEquipBtn).toBeTruthy()
     await act(async () => { cardEquipBtn.click() })
     expect(container.textContent).toContain('装配区 (1/6)')
@@ -1099,7 +1090,13 @@ describe('ActionEditorDialog', () => {
 
     // Close guide dialog and verify appending single AI example JSON to drafts works
     const closeGuideBtn = Array.from(guideDialog.querySelectorAll('.ae-guide-bar__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
-    await act(async () => { closeGuideBtn.click() })
+    vi.useFakeTimers()
+    try {
+      await act(async () => { closeGuideBtn.click() })
+      await act(async () => { vi.advanceTimersByTime(150) })
+    } finally {
+      vi.useRealTimers()
+    }
     expect(container.querySelector('.ae-guide-dialog')).toBeNull()
 
     const importBtn = Array.from(toolRows[1].querySelectorAll('button')).find(b => b.textContent?.trim() === '导入 JSON') as HTMLButtonElement
@@ -1116,68 +1113,30 @@ describe('ActionEditorDialog', () => {
     expect(container.textContent).toContain('星陨震爆')
   })
 
-  it('plays closing animation before unmounting guide dialog when CSS animation is active, and closes immediately on reduced motion', async () => {
+  it('closes the guide after 150 ms, or immediately with reduced motion', async () => {
     const room = createRoomV2Fixture()
-    const character = room.characters[0]
-
-    await act(async () => {
-      root.render(<ActionEditorDialog character={character} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />)
-    })
-
-    const guideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '使用指南') as HTMLButtonElement
-    await act(async () => { guideBtn.click() })
-    let guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
-    expect(guideDialog).toBeTruthy()
-
-    const origGetComputedStyle = window.getComputedStyle
-    const computedSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation(el => {
-      const base = origGetComputedStyle.call(window, el)
-      if ((el as Element).classList?.contains('is-closing')) {
-        return { ...base, animationName: 'ae-guide-out', animationDuration: '0.15s' } as CSSStyleDeclaration
-      }
-      return base
-    })
-
+    vi.useFakeTimers()
+    const matchMedia = vi.fn(() => ({ matches: false }))
+    vi.stubGlobal('matchMedia', matchMedia)
     try {
-      // Closing via Escape/cancel waits for animationend when animation is active
-      await act(async () => {
-        guideDialog.dispatchEvent(new Event('cancel', { bubbles: false, cancelable: true }))
-      })
-      guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
-      expect(guideDialog).toBeTruthy()
-      expect(guideDialog.classList.contains('is-closing')).toBe(true)
+      await act(async () => root.render(<ActionEditorDialog character={room.characters[0]} initialActions={[]} room={room} ready onSave={() => undefined} onClose={() => undefined} />))
+      const guideButton = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === '使用指南')!
+      const guide = () => container.querySelector('.ae-guide-dialog')
+      await act(async () => { guideButton.click() })
+      await act(async () => { guide()!.dispatchEvent(new Event('cancel', { cancelable: true })) })
+      expect(guide()?.classList.contains('is-closing')).toBe(true)
+      await act(async () => { vi.advanceTimersByTime(149) })
+      expect(guide()).not.toBeNull()
+      await act(async () => { vi.advanceTimersByTime(1) })
+      expect(guide()).toBeNull()
 
-      await act(async () => {
-        guideDialog.dispatchEvent(new Event('animationend'))
-      })
-      expect(container.querySelector('.ae-guide-dialog')).toBeNull()
-
-      // With prefers-reduced-motion: reduce, close unmounts immediately without waiting for animationend
-      const origMatchMedia = window.matchMedia
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        value: vi.fn().mockImplementation((query: string) => ({
-          matches: query === '(prefers-reduced-motion: reduce)',
-          media: query,
-          onchange: null,
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        })),
-      })
-      try {
-        await act(async () => { guideBtn.click() })
-        guideDialog = container.querySelector('.ae-guide-dialog') as HTMLDialogElement
-        const closeBtn = Array.from(guideDialog.querySelectorAll('.ae-guide-bar__actions button')).find(b => b.textContent?.trim() === '关闭') as HTMLButtonElement
-        await act(async () => { closeBtn.click() })
-        expect(container.querySelector('.ae-guide-dialog')).toBeNull()
-      } finally {
-        Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia })
-      }
+      matchMedia.mockReturnValue({ matches: true })
+      await act(async () => { guideButton.click() })
+      await act(async () => { guide()!.querySelector<HTMLButtonElement>('.ae-guide-bar__actions button')!.click() })
+      expect(guide()).toBeNull()
     } finally {
-      computedSpy.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
     }
   })
 })

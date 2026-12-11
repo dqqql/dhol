@@ -8,7 +8,6 @@ export const FEEDBACK_STATUSES: FeedbackStatus[] = ['pending', 'in_progress', 'd
 
 type RoomReport = { inviteCode: string; roomId: string; name: string; createdAt: string; memberCount: number; onlineCount: number; characterCount: number; memberDelta?: number; deleted?: boolean }
 type FeedbackRow = { id: string; category: FeedbackCategory; title: string; content: string; author_name: string; room_code: string | null; status: FeedbackStatus; created_at: string; updated_at: string }
-type ReplyRow = { id: string; feedback_id: string; author_label: string; content: string; created_at: string }
 
 const json = (value: unknown, status = 200) => Response.json(value, { status })
 const validText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= max && value.length <= max
@@ -26,14 +25,22 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
     `)
   }
 
-  private list(status?: string | null, category?: string | null, privateView = false) {
-    const rows = this.ctx.storage.sql.exec<FeedbackRow>('SELECT * FROM feedback_items ORDER BY created_at DESC').toArray()
-    return rows.filter(row => (!status || row.status === status) && (!category || row.category === category)).map(row => {
-      const replies = this.ctx.storage.sql.exec<ReplyRow>('SELECT * FROM feedback_replies WHERE feedback_id = ? ORDER BY created_at, id', row.id).toArray()
-        .map(reply => ({ id: reply.id, authorLabel: reply.author_label, content: reply.content, createdAt: reply.created_at }))
-      return { id: row.id, category: row.category, title: row.title, content: row.content, authorName: row.author_name,
-        ...(privateView ? { roomCode: row.room_code } : {}), status: row.status, createdAt: row.created_at, updatedAt: row.updated_at, replies }
-    })
+  private list(status: string | null, category: string | null, privateView: boolean) {
+    const sql = this.ctx.storage.sql
+    const rows = sql.exec<FeedbackRow>(`
+      SELECT * FROM feedback_items WHERE status = COALESCE(?, status) AND category = COALESCE(?, category)
+      ORDER BY created_at DESC
+    `, status || null, category || null).toArray()
+    if (!rows.length) return []
+    const replies = new Map(sql.exec<{ feedback_id: string; replies: string }>(`
+      SELECT feedback_id, json_group_array(json_object('id', id, 'authorLabel', author_label, 'content', content, 'createdAt', created_at) ORDER BY created_at, id) AS replies
+      FROM feedback_replies WHERE feedback_id IN (SELECT value FROM json_each(?)) GROUP BY feedback_id
+    `, JSON.stringify(rows.map(row => row.id))).toArray().map(row => [row.feedback_id, JSON.parse(row.replies)]))
+    return rows.map(row => ({
+      id: row.id, category: row.category, title: row.title, content: row.content, authorName: row.author_name,
+      ...(privateView ? { roomCode: row.room_code } : {}), status: row.status, createdAt: row.created_at, updatedAt: row.updated_at,
+      replies: replies.get(row.id) ?? [],
+    }))
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -74,9 +81,16 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
       return json({ id, status: 'pending' }, 201)
     }
     if (path === '/internal/admin-hub/overview' && request.method === 'GET') {
-      const rooms = this.ctx.storage.sql.exec<{ member_count: number; online_count: number; deleted_at: string | null }>('SELECT member_count, online_count, deleted_at FROM admin_rooms').toArray()
-      const feedback = this.ctx.storage.sql.exec<{ status: FeedbackStatus }>('SELECT status FROM feedback_items').toArray()
-      return json({ totalRooms: rooms.length, activeRooms: rooms.filter(room => !room.deleted_at).length, totalOnlineUsers: rooms.filter(room => !room.deleted_at).reduce((sum, room) => sum + room.online_count, 0), totalMembers: rooms.reduce((sum, room) => sum + room.member_count, 0), totalFeedback: feedback.length, pendingFeedback: feedback.filter(item => item.status === 'pending').length, inProgressFeedback: feedback.filter(item => item.status === 'in_progress').length, doneFeedback: feedback.filter(item => item.status === 'done').length, rejectedFeedback: feedback.filter(item => item.status === 'rejected').length })
+      return json(this.ctx.storage.sql.exec(`
+        WITH rooms AS (SELECT COUNT(*) AS totalRooms, COUNT(*) FILTER (WHERE deleted_at IS NULL) AS activeRooms,
+          COALESCE(SUM(online_count) FILTER (WHERE deleted_at IS NULL), 0) AS totalOnlineUsers,
+          COALESCE(SUM(member_count), 0) AS totalMembers FROM admin_rooms),
+        feedback AS (SELECT COUNT(*) AS totalFeedback, COUNT(*) FILTER (WHERE status = 'pending') AS pendingFeedback,
+          COUNT(*) FILTER (WHERE status = 'in_progress') AS inProgressFeedback,
+          COUNT(*) FILTER (WHERE status = 'done') AS doneFeedback,
+          COUNT(*) FILTER (WHERE status = 'rejected') AS rejectedFeedback FROM feedback_items)
+        SELECT * FROM rooms CROSS JOIN feedback
+      `).one())
     }
     if (path === '/internal/admin-hub/rooms' && request.method === 'GET') {
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 80)

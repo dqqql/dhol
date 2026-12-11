@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot, type RoomSynced } from '@dhgc/shared/desktop'
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
-import { verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
+import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
 import { effectiveGmId, RoomV2Storage, type StoredMeta } from './room-v2-storage'
 import type { AdminHubDurableObject } from './admin-hub'
@@ -13,19 +13,35 @@ export interface RoomV2Env {
   SESSION_SECRET: string
   ALLOWED_ORIGIN?: string
   CHARACTER_INGEST_ORIGINS?: string
-  ROOM_BENCHMARK_TIMING?: string
 }
 
 function json(body: unknown, status = 200): Response { return Response.json(body, { status }) }
 
+function eventForPlayers(event: RoomEvent): RoomEvent {
+  if (event.type === 'room.batched') {
+    const events = event.events.map(eventForPlayers)
+    return events.some((item, index) => item !== event.events[index]) ? { ...event, events } : event
+  }
+  if ((event.type === 'status.changed' || event.type === 'dice.rolled' || event.type === 'character.resourcesChanged') &&
+    event.statuses?.some(status => status.visibility === 'gm_only')) {
+    return { ...event, statuses: event.statuses.filter(status => status.visibility !== 'gm_only') }
+  }
+  return event
+}
+
 export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   private readonly db: RoomV2Storage
   private readonly commands: RoomV2Commands
+  private adminReport?: { state: string; pending: Promise<void> }
 
   constructor(ctx: DurableObjectState, env: RoomV2Env) {
     super(ctx, env)
     this.db = new RoomV2Storage(ctx.storage)
-    this.commands = new RoomV2Commands(this.db, event => { this.broadcast(event); if (event.type === 'character.replaced' || event.type === 'character.deleted') this.reportAdminHub() }, {
+    this.commands = new RoomV2Commands(this.db, event => {
+      this.broadcast(event)
+      if (event.type === 'character.deleted' ||
+        event.type === 'room.batched' && event.events.some(item => item.type === 'character.deleted')) this.reportAdminHub()
+    }, {
       onlineMembers: () => this.onlineMembers(),
       onRollMetric: metric => console.log(JSON.stringify({ type: 'room_v2_roll_metric', ...metric })),
       onMapMetric: metric => console.log(JSON.stringify({ type: 'room_v2_map_metric', ...metric })),
@@ -36,18 +52,28 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     ctx.blockConcurrencyWhile(async () => { this.db.initialize() })
   }
 
-  private reportAdminHub(memberDelta = 0, deleted = false, roomMeta?: StoredMeta, excludeOnline?: WebSocket): void {
+  private reportAdminHub(memberDelta = 0, deleted = false, roomMeta?: StoredMeta, excludeOnline?: WebSocket): Promise<void> | undefined {
     const binding = this.env.ADMIN_HUB
     if (!binding) return
-    const task = Promise.resolve().then(async () => {
+    const task = Promise.resolve().then(() => {
       const meta = roomMeta ?? this.db.meta()
       if (!meta) return
       const characterCount = deleted ? 0 : this.ctx.storage.sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM panel_v2_characters').one().count
       const report = { inviteCode: meta.inviteCode, roomId: meta.roomId, name: meta.name, createdAt: meta.createdAt,
-        memberCount: meta.players.length, memberDelta, onlineCount: deleted ? 0 : this.onlineMembers(excludeOnline).size, characterCount, deleted }
-      await binding.get(binding.idFromName('global')).fetch(new Request('https://admin.internal/internal/admin-hub/report', { method: 'POST', body: JSON.stringify(report) }))
+        memberCount: meta.players.length, onlineCount: deleted ? 0 : this.onlineMembers(excludeOnline).size, characterCount, deleted }
+      const state = JSON.stringify(report)
+      if (!memberDelta && this.adminReport?.state === state) return this.adminReport.pending
+      const pending = (this.adminReport?.pending ?? Promise.resolve()).then(async () => {
+        const result = await binding.getByName('global').fetch(new Request('https://admin.internal/internal/admin-hub/report', {
+          method: 'POST', body: memberDelta ? JSON.stringify({ ...report, memberDelta }) : state,
+        }))
+        if (!result.ok) throw new Error('Admin room report rejected')
+      }).catch(() => { if (this.adminReport?.pending === pending) this.adminReport = undefined })
+      this.adminReport = { state, pending }
+      return pending
     }).catch(() => undefined)
     try { this.ctx.waitUntil(task) } catch { /* admin reporting cannot interrupt room operations */ }
+    return task
   }
 
   private onlineMembers(exclude?: WebSocket): Map<string, string> {
@@ -60,9 +86,9 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     return online
   }
 
-  private members(exclude?: WebSocket): NonNullable<ReturnType<RoomV2Storage['snapshot']>>['room']['members'] {
+  private members(exclude?: WebSocket): NonNullable<ReturnType<RoomV2Storage['snapshot']>>['room']['members'] | null {
     const meta = this.db.meta()
-    if (!meta) return []
+    if (!meta) return null
     const online = this.onlineMembers(exclude)
     const gmId = effectiveGmId(meta)
     const creator = meta.players[0]
@@ -72,9 +98,9 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     return members
   }
 
-  private snapshot(actor: string, pendingRequestIds: string[], includeMap = true): ReturnType<RoomV2Storage['snapshot']> {
-    const data = this.db.snapshot(actor, pendingRequestIds, undefined, includeMap)
-    if (data) data.room.members = this.members()
+  private snapshot(actor: string, pendingRequestIds: string[]): ReturnType<RoomV2Storage['snapshot']> {
+    const data = this.db.snapshot(actor, pendingRequestIds)
+    if (data) data.room.members = this.members() ?? []
     return data
   }
 
@@ -88,6 +114,18 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     const access = this.db.sessionAccess(session.playerId)
     if (!access || session.roomId !== access.roomId || session.inviteCode !== access.inviteCode) return null
     return session
+  }
+
+  private async deleteRoom(meta: StoredMeta, waitForReport = false): Promise<Response> {
+    try {
+      await this.ctx.storage.deleteAlarm()
+      await this.ctx.storage.deleteAll()
+    } catch { return json({ code: 'PERSISTENCE_FAILED' }, 503) }
+    this.db.resetAfterDelete()
+    for (const socket of this.ctx.getWebSockets()) socket.close(1008, 'Room deleted')
+    const report = this.reportAdminHub(0, true, meta)
+    if (waitForReport) await report
+    return json({ ok: true })
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -120,14 +158,9 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       return json({ room: this.snapshot('', [])!.room, player })
     }
     if (url.pathname === '/internal/v2/admin-delete' && request.method === 'DELETE') {
-      if (!this.env.ADMIN_SECRET || request.headers.get('X-Admin-Secret') !== this.env.ADMIN_SECRET) return json({ code: 'UNAUTHORIZED' }, 401)
+      if (!this.env.ADMIN_SECRET || !await secretMatches(request.headers.get('X-Admin-Secret') ?? '', this.env.ADMIN_SECRET)) return json({ code: 'UNAUTHORIZED' }, 401)
       const meta = this.db.meta()
-      if (!meta) return json({ code: 'ROOM_NOT_FOUND' }, 404)
-      try { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll() } catch { return json({ code: 'PERSISTENCE_FAILED' }, 503) }
-      this.db.resetAfterDelete()
-      for (const socket of this.ctx.getWebSockets()) socket.close(1008, 'Room deleted')
-      this.reportAdminHub(0, true, meta)
-      return json({ ok: true, roomId: meta.roomId })
+      return meta ? this.deleteRoom(meta, true) : json({ code: 'ROOM_NOT_FOUND' }, 404)
     }
     if (url.pathname === '/internal/v2/replace' && request.method === 'POST') {
       const meta = this.db.meta()
@@ -135,6 +168,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       const input = await request.json() as { requestId: string; sheet: CharacterSheetJson }
       try {
         const result = await this.commands.replace('delivery', input.requestId, input.sheet)
+        if (result.action === 'created' && !result.duplicate) this.reportAdminHub()
         return json({ ok: true, action: result.action, name: input.sheet.name.trim(), generation: result.ack.seq, seq: result.ack.seq })
       } catch (error) {
         if (error instanceof CommandFailure && error.code === 'ROOM_EXPIRED') return json({ code: 'ROOM_EXPIRED' }, 410)
@@ -153,16 +187,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         ownerKeyAuthorized = Boolean(/^[a-f0-9]{64}$/.test(ownerKey) && meta.players[0]?.nickname === session.nickname && await roomOwnerKeyHash(ownerKey) === meta.ownerKeyHash)
       }
       if (session.playerId !== effectiveGmId(meta) && !ownerKeyAuthorized) return json({ code: 'ROOM_DELETE_FORBIDDEN' }, 403)
-      try {
-        await this.ctx.storage.deleteAlarm()
-        await this.ctx.storage.deleteAll()
-      } catch {
-        return json({ code: 'PERSISTENCE_FAILED' }, 503)
-      }
-      this.db.resetAfterDelete()
-      for (const socket of this.ctx.getWebSockets()) socket.close(1008, 'Room deleted')
-      this.reportAdminHub(0, true, meta)
-      return json({ ok: true })
+      return this.deleteRoom(meta)
     }
     if (url.pathname === '/internal/v2/ws' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const pair = new WebSocketPair()
@@ -198,37 +223,26 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   private broadcast(event: RoomEvent): void {
-    const filterEvent = (item: RoomEvent, gm: boolean): RoomEvent => {
-      if (gm) return item
-      if (item.type === 'status.changed') return { ...item, statuses: item.statuses.filter(status => status.visibility !== 'gm_only') }
-      if (item.type === 'dice.rolled' || item.type === 'character.resourcesChanged') return { ...item, ...(item.statuses ? { statuses: item.statuses.filter(status => status.visibility !== 'gm_only') } : {}) }
-      if (item.type === 'room.batched') return { ...item, events: item.events.map(inner => filterEvent(inner, gm)) }
-      return item
-    }
-    const mapEvent = event.type.startsWith('map.')
-    let legacyMessage: string | undefined
-    for (const socket of this.ctx.getWebSockets()) {
+    const sockets = this.ctx.getWebSockets()
+    const publicEvent = sockets.length ? eventForPlayers(event) : event
+    const meta = publicEvent !== event ? this.db.meta() : null
+    const gmId = meta && effectiveGmId(meta)
+    let gmJson: string | undefined
+    let playerJson: string | undefined
+    for (const socket of sockets) {
       try {
-        if (mapEvent && !(socket.deserializeAttachment() as (RoomV2Session & { mapEvents?: true }) | null)?.mapEvents) {
-          // Older tabs can advance their sequence with a snapshot instead of an unknown event.
-          legacyMessage ??= JSON.stringify({ type: 'room.snapshot', protocolVersion: 2, ...this.snapshot('', [], false) })
-          socket.send(legacyMessage)
-        } else {
-          const session = socket.deserializeAttachment() as RoomV2Session | null
-          const meta = this.db.meta()
-          socket.send(JSON.stringify(filterEvent(event, Boolean(meta && session?.playerId === effectiveGmId(meta)))))
-        }
+        const session = gmId ? socket.deserializeAttachment() as RoomV2Session | null : null
+        if (publicEvent === event || session?.playerId === gmId) socket.send(gmJson ??= JSON.stringify(event))
+        else socket.send(playerJson ??= JSON.stringify(publicEvent))
       } catch { /* closed socket */ }
     }
     if (event.type === 'room.gmChanged' || event.type === 'room.batched' && event.events.some(inner => inner.type === 'room.gmChanged')) this.broadcastPresence()
   }
 
   private broadcastPresence(excludeRecipient?: WebSocket, excludeOnline?: WebSocket): void {
-    if (!this.db.meta()) return
-    const message = JSON.stringify({
-      type: 'room.presence', protocolVersion: 2,
-      members: this.members(excludeOnline),
-    })
+    const members = this.members(excludeOnline)
+    if (!members) return
+    const message = JSON.stringify({ type: 'room.presence', protocolVersion: 2, members })
     for (const socket of this.ctx.getWebSockets()) {
       if (socket === excludeRecipient) continue
       try { socket.send(message) } catch { /* closed socket */ }
@@ -238,35 +252,34 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     if (data === 'ping') { socket.send('pong'); return }
     const receivedAtMs = performance.now()
-    const session = socket.deserializeAttachment() as (RoomV2Session & { mapEvents?: true }) | null
+    const session = socket.deserializeAttachment() as RoomV2Session | null
     if (!session || session.exp <= Date.now() / 1000) { socket.close(1008, 'Session expired'); return }
     const access = this.db.sessionAccess(session.playerId)
     if (!access || session.roomId !== access.roomId || session.inviteCode !== access.inviteCode) { socket.close(1008, 'Session expired'); return }
     const messageLength = typeof data === 'string' ? utf8Bytes(data) : data.byteLength
-    if (messageLength > MAP_OVERLAY_MESSAGE_BYTES) {
-      this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '消息超过大小限制' })
-      return
-    }
     let input: unknown
-    try { input = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)) }
+    try {
+      if (messageLength <= MAP_OVERLAY_MESSAGE_BYTES) input = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data))
+    }
     catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '无效 JSON' }); return }
     const type = typeof input === 'object' && input !== null && 'type' in input ? input.type : undefined
-    const isOverlay = type === 'map.overlay.set'
-    const maxMessageBytes = isOverlay
+    const requestId = typeof input === 'object' && input !== null && 'requestId' in input && typeof input.requestId === 'string' && /^[\w-]{1,128}$/.test(input.requestId) ? input.requestId : ''
+    const isMap = typeof type === 'string' && type.startsWith('map.')
+    const maxMessageBytes = type === 'map.overlay.set'
       ? MAP_OVERLAY_MESSAGE_BYTES
-      : type === 'character.saveActions'
+      : isMap ? MAP_MESSAGE_BYTES : type === 'character.saveActions'
         ? Math.max(64 * 1024, MAX_ACTION_PACK_BYTES + 4 * 1024)
         : 64 * 1024
     if (messageLength > maxMessageBytes) {
-      this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '消息超过大小限制' })
+      const mapLimit = isMap && messageLength <= 64 * 1024
+      this.send(socket, { type: 'operation.error', requestId: mapLimit ? requestId : '', code: 'INVALID_COMMAND', message: mapLimit ? '地图消息超过大小限制' : '消息超过大小限制' })
       return
     }
     if (type === 'room.sync') {
       try {
         const sync = parseSyncRequest(input)
-        if (sync.mapEvents && !session.mapEvents) socket.serializeAttachment({ ...session, mapEvents: true })
         const metaRow = this.db.metaRow()
-        if (metaRow && sync.mapEvents === true && sync.afterSeq > 0 && metaRow.seq === sync.afterSeq) {
+        if (metaRow && sync.afterSeq > 0 && metaRow.seq === sync.afterSeq) {
           const ackedRequestIds = this.db.receipts(session.playerId, sync.pendingRequestIds)
             .filter(receipt => receipt.seq <= metaRow.seq)
             .map(receipt => receipt.requestId)
@@ -279,18 +292,10 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '同步请求无效' }) }
       return
     }
-    const requestId = typeof input === 'object' && input !== null && 'requestId' in input && typeof input.requestId === 'string' && /^[\w-]{1,128}$/.test(input.requestId) ? input.requestId : ''
     try {
-      const isMap = typeof type === 'string' && type.startsWith('map.')
-      const requestBytes = isMap ? (typeof data === 'string' ? utf8Bytes(data) : data.byteLength) : undefined
-      if (requestBytes !== undefined && requestBytes > (isOverlay ? MAP_OVERLAY_MESSAGE_BYTES : MAP_MESSAGE_BYTES)) {
-        throw new CommandFailure('INVALID_COMMAND', '地图消息超过大小限制')
-      }
       const command = parseMutationCommand(input)
-      let queueMs: number | undefined
-      const onMetric = this.env.ROOM_BENCHMARK_TIMING === 'true' ? (metric: { queueMs: number }) => { queueMs = metric.queueMs } : undefined
-      const result = await this.commands.mutate(session.playerId, session.nickname, command, { receivedAtMs, requestBytes, onMetric })
-      this.send(socket, queueMs === undefined ? result.ack : { ...result.ack, queueMs })
+      const result = await this.commands.mutate(session.playerId, session.nickname, command, { receivedAtMs, requestBytes: isMap ? messageLength : undefined })
+      this.send(socket, result.ack)
     } catch (error) {
       const code: MutationError['code'] = error instanceof CommandFailure ? error.code : 'INVALID_COMMAND'
       this.send(socket, { type: 'operation.error', requestId, code, message: error instanceof Error ? error.message : '命令无效' })

@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import ReadOnlyCharacterSheet from '../desktop/components/character-panel/ReadOnlyCharacterSheet'
-import { safeImageSource } from '../desktop/components/character-panel/sheet-utils'
 
 describe('read-only character sheet', () => {
   it('renders long card text as escaped read-only content and current resources', () => {
@@ -16,10 +15,6 @@ describe('read-only character sheet', () => {
     expect(html).not.toContain('<pre')
     expect(html).not.toContain('<input')
     expect(html).not.toContain('contenteditable')
-  })
-  it('rejects executable image schemes', () => {
-    expect(safeImageSource('javascript:alert(1)')).toBeNull()
-    expect(safeImageSource('https://example.com/a.png')).toBe('https://example.com/a.png')
   })
   it('shows the saved chest mark and count from room resources', () => {
     const gold = Array(21).fill(false)

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { useTimedModalDialog } from '../components/useModalDialog'
 import { ACTION_TRAIT_ZH, type ActionInteractionPrompt } from '@dhgc/shared/desktop'
 
 export default function ReactionRollModal({
@@ -14,46 +15,8 @@ export default function ReactionRollModal({
   onRoll: () => Promise<void>
   onIgnore: () => void
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  const ignoreRef = useRef(onIgnore)
-  const expiredRef = useRef(false)
-  const [remaining, setRemaining] = useState(20)
+  const { dialogRef, remaining } = useTimedModalDialog(prompt.createdAt, mapOpen, onIgnore)
   const [busy, setBusy] = useState(false)
-
-  useEffect(() => { ignoreRef.current = onIgnore }, [onIgnore])
-
-  useEffect(() => {
-    const node = dialogRef.current
-    if (!node || typeof node.showModal !== 'function') return
-    if (!node.open) node.showModal()
-    return () => { if (node.open) node.close() }
-  }, [])
-
-  useEffect(() => {
-    if (!mapOpen) return
-    const frame = requestAnimationFrame(() => {
-      const node = dialogRef.current
-      if (!node || typeof node.showModal !== 'function') return
-      if (node.open) node.close()
-      if (!node.open) node.showModal()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [mapOpen])
-
-  useEffect(() => {
-    const deadline = Date.parse(prompt.createdAt) + 20_000
-    const tick = () => {
-      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
-      setRemaining(seconds)
-      if (seconds === 0 && !expiredRef.current) {
-        expiredRef.current = true
-        ignoreRef.current()
-      }
-    }
-    tick()
-    const timer = window.setInterval(tick, 1000)
-    return () => window.clearInterval(timer)
-  }, [prompt.id, prompt.createdAt])
 
   return (
     <dialog

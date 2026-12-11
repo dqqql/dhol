@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import worker from '../index'
-import stageEightWorker from '../room-v2-stage8-worker'
 import type { Env } from '../index'
 
 function retirementEnv(): Env {
@@ -37,14 +36,6 @@ describe('legacy room retirement', () => {
     const response = await worker.fetch(new Request('https://room.test/api/room'), retirementEnv())
     expect(response.status).toBe(404)
     await expect(response.json()).resolves.toEqual({ code: 'NOT_FOUND' })
-  })
-
-  it('keeps the isolated worker entry on the same retirement boundary', async () => {
-    const response = await stageEightWorker.fetch(new Request('https://room.test/api/rooms/ABC123/ws', {
-      headers: { Upgrade: 'websocket' },
-    }), retirementEnv())
-    expect(response.status).toBe(410)
-    await expect(response.json()).resolves.toMatchObject({ code: 'LEGACY_ROOMS_RETIRED' })
   })
 
   it('returns a Room V2 miss without falling back to legacy storage', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import daggerheart from './fixtures/daggerheart-sheet.json'
 import rhodes from './fixtures/rhodes-sheet.json'
-import { characterNameKey, displayedResourceMax, professionFromSheet, replaceCharacter, resourcesFromSheet, summaryFromSheet, type CharacterSheetJson } from '../character-panel'
+import { characterNameKey, displayedResourceMax, professionFromSheet, resourcesFromSheet, summaryFromSheet, type CharacterSheetJson } from '../character-panel'
 import { parseCharacterDelivery } from '../room-v2-validation'
 
 const dagger = daggerheart as CharacterSheetJson
@@ -26,20 +26,6 @@ describe('JSON delivery', () => {
     expect(received).toEqual(sheet)
     expect(resourcesFromSheet(received)).toEqual({ hope: sheet.hope, hopeMax: sheet.hopeMax, hp: sheet.hp, stress: sheet.stress, armor: sheet.armorBoxes, gold: Array(21).fill(false) })
     expect(summaryFromSheet(received, resourcesFromSheet(received), 3, 0).attributes.agility).toBeTruthy()
-  })
-  it('replaces all data and resources while preserving position', () => {
-    const first = replaceCharacter([], 'room-a', dagger, 2)
-    const modified = { ...dagger, name: ' 阿岚 ', hope: 1, stress: dagger.stress.map(() => false), primaryWeaponName: undefined, primaryWeaponDamage: undefined }
-    const replaced = replaceCharacter(first, 'room-a', modified, 8)
-    expect(replaced).toHaveLength(1)
-    expect(replaced[0].position).toBe(0)
-    expect(replaced[0].resources.hope).toBe(1)
-    expect(replaced[0].resources.stress.every(mark => !mark)).toBe(true)
-    expect(replaced[0].sheet).not.toHaveProperty('primaryWeaponName')
-    expect(replaced[0].sheet).not.toHaveProperty('primaryWeaponDamage')
-    expect(replaceCharacter(replaced, 'room-a', island, 9)).toHaveLength(2)
-    expect(replaceCharacter(replaced, 'room-b', dagger, 2)).toHaveLength(2)
-    expect(replaceCharacter([{ ...replaced[0], position: 3 }], 'room-a', island, 9)[1].position).toBe(4)
   })
   it('uses displayed maxima rather than padded track array lengths', () => {
     const sheet = { ...dagger, hp: Array(18).fill(false), hpMax: 7, stress: Array(18).fill(false), stressMax: 7, armorBoxes: Array(12).fill(false), armorMax: 2 }
@@ -84,11 +70,11 @@ describe('JSON delivery', () => {
     const edited = { ...dagger, name: '阿岚', hp: Array(18).fill(false), stress: Array(18).fill(false),
       minorThreshold: '9', minorThresholdManualModifier: '8', characterBackground: '发送前编辑的背景', desktopView }
     const parsed = parseCharacterDelivery(JSON.stringify({ schemaVersion: 2, sheet: edited })).sheet
-    const replaced = replaceCharacter(replaceCharacter([], 'room-a', dagger, 1), 'room-a', parsed, 2)
-    expect(replaced[0].sheet).toEqual(edited)
-    expect(replaced[0].resources.hp).toHaveLength(7)
-    expect(replaced[0].resources.stress).toHaveLength(7)
-    expect(summaryFromSheet(parsed, replaced[0].resources, 2, 0)).toMatchObject({ minorThreshold: '17', attributes: { agility: '+3' }, primaryWeaponRange: '远距离' })
+    const resources = resourcesFromSheet(parsed)
+    expect(parsed).toEqual(edited)
+    expect(resources.hp).toHaveLength(7)
+    expect(resources.stress).toHaveLength(7)
+    expect(summaryFromSheet(parsed, resources, 2, 0)).toMatchObject({ minorThreshold: '17', attributes: { agility: '+3' }, primaryWeaponRange: '远距离' })
   })
   it('derives PBDH weapon attributes and ranges from the raw weapon fields', () => {
     const sheet = {

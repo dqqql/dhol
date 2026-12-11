@@ -1044,21 +1044,6 @@ input, select, textarea {
   background: var(--ink);
 }
 
-.landing-window__notice {
-  margin: 0 0 0 24px;
-  color: var(--ink-secondary);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.45;
-  text-align: right;
-}
-
-.landing-window__notice a {
-  color: var(--blue);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .landing-window__body {
   padding: 24px;
   display: flex;
@@ -1158,10 +1143,6 @@ input, select, textarea {
     flex-direction: column;
     gap: 8px;
   }
-  .landing-window__notice {
-    margin-left: 18px;
-    text-align: left;
-  }
   .landing-grid {
     grid-template-columns: 1fr;
   }
@@ -1206,8 +1187,7 @@ input, select, textarea {
   gap: 6px;
 }
 
-.landing-form-group label,
-.landing-form-group .landing-field-title {
+.landing-form-group label {
   font-size: 11px;
   font-weight: 800;
   color: var(--ink-secondary);

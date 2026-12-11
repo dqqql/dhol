@@ -243,7 +243,7 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
   walk(script.body)
   return lines
 }
-export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
+export const PLAYER_ACTION_PRESETS: ActionScript[] = [
   {
     "schemaVersion": 1,
     "id": "preset_01_unleash_chaos",
@@ -599,4 +599,4 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
       }
     ]
   }
-] as ActionScript[]).map(validateActionScript)
+]

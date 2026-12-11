@@ -1,4 +1,9 @@
-import { MAP_SIZE, MAP_STROKE_POINTS, mapTokenSize, type MapPoint, type MapToken } from '@dhgc/shared/desktop'
+import { MAP_SIZE, MAP_STROKE_POINTS, mapTokenSize, type ActorKey, type MapPoint, type MapToken } from '@dhgc/shared/desktop'
+
+export function tokenActorKey(token: MapToken): ActorKey | null {
+  if (!token.binding) return null
+  return token.binding.kind === 'character' ? `pc:${token.binding.characterName}` : `enemy:${token.binding.enemyId}`
+}
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))

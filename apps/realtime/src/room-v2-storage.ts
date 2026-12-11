@@ -1,4 +1,4 @@
-import { displayedResourceMax, normalizeRoomAutomation, isActionEditorBetaRoom, summaryFromSheet, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomAutomationSettings, type RoomLogEntry, type RoomV2Model } from '@dhgc/shared/desktop'
+import { displayedResourceMax, normalizeRoomAutomation, isActionEditorBetaRoom, resourcesFromSheet, summaryFromSheet, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomAutomationSettings, type RoomLogEntry, type RoomV2Model } from '@dhgc/shared/desktop'
 import { MAP_DATA_BYTES, MAP_STROKE_LIMIT, MAP_TOKEN_LIMIT, utf8Bytes, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
 
 export interface StoredMeta {
@@ -17,9 +17,11 @@ export interface StoredMeta {
 export function effectiveGmId(meta: StoredMeta): string | null { return meta.gmId ?? meta.players[0]?.id ?? null }
 
 type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null; automation_json?: string | null; character_bindings_json?: string | null }
-type CharacterRow = { name: string; generation: number; position: number; source_json: string; summary_json: string }
-type CharacterHeader = Pick<CharacterRow, 'name' | 'generation' | 'position'>
+type CharacterHeader = { name: string; generation: number; position: number }
 type ResourceRow = { resources_json: string }
+type TtlRecord = 'damage_prompts' | 'action_interactions'
+const TTL_JSON_COLUMN = { damage_prompts: 'prompt_json', action_interactions: 'interaction_json' } satisfies Record<TtlRecord, string>
+const PROMPT_TTL_MS = 5 * 60 * 1000
 type DiceRow = { record_json: string }
 type ClockRow = { clock_json: string }
 type ReceiptRow = { payload_hash: string; seq: number; result_json: string }
@@ -28,6 +30,17 @@ const RECEIPT_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000
 const RECEIPT_CLEANUP_BATCH = 500
 type SessionAccessRow = { room_id: string | null; invite_code: string | null; member: number | null }
 export interface RoomV2SessionAccess { roomId: string | null; inviteCode: string | null; member: boolean }
+
+function readResources(sheet: CharacterSheetJson, json: string): CharacterResources {
+  const resources = JSON.parse(json) as CharacterResources
+  return {
+    ...resources,
+    hp: Array.from({ length: displayedResourceMax(sheet, 'hp') }, (_, index) => Boolean(resources.hp[index])),
+    stress: Array.from({ length: displayedResourceMax(sheet, 'stress') }, (_, index) => Boolean(resources.stress[index])),
+    armor: resources.armor.slice(0, sheet.desktopView?.armorMax ?? (typeof sheet.armorMax === 'number' ? sheet.armorMax : resources.armor.length)),
+    gold: Array.from({ length: 21 }, (_, index) => Boolean((resources.gold ?? (Array.isArray(sheet.gold) ? sheet.gold : []))[index])),
+  }
+}
 
 export class RoomV2Storage {
   private deleted = false
@@ -133,26 +146,13 @@ export class RoomV2Storage {
     })
   }
 
-  character(name: string): CharacterRow | null {
-    return this.storage.sql.exec<CharacterRow>('SELECT name, generation, position, source_json, summary_json FROM panel_v2_characters WHERE name = ?', name).toArray()[0] ?? null
-  }
-
   characterHeader(name: string): CharacterHeader | null {
     return this.storage.sql.exec<CharacterHeader>('SELECT name, generation, position FROM panel_v2_characters WHERE name = ?', name).toArray()[0] ?? null
   }
 
   resources(name: string): CharacterResources | null {
     const row = this.storage.sql.exec<ResourceRow & { source_json: string }>('SELECT r.resources_json, c.source_json FROM panel_v2_resources r JOIN panel_v2_characters c ON c.name = r.name WHERE r.name = ?', name).toArray()[0]
-    if (!row) return null
-    const resources = JSON.parse(row.resources_json) as CharacterResources
-    const sheet = JSON.parse(row.source_json) as CharacterSheetJson
-    return {
-      ...resources,
-      hp: Array.from({ length: displayedResourceMax(sheet, 'hp') }, (_, index) => Boolean(resources.hp[index])),
-      stress: Array.from({ length: displayedResourceMax(sheet, 'stress') }, (_, index) => Boolean(resources.stress[index])),
-      armor: resources.armor.slice(0, sheet.desktopView?.armorMax ?? (typeof sheet.armorMax === 'number' ? sheet.armorMax : resources.armor.length)),
-      gold: Array.from({ length: 21 }, (_, index) => Boolean((resources.gold ?? (Array.isArray(sheet.gold) ? sheet.gold : []))[index])),
-    }
+    return row ? readResources(JSON.parse(row.source_json) as CharacterSheetJson, row.resources_json) : null
   }
 
   nextPosition(): number {
@@ -170,45 +170,52 @@ export class RoomV2Storage {
     else this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ? WHERE id = 1', seq)
   }
 
-  characterBindings(): Record<string, string> {
-    const json = this.metaRow()?.character_bindings_json
-    return json ? JSON.parse(json) as Record<string, string> : {}
-  }
-
   saveCharacterBindings(bindings: Record<string, string>): void {
     this.storage.sql.exec('UPDATE panel_v2_meta SET character_bindings_json = ? WHERE id = 1', JSON.stringify(bindings))
   }
 
   damagePrompt(id: string): { prompt: CombatDamagePrompt; resolved: boolean } | null {
-    const row = this.storage.sql.exec<{ prompt_json: string; resolved: number }>('SELECT prompt_json, resolved FROM panel_v2_damage_prompts WHERE id = ?', id).toArray()[0]
-    return row ? { prompt: JSON.parse(row.prompt_json) as CombatDamagePrompt, resolved: row.resolved !== 0 } : null
+    const row = this.readTtlRecord<CombatDamagePrompt>('damage_prompts', id)
+    return row && { prompt: row.body, resolved: row.resolved }
   }
 
-  saveDamagePrompt(prompt: CombatDamagePrompt): void {
-    this.storage.sql.exec('INSERT INTO panel_v2_damage_prompts (id, prompt_json, created_at_ms) VALUES (?, ?, ?)', prompt.id, JSON.stringify(prompt), Date.now())
-    this.pruneDamagePrompts()
+  actionInteraction(id: string): { interaction: ActionInteractionPrompt; resolved: boolean } | null {
+    const row = this.readTtlRecord<ActionInteractionPrompt>('action_interactions', id)
+    return row && { interaction: row.body, resolved: row.resolved }
   }
 
-  resolveDamagePrompt(id: string): void {
-    this.storage.sql.exec('UPDATE panel_v2_damage_prompts SET resolved = 1 WHERE id = ?', id)
-    this.pruneDamagePrompts()
+  saveDamagePrompt(prompt: CombatDamagePrompt): void { this.saveTtlRecord('damage_prompts', prompt) }
+  resolveDamagePrompt(id: string): void { this.resolveTtlRecord('damage_prompts', id) }
+  saveActionInteraction(interaction: ActionInteractionPrompt): void { this.saveTtlRecord('action_interactions', interaction) }
+  resolveActionInteraction(id: string): void { this.resolveTtlRecord('action_interactions', id) }
+
+  private readTtlRecord<T>(table: TtlRecord, id: string) {
+    const row = this.storage.sql.exec<{ body: string; resolved: number }>(`SELECT ${TTL_JSON_COLUMN[table]} AS body, resolved FROM panel_v2_${table} WHERE id = ?`, id).toArray()[0]
+    return row ? { body: JSON.parse(row.body) as T, resolved: row.resolved !== 0 } : null
   }
 
-  private pruneDamagePrompts(): void {
-    this.storage.sql.exec('DELETE FROM panel_v2_damage_prompts WHERE resolved = 1 OR created_at_ms < ?', Date.now() - 5 * 60 * 1000)
+  private saveTtlRecord(table: TtlRecord, item: CombatDamagePrompt | ActionInteractionPrompt): void {
+    const now = Date.now()
+    this.storage.sql.exec(`INSERT INTO panel_v2_${table} (id, ${TTL_JSON_COLUMN[table]}, created_at_ms) VALUES (?, ?, ?)`, item.id, JSON.stringify(item), now)
+    this.storage.sql.exec(`DELETE FROM panel_v2_${table} WHERE resolved = 1 OR created_at_ms < ?`, now - PROMPT_TTL_MS)
+  }
+
+  private resolveTtlRecord(table: TtlRecord, id: string): void {
+    this.storage.sql.exec(`DELETE FROM panel_v2_${table} WHERE id = ? OR resolved = 1 OR created_at_ms < ?`, id, Date.now() - PROMPT_TTL_MS)
   }
 
   statuses(): ActorStatus[] { return this.storage.sql.exec<{ status_json: string }>('SELECT status_json FROM panel_v2_statuses ORDER BY created_at_ms, id').toArray().map(row => JSON.parse(row.status_json) as ActorStatus) }
   saveStatus(status: ActorStatus): void { this.storage.sql.exec('INSERT INTO panel_v2_statuses (id, actor_key, status_json, created_at_ms) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET actor_key = excluded.actor_key, status_json = excluded.status_json', status.id, status.actorKey, JSON.stringify(status), Date.now()) }
   deleteStatus(id: string): void { this.storage.sql.exec('DELETE FROM panel_v2_statuses WHERE id = ?', id) }
-  expireStatuses(actorKey: string, expiry: ActorStatus['expiresOn']): ActorStatus[] { this.statuses().filter(status => status.actorKey === actorKey && status.expiresOn === expiry).forEach(status => this.deleteStatus(status.id)); return this.statuses() }
+  expireStatuses(actorKey: string, expiry: ActorStatus['expiresOn']): ActorStatus[] | undefined {
+    const deleted = this.storage.sql.exec("DELETE FROM panel_v2_statuses WHERE actor_key = ? AND json_extract(status_json, '$.expiresOn') = ?", actorKey, expiry)
+    return deleted.rowsWritten > 0 ? this.statuses() : undefined
+  }
   characterActions(): Record<string, ActionScript[]> { return Object.fromEntries(this.storage.sql.exec<{ name: string; actions_json: string }>('SELECT name, actions_json FROM panel_v2_character_actions').toArray().map(row => [row.name, JSON.parse(row.actions_json) as ActionScript[]])) }
   saveCharacterActions(name: string, actions: ActionScript[]): void { this.storage.sql.exec('INSERT INTO panel_v2_character_actions (name, actions_json) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET actions_json = excluded.actions_json', name, JSON.stringify(actions)) }
-  actionInteraction(id: string): { interaction: ActionInteractionPrompt; resolved: boolean } | null { const row = this.storage.sql.exec<{ interaction_json: string; resolved: number }>('SELECT interaction_json, resolved FROM panel_v2_action_interactions WHERE id = ?', id).toArray()[0]; return row ? { interaction: JSON.parse(row.interaction_json) as ActionInteractionPrompt, resolved: row.resolved !== 0 } : null }
-  pendingActionInteractions(playerId: string): number { return this.storage.sql.exec<{ interaction_json: string }>('SELECT interaction_json FROM panel_v2_action_interactions WHERE resolved = 0 AND created_at_ms >= ?', Date.now() - 5 * 60 * 1000).toArray().filter(row => (JSON.parse(row.interaction_json) as ActionInteractionPrompt).targetPlayerId === playerId).length }
-  saveActionInteraction(interaction: ActionInteractionPrompt): void { this.storage.sql.exec('INSERT INTO panel_v2_action_interactions (id, interaction_json, created_at_ms) VALUES (?, ?, ?)', interaction.id, JSON.stringify(interaction), Date.now()); this.pruneActionInteractions() }
-  resolveActionInteraction(id: string): void { this.storage.sql.exec('UPDATE panel_v2_action_interactions SET resolved = 1 WHERE id = ?', id); this.pruneActionInteractions() }
-  private pruneActionInteractions(): void { this.storage.sql.exec('DELETE FROM panel_v2_action_interactions WHERE resolved = 1 OR created_at_ms < ?', Date.now() - 5 * 60 * 1000) }
+  pendingActionInteractions(playerId: string): number {
+    return this.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM panel_v2_action_interactions WHERE resolved = 0 AND created_at_ms >= ? AND json_extract(interaction_json, '$.targetPlayerId') = ?", Date.now() - PROMPT_TTL_MS, playerId).one().count
+  }
 
   saveReceipt(actor: string, requestId: string, hash: string, seq: number, result: unknown): void {
     const now = Date.now()
@@ -238,11 +245,6 @@ export class RoomV2Storage {
   deleteCharacter(name: string): void {
     this.storage.sql.exec('DELETE FROM panel_v2_character_actions WHERE name = ?', name)
     this.storage.sql.exec('DELETE FROM panel_v2_statuses WHERE actor_key = ?', `pc:${name}`)
-    const bindings = this.characterBindings()
-    if (name in bindings) {
-      delete bindings[name]
-      this.saveCharacterBindings(bindings)
-    }
     this.storage.sql.exec('DELETE FROM panel_v2_resources WHERE name = ?', name)
     this.storage.sql.exec('DELETE FROM panel_v2_characters WHERE name = ?', name)
   }
@@ -335,21 +337,28 @@ export class RoomV2Storage {
       const row = this.metaRow()
       if (!row) return null
       const meta = JSON.parse(row.room_json) as StoredMeta
-      const characters = this.storage.sql.exec<CharacterRow>('SELECT name, generation, position, source_json, summary_json FROM panel_v2_characters ORDER BY position').toArray().map(item => {
-        const resources = this.resources(item.name)!
-        return summaryFromSheet(JSON.parse(item.source_json) as CharacterSheetJson, resources, item.generation, item.position)
+      const characters = this.storage.sql.exec<{ generation: number; position: number; source_json: string; resources_json: string | null }>(`
+        SELECT c.generation, c.position, c.source_json, r.resources_json
+        FROM panel_v2_characters AS c LEFT JOIN panel_v2_resources AS r ON r.name = c.name
+        ORDER BY c.position
+      `).toArray().map(item => {
+        const sheet = JSON.parse(item.source_json) as CharacterSheetJson
+        const resources = item.resources_json === null ? resourcesFromSheet(sheet) : readResources(sheet, item.resources_json)
+        return summaryFromSheet(sheet, resources, item.generation, item.position)
       })
       const dice = this.storage.sql.exec<DiceRow>('SELECT record_json FROM panel_v2_dice ORDER BY seq DESC LIMIT 50').toArray().reverse().map(item => JSON.parse(item.record_json) as DiceRollRecord)
       const persistedBindings = row.character_bindings_json ? JSON.parse(row.character_bindings_json) as Record<string, string> : {}
       const characterBindings = Object.fromEntries(Object.entries(persistedBindings).filter(([name]) => characters.some(character => character.name === name)))
       const automation = normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) as RoomAutomationSettings : null)
-      if (!isActionEditorBetaRoom(meta.inviteCode)) { automation.actionEditor = false; automation.autoEnemyDamage = false; automation.mapEnabled = true; automation.enemyEnabled = true }
+      const beta = isActionEditorBetaRoom(meta.inviteCode)
+      const gmId = effectiveGmId(meta)
+      if (!beta) Object.assign(automation, { actionEditor: false, autoEnemyDamage: false, mapEnabled: true, enemyEnabled: true })
       return {
         room: {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
-          expiresAt: meta.expiresAt, seq: row.seq, gmId: effectiveGmId(meta),
+          expiresAt: meta.expiresAt, seq: row.seq, gmId,
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
-          characters, characterBindings, characterActions: isActionEditorBetaRoom(meta.inviteCode) ? this.characterActions() : {}, statuses: isActionEditorBetaRoom(meta.inviteCode) ? this.statuses().filter(status => status.visibility !== 'gm_only' || actor === effectiveGmId(meta)) : [], fear: { value: row.fear, max: 12 }, automation, clocks: this.clocks(), dice, roomLog: this.roomLog(),
+          characters, characterBindings, characterActions: beta ? this.characterActions() : {}, statuses: beta ? this.statuses().filter(status => status.visibility !== 'gm_only' || actor === gmId) : [], fear: { value: row.fear, max: 12 }, automation, clocks: this.clocks(), dice, roomLog: this.roomLog(),
           ...(includeMap ? { map: this.roomMap() } : {}),
           xCard: row.xcard_json ? JSON.parse(row.xcard_json) as RoomV2Model['xCard'] : { active: false, updatedAt: null },
         },
@@ -359,10 +368,13 @@ export class RoomV2Storage {
   }
 
   sheet(name: string): { generation: number; sheet: CharacterSheetJson; resources: CharacterResources } | null {
-    const row = this.character(name)
-    const resources = this.resources(name)
-    if (!row || !resources) return null
+    const row = this.storage.sql.exec<ResourceRow & { generation: number; source_json: string }>(`
+      SELECT c.generation, c.source_json, r.resources_json FROM panel_v2_characters c
+      JOIN panel_v2_resources r ON r.name = c.name WHERE c.name = ?
+    `, name).toArray()[0]
+    if (!row) return null
     const sheet = JSON.parse(row.source_json) as CharacterSheetJson
+    const resources = readResources(sheet, row.resources_json)
     return { generation: row.generation, sheet: { ...sheet, gold: resources.gold }, resources }
   }
 

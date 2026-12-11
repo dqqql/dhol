@@ -354,7 +354,6 @@ describe('Room V2 workerd integration', () => {
     const { stub, room } = await createRoom('WRK014')
     const a = await socketFor(stub, room, room.players[0])
     const b = await socketFor(stub, room, room.players[1])
-    const legacy = await socketFor(stub, room, room.players[1])
     try {
       const sync = { type: 'room.sync', protocolVersion: 2, mapEvents: true, afterSeq: 0, pendingRequestIds: [] }
       for (const socket of [a, b]) {
@@ -368,10 +367,9 @@ describe('Room V2 workerd integration', () => {
         return ack
       }
       const token = { id: 'same-cell', image: 'hero', name: '队长', labelColor: '#263950', x: 4, y: 6 }
-      const legacySnapshot = nextMessage(legacy, 'room.snapshot')
-      const created = await send(a, 'token-add', { type: 'map.token.create', token })
-      expect((await legacySnapshot).room).toMatchObject({ seq: created.seq })
-      expect((await legacySnapshot).room.map).toBeUndefined()
+      const createdEvent = nextMessage(b, 'map.token.changed', 'token-add')
+      await send(a, 'token-add', { type: 'map.token.create', token })
+      expect(await createdEvent).toMatchObject({ token })
       await Promise.all([
         send(a, 'token-move', { type: 'map.token.update', id: token.id, patch: { x: 12, y: 8 } }),
         send(b, 'token-name', { type: 'map.token.update', id: token.id, patch: { name: '领队', labelColor: '#833614' } }),
@@ -437,7 +435,6 @@ describe('Room V2 workerd integration', () => {
     } finally {
       a.close()
       b.close()
-      legacy.close()
     }
   })
 
@@ -840,7 +837,8 @@ describe('Room V2 workerd integration', () => {
       expect(db.snapshot('player-a',[])?.room.statuses).toHaveLength(1)
       const batch=parseMutationCommand({type:'room.batch',protocolVersion:2,requestId:'batch',commands:[{type:'character.setMark',name:'Hero',generation:1,resource:'hp',index:0,marked:false},{type:'room.adjustFear',delta:1}]})
       const result=await commands.mutate('player-a','甲',batch)
-      expect(result.event).toMatchObject({type:'room.batched',events:[{type:'character.resourcesChanged'},{type:'room.fearChanged'}]})
+      expect(result.event).toMatchObject({type:'room.batched',events:[{type:'character.resourcesChanged',statuses:[]},{type:'room.fearChanged'}]})
+      expect(db.expireStatuses('pc:Hero', 'on_hp_cleared')).toBeUndefined()
       expect(db.snapshot('player-a',[])?.room.statuses).toEqual([])
       expect(db.snapshot('player-a',[])?.room.fear.value).toBe(1)
       await commands.mutate('player-a','甲',parseMutationCommand({type:'room.batch',protocolVersion:2,requestId:'batch-log',commands:[{type:'room.appendLog',text:'寒霜蔓延'}]}))

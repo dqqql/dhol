@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useModalDialog } from '../components/useModalDialog'
 
 export default function ActionChoiceModal({
   title,
@@ -11,13 +11,7 @@ export default function ActionChoiceModal({
   onSelect: (id: string) => void
   onCancel: () => void
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const node = dialogRef.current
-    if (!node || typeof node.showModal !== 'function') return
-    if (!node.open) node.showModal()
-    return () => { if (node.open) node.close() }
-  }, [])
+  const dialogRef = useModalDialog()
 
   return (
     <dialog
