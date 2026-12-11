@@ -301,4 +301,35 @@ describe('Room V2 command commits', () => {
     expect(room.events).toHaveLength(1)
     expect(room.dice.size).toBe(0)
   })
+
+  it('allows GM to skip/resolve pending reaction interactions and enforces bypassArmor on damage prompts', async () => {
+    const room = fixture()
+    let resources = { hope: 2, hopeMax: 6, hp: [false, false, false, false], stress: [false], armor: [false] }
+    const interactions = new Map<string, { interaction: import('@dhgc/shared/desktop').ActionInteractionPrompt; resolved: boolean }>()
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    room.db.resources = name => name === '阿岚' ? resources : null
+    room.db.saveResources = (_name, next) => { resources = next }
+    room.db.actionInteraction = id => interactions.get(id) ?? null
+    room.db.pendingActionInteractions = playerId => [...interactions.values()].filter(i => !i.resolved && i.interaction.targetPlayerId === playerId).length
+    room.db.saveActionInteraction = interaction => { interactions.set(interaction.id, { interaction, resolved: false }) }
+    room.db.resolveActionInteraction = id => { const stored = interactions.get(id); if (stored) stored.resolved = true }
+
+    await room.commands.mutate('player-a', '甲', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'bind-a', name: '阿岚', generation: 1, playerId: 'player-a' })
+    await room.commands.mutate('gm', '主持人', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'auto-on', patch: { enabled: true, actionEditor: true, autoEnemyDamage: true, damagePromptOnHit: true } })
+    expect(JSON.parse(room.state().automation_json!)).toMatchObject({ autoEnemyDamage: true })
+
+    await room.commands.mutate('gm', '主持人', {
+      type: 'action.sendInteraction', protocolVersion: 2, requestId: 'send-react',
+      interaction: { id: 'react-1', kind: 'reaction_roll', targetPlayerId: 'player-a', targetCharacterName: '阿岚', trait: 'agility', difficulty: 12, actionName: '火球术', attackerName: '法师', runId: 'run-1' },
+    })
+    await expect(room.commands.mutate('player-b', '乙', { type: 'action.resolveInteraction', protocolVersion: 2, requestId: 'other-skip', interactionId: 'react-1', outcome: 'ignore' })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const gmSkip = await room.commands.mutate('gm', '主持人', { type: 'action.resolveInteraction', protocolVersion: 2, requestId: 'gm-skip', interactionId: 'react-1', outcome: 'ignore' })
+    expect(gmSkip.event).toMatchObject({ type: 'action.interactionResolved', interactionId: 'react-1', outcome: 'ignore' })
+
+    const bypassPrompt = { id: 'p-bypass', targetCharacterName: '阿岚', targetCharacterGeneration: 1, targetPlayerId: 'player-a', attackerName: '法师', hitTotal: 18, evasion: 12, critical: false, damageTotal: 10, damageDetail: '10', severity: 'major' as const, suggestedHp: 2 as const, bypassArmor: true }
+    await room.commands.mutate('gm', '主持人', { type: 'combat.sendDamagePrompt', protocolVersion: 2, requestId: 'send-bypass', prompt: bypassPrompt })
+    await expect(room.commands.mutate('player-a', '甲', { type: 'combat.resolveDamagePrompt', protocolVersion: 2, requestId: 'try-armor', promptId: 'p-bypass', characterName: '阿岚', generation: 1, action: 'armor_and_hp', hpMarks: 1, armorMarks: 1 })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const hpOnly = await room.commands.mutate('player-a', '甲', { type: 'combat.resolveDamagePrompt', protocolVersion: 2, requestId: 'hp-only', promptId: 'p-bypass', characterName: '阿岚', generation: 1, action: 'mark_hp', hpMarks: 2, armorMarks: 0 })
+    expect(hpOnly.event).toMatchObject({ type: 'combat.damageResolved', hpMarked: 2, armorMarked: 0 })
+  })
 })

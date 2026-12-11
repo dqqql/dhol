@@ -261,4 +261,25 @@ describe('Room V2 sync', () => {
     expect(updates).toBe(1)
     unsubscribe(); sync.destroy()
   })
+
+  it('settles pending acks via compact room.synced fast path and deduplicates concurrent gap syncs', () => {
+    const { sync, room, sent } = harness()
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, seq: 5 }, receipts: [] })
+    const ackedId = sync.submit({ type: 'room.adjustFear', delta: 1 })
+    const unsentId = sync.submit({ type: 'room.adjustFear', delta: 1 })
+    const syncsBefore = sent.filter(item => (item as { type?: string }).type === 'room.sync').length
+    sync.receive({ type: 'room.fearChanged', seq: 8, requestId: 'gap-1', fear: { value: 3, max: 12 } })
+    sync.receive({ type: 'room.fearChanged', seq: 9, requestId: 'gap-2', fear: { value: 4, max: 12 } })
+    // Single-flight deduplication: only one room.sync sent for consecutive gap events
+    expect(sent.filter(item => (item as { type?: string }).type === 'room.sync')).toHaveLength(syncsBefore + 1)
+
+    // Matching room.synced clears ackedRequestIds while keeping unacked entries
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, seq: 9 }, receipts: [] })
+    const sentBeforeSynced = sent.length
+    sync.receive({ type: 'room.synced', protocolVersion: 2, seq: 9, ackedRequestIds: [ackedId] })
+    expect(sync.pending().map(entry => entry.command.requestId)).toEqual([unsentId])
+    expect(sync.getState().connection).toBe('ready')
+    expect(sent.slice(sentBeforeSynced).some(item => (item as { requestId?: string }).requestId === unsentId)).toBe(true)
+    sync.destroy()
+  })
 })

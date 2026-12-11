@@ -366,10 +366,14 @@ export class RoomV2Storage {
     return { generation: row.generation, sheet: { ...sheet, gold: resources.gold }, resources }
   }
 
-  export(): unknown {
-    const snapshot = this.snapshot('', [])
+  export(actor = ''): unknown {
+    const snapshot = this.snapshot(actor, [])
     if (!snapshot) return null
-    const { name, characters, characterBindings, fear, automation, clocks } = snapshot.room
-    return { schemaVersion: 2, room: { name, characters, characterBindings, fear, automation, clocks, statuses: this.statuses(), characterActions: this.characterActions() }, characters: characters.map(summary => ({ name: summary.name, sheet: this.sheet(summary.name)?.sheet })) }
+    const { name, characters, characterBindings, fear, automation, clocks, statuses, characterActions, dice, xCard, map } = snapshot.room
+    return {
+      schemaVersion: 2,
+      room: { name, characters, characterBindings, fear, automation, clocks, statuses, characterActions, dice, xCard, map },
+      characters: characters.map(summary => ({ name: summary.name, sheet: this.sheet(summary.name)?.sheet })),
+    }
   }
 }

@@ -267,7 +267,8 @@ export class RoomV2Commands {
       }
       if (command.type === 'action.resolveInteraction') {
         const stored = this.db.actionInteraction?.(command.interactionId)
-        if (!stored || stored.resolved || stored.interaction.targetPlayerId !== actor || Date.now() - Date.parse(stored.interaction.createdAt) > 5 * 60 * 1000 || !Number.isFinite(Date.parse(stored.interaction.createdAt))) throw new CommandFailure('INVALID_COMMAND','交互已失效')
+        const gmId = effectiveGmId(roomMetaForGate!)
+        if (!stored || stored.resolved || (stored.interaction.targetPlayerId !== actor && actor !== gmId) || Date.now() - Date.parse(stored.interaction.createdAt) > 5 * 60 * 1000 || !Number.isFinite(Date.parse(stored.interaction.createdAt))) throw new CommandFailure('INVALID_COMMAND','交互已失效')
         return {event:{type:'action.interactionResolved',requestId,seq,interactionId:command.interactionId,outcome:command.outcome,...(command.rollTotal === undefined ? {} : {rollTotal:command.rollTotal})},write:()=>this.db.resolveActionInteraction?.(command.interactionId)}
       }
       if (isMapCommand(command)) return this.applyMap(command, seq)
@@ -349,6 +350,7 @@ export class RoomV2Commands {
         const header = this.db.characterHeader(command.characterName)
         const previous = this.db.resources(command.characterName)
         if (!header || header.generation !== command.generation || !previous) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，伤害未应用')
+        if (stored.prompt.bypassArmor && (command.action === 'armor_and_hp' || command.armorMarks > 0)) throw new CommandFailure('INVALID_COMMAND', '直接伤害无视护甲')
         if (command.action === 'mark_hp' && command.armorMarks !== 0 || command.action === 'armor_and_hp' && command.armorMarks !== 1) throw new CommandFailure('INVALID_COMMAND', '伤害标记无效')
         const mark = (track: boolean[], count: number) => {
           const next = [...track]

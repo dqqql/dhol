@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
 import { LEGACY_TEST_PRESETS as PLAYER_ACTION_PRESETS } from './legacy-action-presets'
-import { formatActionRoomSummary, resolveDynamicInt, runActionScript } from '../desktop/actions/action-runner'
+import { actionCostBadge } from '../desktop/actions/action-editor-helpers'
+import { formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
 const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
@@ -572,5 +573,60 @@ describe('action runner', () => {
       expect.objectContaining({ type: 'character.addIndicator', name: 'Ally', indicatorName: '守护印记', value: 1 }),
     ]))
     expect(batchCommands.some(c => c.indicatorName === '不存在')).toBe(false)
+  })
+  it('forwards bypassArmor on live damage prompts, formats dynamic pay_resource costs, and computes enemy undo patches', async () => {
+    const state = room()
+    state.automation = normalizeRoomAutomation({ enabled: true, actionEditor: true, autoEnemyDamage: true })
+    state.characters.push({ ...structuredClone(character), name: 'TargetPC', generation: 2 })
+    state.characterBindings = { TargetPC: 'player-target' }
+    state.map = {
+      tokens: [{
+        id: 'tok-enemy-1', image: 'golem', name: '哥布林', labelColor: '#E6332A', x: 2, y: 2,
+        binding: { kind: 'enemy', enemyId: 'e-1', enemyName: '哥布林' },
+        enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 3 },
+      }],
+      strokes: [],
+    }
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'pay_resource' as const, id: 'pay', actor: 'self' as const, resource: 'hope' as const, amount: { kind: 'stat' as const, stat: 'spellcast' as const, min: 1 }, onInsufficient: 'warn' as const },
+        { kind: 'deal_damage' as const, id: 'pierce', formula: '8', damageType: 'magic' as const, bypassArmor: true },
+      ],
+    }
+    expect(actionCostBadge(script)).toBe('施法属性值（至少 1） 希望')
+
+    const submitted: Array<Record<string, unknown>> = []
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: 'TargetPC', actor: { kind: 'character', name: 'TargetPC', generation: 2 }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: { submit(command) { submitted.push(command as Record<string, unknown>); return 'req-1' } },
+    })
+    const promptCmd = submitted.find(c => c.type === 'combat.sendDamagePrompt') as { prompt?: { bypassArmor?: boolean } } | undefined
+    expect(promptCmd?.prompt?.bypassArmor).toBe(true)
+
+    const enemyScript = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'modify_resource' as const, id: 'st', target: 'targets' as const, resource: 'stress' as const, mode: 'mark' as const, amount: 2 }],
+    }
+    const enemyRes = await runActionScript({
+      mode: 'live',
+      script: enemyScript,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: { submit() { return 'req-2' } },
+    })
+    // Stress overflowed from 2/3 -> 3/3 and spilled 1 onto HP (1/6 -> 2/6)
+    expect(enemyRes.mapTokens?.[0].enemyStatus).toEqual({ hpMarked: 2, hpMax: 6, stressMarked: 3, stressMax: 3 })
+    const undoPatches = resolveEnemyUndoPatches(enemyRes.mapTokens, enemyRes.undo)
+    expect(undoPatches).toEqual([{
+      tokenId: 'tok-enemy-1',
+      enemyId: 'e-1',
+      enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 3 },
+    }])
   })
 })

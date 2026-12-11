@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot, type RoomSynced } from '@dhgc/shared/desktop'
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -30,6 +30,9 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       onRollMetric: metric => console.log(JSON.stringify({ type: 'room_v2_roll_metric', ...metric })),
       onMapMetric: metric => console.log(JSON.stringify({ type: 'room_v2_map_metric', ...metric })),
     })
+    if (typeof ctx.setWebSocketAutoResponse === 'function' && typeof WebSocketRequestResponsePair === 'function') {
+      ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+    }
     ctx.blockConcurrencyWhile(async () => { this.db.initialize() })
   }
 
@@ -171,7 +174,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       return new Response(null, { status: 101, webSocket: client })
     }
     if (url.pathname === '/internal/v2/snapshot' && request.method === 'GET') return json(this.snapshot(session.playerId, []))
-    if (url.pathname === '/internal/v2/export' && request.method === 'GET') return json(this.db.export())
+    if (url.pathname === '/internal/v2/export' && request.method === 'GET') return json(this.db.export(session.playerId))
     const characterMatch = url.pathname.match(/^\/internal\/v2\/characters\/([^/]+)$/)
     if (characterMatch && request.method === 'GET') {
       let name: string
@@ -233,6 +236,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    if (data === 'ping') { socket.send('pong'); return }
     const receivedAtMs = performance.now()
     const session = socket.deserializeAttachment() as (RoomV2Session & { mapEvents?: true }) | null
     if (!session || session.exp <= Date.now() / 1000) { socket.close(1008, 'Session expired'); return }
@@ -261,7 +265,16 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       try {
         const sync = parseSyncRequest(input)
         if (sync.mapEvents && !session.mapEvents) socket.serializeAttachment({ ...session, mapEvents: true })
-        this.sendSnapshot(socket, session, sync.pendingRequestIds)
+        const metaRow = this.db.metaRow()
+        if (metaRow && sync.mapEvents === true && sync.afterSeq > 0 && metaRow.seq === sync.afterSeq) {
+          const ackedRequestIds = this.db.receipts(session.playerId, sync.pendingRequestIds)
+            .filter(receipt => receipt.seq <= metaRow.seq)
+            .map(receipt => receipt.requestId)
+          const synced: RoomSynced = { type: 'room.synced', protocolVersion: 2, seq: metaRow.seq, ackedRequestIds }
+          this.send(socket, synced)
+        } else {
+          this.sendSnapshot(socket, session, sync.pendingRequestIds)
+        }
       }
       catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '同步请求无效' }) }
       return

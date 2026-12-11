@@ -35,7 +35,6 @@ export const ACTION_OUTCOME_ZH = {
 export const ACTION_RESOURCE_ZH = {
   hope: '希望',
   fear: '恐惧',
-  meta_currency: '核心点数',
   stress: '压力',
   armor: '护甲',
   hp: '生命',

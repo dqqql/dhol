@@ -1,4 +1,4 @@
-import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomV2Model } from '@dhgc/shared/desktop'
+import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -187,7 +187,39 @@ export class RoomSync {
     if (notify) this.emit()
   }
 
+  private discardStaleOutbox(): void {
+    if (this.outbox.discardExpired() > 0) {
+      this.staleOutbox = true
+      this.save = 'failed'
+      this.reason = '超过 30 天的未确认操作已停止重发，请核对房间状态'
+      this.ui.setNotice(this.reason)
+    }
+  }
+
+  private receiveSynced(message: RoomSynced): void {
+    this.client.syncSettled()
+    const current = this.confirmed.getState().room
+    if (!current || message.seq !== current.seq) {
+      this.client.sync(true)
+      return
+    }
+    for (const requestId of message.ackedRequestIds) {
+      if (this.outbox.list().some(entry => entry.command.requestId === requestId)) {
+        this.finish(requestId, false)
+      }
+    }
+    for (const entry of this.outbox.list()) {
+      if (entry.ackSeq !== null && current.seq >= entry.ackSeq) this.finish(entry.command.requestId, false)
+    }
+    this.discardStaleOutbox()
+    if (this.highestSeenSeq > current.seq) { this.client.sync(true); return }
+    this.client.ready()
+    for (const entry of this.outbox.list()) if (entry.ackSeq === null) this.sendPending(entry.command)
+    this.emit()
+  }
+
   private receiveSnapshot(message: RoomSnapshot): void {
+    this.client.syncSettled()
     if (message.room.roomId !== this.options.roomId) return
     const current = this.confirmed.getState().room
     if (!current || message.room.seq >= current.seq) this.confirmed.setRoom(message.room)
@@ -204,12 +236,7 @@ export class RoomSync {
     for (const entry of this.outbox.list()) {
       if (entry.ackSeq !== null && appliedSeq >= entry.ackSeq) this.finish(entry.command.requestId, false)
     }
-    if (this.outbox.discardExpired() > 0) {
-      this.staleOutbox = true
-      this.save = 'failed'
-      this.reason = '超过 30 天的未确认操作已停止重发，请核对房间状态'
-      this.ui.setNotice(this.reason)
-    }
+    this.discardStaleOutbox()
     for (const entry of this.outbox.list()) {
       const command = entry.command
       if ('name' in command && 'generation' in command) {
@@ -220,7 +247,7 @@ export class RoomSync {
         }
       }
     }
-    if (this.highestSeenSeq > appliedSeq) { this.client.sync(); return }
+    if (this.highestSeenSeq > appliedSeq) { this.client.sync(true); return }
     this.client.ready()
     for (const entry of this.outbox.list()) if (entry.ackSeq === null) this.sendPending(entry.command)
     this.emit()
@@ -229,6 +256,7 @@ export class RoomSync {
   receive(message: RoomServerMessage): void {
     if (this.destroyed) return
     if (message.type === 'room.snapshot') { this.receiveSnapshot(message); return }
+    if (message.type === 'room.synced') { this.receiveSynced(message); return }
     if (message.type === 'room.presence') {
       const current = this.confirmed.getState().room
       if (current) { this.confirmed.setRoom({ ...current, members: message.members }); this.emit() }

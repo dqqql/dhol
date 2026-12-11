@@ -1,14 +1,5 @@
 import type { ReactNode } from 'react'
-import { professionFromSheet, summaryFromSheet, type CharacterAttribute, type CharacterResources, type CharacterSheetJson } from '@dhgc/shared/desktop'
-
-const SPELLCAST_LABELS: Record<CharacterAttribute, string> = {
-  agility: '敏捷',
-  strength: '力量',
-  finesse: '灵巧',
-  instinct: '本能',
-  presence: '风度',
-  knowledge: '知识',
-}
+import { ACTION_TRAIT_ZH, professionFromSheet, summaryFromSheet, type CharacterAttribute, type CharacterResources, type CharacterSheetJson } from '@dhgc/shared/desktop'
 
 type SheetRecord = Record<string, unknown>
 
@@ -349,7 +340,7 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
   const resolvedSpellcast = explicitSpellcastTrait !== undefined
     ? explicitSpellcastTrait
     : (() => { try { return summaryFromSheet(originalSheet, resources, 1, 0).spellcastTrait ?? null } catch { return null } })()
-  const spellcastLabel = resolvedSpellcast ? SPELLCAST_LABELS[resolvedSpellcast] : '—'
+  const spellcastLabel = resolvedSpellcast ? ACTION_TRAIT_ZH[resolvedSpellcast] : '—'
   const experiences = list(sheet.experience)
   const expValues = list(sheet.experienceValues)
 

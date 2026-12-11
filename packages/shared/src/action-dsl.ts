@@ -19,7 +19,7 @@ export type ActorKey = `pc:${string}` | `enemy:${string}`
 export const toActorKey = (ref: ActorRef): ActorKey => ref.kind === 'character' ? `pc:${ref.name}` : `enemy:${ref.instanceId}`
 export type StatusPolarity = 'buff' | 'debuff' | 'neutral'
 export type StatusExpiry = 'manual' | 'on_next_roll' | 'on_hp_cleared' | 'end_of_scene'
-export type StatusEffectKind = 'grant_advantage_against' | 'impose_disadvantage_against' | 'resistance_physical' | 'resistance_magic' | 'prevent_movement' | 'evasion_mod' | 'damage_mod' | 'roll_advantage' | 'roll_disadvantage'
+export type StatusEffectKind = 'grant_advantage_against' | 'impose_disadvantage_against' | 'resistance_physical' | 'resistance_magic' | 'prevent_movement' | 'evasion_mod'
 export interface StatusEffect { kind: StatusEffectKind; value?: number }
 export interface ActorStatus { id: string; actorKey: ActorKey; statusId: string; label: string; polarity: StatusPolarity; stacks: number; visibility: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[]; createdAt?: string }
 export const BUILTIN_STATUS_PRESETS = [
@@ -33,7 +33,7 @@ export const MOVE_RANGE_RADIUS: Record<MoveRangeBand, number> = { melee: 1, very
 export type DynamicStatRef = CharacterAttribute | 'proficiency' | 'spellcast'
 export interface DynamicStatExpr { kind: 'stat'; stat: DynamicStatRef; offset?: number; min?: number; max?: number }
 export type DynamicInt = number | DynamicStatExpr
-export type ActionResourceKind = 'hope' | 'fear' | 'meta_currency' | 'stress' | 'armor' | 'hp' | 'indicator'
+export type ActionResourceKind = 'hope' | 'fear' | 'stress' | 'armor' | 'hp' | 'indicator'
 export type ActionCondition =
   | { kind: 'last_roll'; outcome: 'hit' | 'miss' | 'critical' | 'hope' | 'fear' | 'reaction_fail' | 'reaction_success' }
   | { kind: 'has_status'; target: 'self' | 'target'; statusId: string; negated?: boolean }
@@ -45,7 +45,7 @@ export type ActionBlock =
   | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: DynamicInt }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: DynamicInt; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
   | { kind: 'request_reaction_roll'; id: string; trait: CharacterAttribute; difficulty: number | 'last_roll_total' }
-  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; rollMode?: 'normal' | 'advantage' | 'disadvantage'; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
+  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
   | { kind: 'modify_resource'; id: string; target: 'self' | 'targets'; resource: 'hp' | 'stress' | 'armor' | 'hope' | 'fear' | 'indicator'; indicatorName?: string; mode: 'heal' | 'mark' | 'add' | 'subtract'; amount: DynamicInt }
   | { kind: 'apply_status'; id: string; target: 'self' | 'targets'; statusId: string; label: string; polarity: StatusPolarity; stacks?: DynamicInt; visibility?: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[] }
   | { kind: 'remove_status'; id: string; target: 'self' | 'targets'; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number }
@@ -55,7 +55,7 @@ export type ActionBlock =
   | { kind: 'move_token'; id: string; target: 'area'; direction: 'knockback' | 'pull'; range: MoveRangeBand; faction?: 'all' | 'ally' | 'enemy'; collision?: 'pass_through' | 'stop'; distanceMode?: 'cells' | 'to_range'; cells?: number; targetRange?: MoveRangeBand }
   | { kind: 'adjust_clock'; id: string; clockName: string; mode: 'create' | 'tick' | 'reset' | 'delete'; delta?: DynamicInt; max?: DynamicInt }
   | { kind: 'broadcast_log'; id: string; title?: string; text: string; tag?: string }
-export interface ActionScript { schemaVersion: 1; id: string; name: string; description?: string; groupName?: string; scope: 'any' | 'character' | 'enemy'; equipped: boolean; range?: ActionRange; tags?: string[]; trigger: { kind: 'on_manual_cast'; buttonLabel?: string }; body: ActionBlock[] }
+export interface ActionScript { schemaVersion: 1; id: string; name: string; description?: string; scope: 'any' | 'character' | 'enemy'; equipped: boolean; range?: ActionRange; tags?: string[]; trigger: { kind: 'on_manual_cast' }; body: ActionBlock[] }
 export const MAX_BLOCKS = 60
 export const MAX_DEPTH = 3
 export const MAX_ACTIONS_PER_CHARACTER = 64
@@ -77,7 +77,7 @@ const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as co
 const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
 const expiry = ['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as const
-const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod', 'damage_mod', 'roll_advantage', 'roll_disadvantage'] as const
+const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod'] as const
 const effectsValid = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8 && value.every(e => record(e) && enums(e.kind, effectKinds) && (e.value === undefined || int(e.value, -99, 99)))
 export function validateActorStatus(input: unknown): ActorStatus {
   if (!record(input) || !str(input.id, 128) || !identifier.test(input.id) || !str(input.actorKey, 128) || !/^(pc|enemy):[^:]{1,120}$/.test(input.actorKey) || !str(input.statusId, 64) || !str(input.label, 64) || !enums(input.polarity, polarity) || !int(input.stacks, 1, 99) || !enums(input.visibility, ['public', 'gm_only']) || !enums(input.expiresOn, expiry) || !effectsValid(input.effects)) throw new Error('INVALID_STATUS')
@@ -94,7 +94,7 @@ function conditionValid(c: unknown): boolean {
   }
 }
 export function validateActionScript(input: unknown): ActionScript {
-  if (!record(input) || input.schemaVersion !== 1 || !str(input.id, 128) || !identifier.test(input.id) || !str(input.name, 48) || (input.description !== undefined && !str(input.description, 240, 0)) || (input.groupName !== undefined && !str(input.groupName, 32)) || !enums(input.scope, ['any','character','enemy']) || typeof input.equipped !== 'boolean' || (input.range !== undefined && !enums(input.range, ranges)) || (input.tags !== undefined && (!Array.isArray(input.tags) || input.tags.length > 12 || input.tags.some(t => !str(t, 32)))) || !record(input.trigger) || input.trigger.kind !== 'on_manual_cast' || (input.trigger.buttonLabel !== undefined && !str(input.trigger.buttonLabel, 32)) || !Array.isArray(input.body)) throw new Error('INVALID_ACTION')
+  if (!record(input) || input.schemaVersion !== 1 || !str(input.id, 128) || !identifier.test(input.id) || !str(input.name, 48) || (input.description !== undefined && !str(input.description, 240, 0)) || !enums(input.scope, ['any','character','enemy']) || typeof input.equipped !== 'boolean' || (input.range !== undefined && !enums(input.range, ranges)) || (input.tags !== undefined && (!Array.isArray(input.tags) || input.tags.length > 12 || input.tags.some(t => !str(t, 32)))) || !record(input.trigger) || input.trigger.kind !== 'on_manual_cast' || !Array.isArray(input.body)) throw new Error('INVALID_ACTION')
   let count = 0
   const blocks = (items: unknown[], depth: number): void => {
     if (depth > MAX_DEPTH) throw new Error('ACTION_DEPTH_LIMIT')
@@ -104,11 +104,11 @@ export function validateActionScript(input: unknown): ActionScript {
       const b = item
       let valid = false
       switch (b.kind) {
-        case 'pay_resource': valid = enums(b.actor,['self','room']) && enums(b.resource,['hope','fear','meta_currency','stress','armor','hp','indicator']) && dynamicIntValid(b.amount,1,99) && (b.onInsufficient === undefined || enums(b.onInsufficient,['warn','abort'])) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
+        case 'pay_resource': valid = enums(b.actor,['self','room']) && enums(b.resource,['hope','fear','stress','armor','hp','indicator']) && dynamicIntValid(b.amount,1,99) && (b.onInsufficient === undefined || enums(b.onInsufficient,['warn','abort'])) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
         case 'select_targets': valid = enums(b.mode,['self','single','multi','area_around_self','area_around_target']) && enums(b.faction,['enemy','ally','any']) && enums(b.range,ranges) && (b.aoeRadius === undefined || enums(b.aoeRadius,aoeRanges)) && (b.maxCount === undefined || dynamicIntValid(b.maxCount,1,12)); break
         case 'roll_action_check': valid = enums(b.trait,['primary_weapon','secondary_weapon','spellcast',...traits]) && enums(b.advantage,['auto','normal','advantage','disadvantage']) && (b.modifier === undefined || dynamicIntValid(b.modifier,-99,99)) && (b.difficulty === undefined || b.difficulty === 'target_defense' || int(b.difficulty,0,99)); break
         case 'request_reaction_roll': valid = enums(b.trait,traits) && (b.difficulty === 'last_roll_total' || int(b.difficulty,0,99)); break
-        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.rollMode === undefined || enums(b.rollMode,['normal','advantage','disadvantage'])) && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
+        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
         case 'modify_resource': valid = enums(b.target,['self','targets']) && enums(b.resource,['hp','stress','armor','hope','fear','indicator']) && enums(b.mode,['heal','mark','add','subtract']) && dynamicIntValid(b.amount,1,99) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
         case 'apply_status': valid = enums(b.target,['self','targets']) && str(b.statusId,64) && str(b.label,64) && enums(b.polarity,polarity) && enums(b.expiresOn,expiry) && (b.stacks === undefined || dynamicIntValid(b.stacks,1,99)) && (b.visibility === undefined || enums(b.visibility,['public','gm_only'])) && effectsValid(b.effects); break
         case 'remove_status': valid = enums(b.target,['self','targets']) && (b.statusId !== undefined || b.clearPolarity !== undefined) && (b.statusId === undefined || str(b.statusId,64)) && (b.clearPolarity === undefined || enums(b.clearPolarity,polarity)) && (b.stacks === undefined || int(b.stacks,1,99)); break
@@ -130,18 +130,27 @@ export function validateActionPackJson(input: unknown): ActionScript[] {
   if (new Set(actions.map(a => a.id)).size !== actions.length || new TextEncoder().encode(JSON.stringify(actions)).length > MAX_ACTION_PACK_BYTES) throw new Error('INVALID_ACTION_PACK')
   return actions
 }
+export function renderDynamicIntZh(value: DynamicInt): string {
+  return typeof value === 'number'
+    ? String(value)
+    : `${termZh(ACTION_DYNAMIC_STAT_ZH, value.stat)}${value.offset ? `${value.offset > 0 ? '+' : ''}${value.offset}` : ''}${value.min !== undefined ? `（至少 ${value.min}）` : ''}`
+}
 export function renderActionSummaryZh(script: ActionScript): string[] {
   const lines: string[] = []
-  const dynamicLabel = (value: DynamicInt): string => typeof value === 'number' ? String(value) : `${termZh(ACTION_DYNAMIC_STAT_ZH, value.stat)}${value.offset ? `${value.offset > 0 ? '+' : ''}${value.offset}` : ''}${value.min !== undefined ? `（至少 ${value.min}）` : ''}`
-  const conditionLabel = (c: ActionCondition): string => c.kind === 'has_status' ? `${c.target === 'self' ? '自身' : '目标'}${c.negated ? '不具有' : '具有'}「${termZh(ACTION_STATUS_ZH, c.statusId)}」状态` : c.kind === 'hp_check' ? `${c.target === 'self' ? '自身' : '目标'}生命${c.op === 'full' ? '已满' : c.op === 'not_full' ? '未满' : c.op === 'gte_half' ? '不少于一半' : `不少于 ${c.value ?? 0}`}` : c.kind === 'last_roll' ? `上次掷骰为${termZh(ACTION_OUTCOME_ZH, c.outcome)}` : `${c.target === 'self' ? '自身' : '房间'}资源符合条件`
   const resourceName = (resource: ActionResourceKind, indicatorName?: string) =>
     resource === 'indicator' ? (indicatorName || ACTION_RESOURCE_ZH.indicator) : termZh(ACTION_RESOURCE_ZH, resource)
+  const conditionLabel = (c: ActionCondition): string => {
+    if (c.kind === 'last_roll') return `上次掷骰为${termZh(ACTION_OUTCOME_ZH, c.outcome)}`
+    if (c.kind === 'has_status') return `${c.target === 'self' ? '自身' : '目标'}${c.negated ? '不具有' : '具有'}「${termZh(ACTION_STATUS_ZH, c.statusId)}」状态`
+    if (c.kind === 'hp_check') return `${c.target === 'self' ? '自身' : '目标'}生命${c.op === 'full' ? '已满' : c.op === 'not_full' ? '未满' : c.op === 'gte_half' ? '不少于一半' : `不少于 ${c.value ?? 0}`}`
+    return `${c.target === 'room' ? '房间' : '自身'}${resourceName(c.resource, c.indicatorName)}${c.op === 'gte' ? '不少于' : '不超过'} ${c.value}`
+  }
   const walk = (items: ActionBlock[], prefix = '', continuation = false): void => { items.forEach((b, index) => {
     const last = index === items.length - 1 && !continuation
     const branch = `${prefix}${last ? '└─ ' : '├─ '}`
     const childPrefix = `${prefix}${last ? '   ' : '│  '}`
     const text = (() => { switch (b.kind) {
-      case 'pay_resource': return `支付${dynamicLabel(b.amount)}点${resourceName(b.resource, b.indicatorName)}`
+      case 'pay_resource': return `支付${renderDynamicIntZh(b.amount)}点${resourceName(b.resource, b.indicatorName)}`
       case 'select_targets': {
         const rangeLabel = termZh(ACTION_RANGE_ZH, b.range)
         if (b.mode === 'self') return `选择自身（${rangeLabel}）`
@@ -151,13 +160,13 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
           return `选择目标及其${aoeLabel}范围内的${factionLabel}目标（施法射程：${rangeLabel}）`
         }
         const modeLabel = b.mode === 'area_around_self' ? '自身周围' : b.mode === 'single' ? '一名' : '多名'
-        const maxPart = b.mode !== 'single' && b.maxCount !== undefined ? `，最多 ${dynamicLabel(b.maxCount)} 个` : ''
+        const maxPart = b.mode !== 'single' && b.maxCount !== undefined ? `，最多 ${renderDynamicIntZh(b.maxCount)} 个` : ''
         return `选择${modeLabel}${factionLabel}目标（${rangeLabel}${maxPart}）`
       }
       case 'roll_action_check': {
         const traitLabel = termZh(ACTION_TRAIT_ZH, b.trait)
         const advText = b.advantage !== 'auto' ? termZh(ACTION_ADVANTAGE_ZH, b.advantage) : ''
-        const modText = b.modifier === undefined || b.modifier === 0 ? '' : typeof b.modifier === 'number' ? (b.modifier > 0 ? `+${b.modifier}` : String(b.modifier)) : `+${dynamicLabel(b.modifier)}`
+        const modText = b.modifier === undefined || b.modifier === 0 ? '' : typeof b.modifier === 'number' ? (b.modifier > 0 ? `+${b.modifier}` : String(b.modifier)) : `+${renderDynamicIntZh(b.modifier)}`
         const qualifiers = [advText, modText].filter(Boolean).join('，')
         const qualLabel = qualifiers ? `（${qualifiers}）` : ''
         const diffLabel = b.difficulty === undefined
@@ -186,12 +195,10 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
         }).join('')
         return `造成${weaponPrefix}${termZh(ACTION_DAMAGE_TYPE_ZH, b.damageType)}伤害${modLabel}${bonusText}`
       }
-      case 'modify_resource': return `${b.target === 'self' ? '自身' : '目标'}${termZh(ACTION_MODE_ZH, b.mode)}${dynamicLabel(b.amount)}点${resourceName(b.resource, b.indicatorName)}`
+      case 'modify_resource': return `${b.target === 'self' ? '自身' : '目标'}${termZh(ACTION_MODE_ZH, b.mode)}${renderDynamicIntZh(b.amount)}点${resourceName(b.resource, b.indicatorName)}`
       case 'apply_status': {
-        const label = b.statusId === 'vulnerable' && b.label === '易伤'
-          ? ACTION_STATUS_ZH.vulnerable
-          : (b.label || termZh(ACTION_STATUS_ZH, b.statusId))
-        return `施加${label}状态${b.stacks !== undefined && b.stacks !== 1 ? `（${dynamicLabel(b.stacks)}层）` : ''}`
+        const label = b.label || termZh(ACTION_STATUS_ZH, b.statusId)
+        return `施加${label}状态${b.stacks !== undefined && b.stacks !== 1 ? `（${renderDynamicIntZh(b.stacks)}层）` : ''}`
       }
       case 'remove_status': {
         const what = b.statusId
@@ -211,27 +218,12 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
         return `将${who}${termZh(ACTION_MODE_ZH, b.direction)}${distance}${stopSuffix}`
       }
       case 'adjust_clock': {
-        const maxLabel = b.mode === 'create' && b.max !== undefined ? `（最大 ${dynamicLabel(b.max)} 格）` : ''
-        const deltaLabel = b.mode === 'tick' && b.delta !== undefined ? `（变化 ${typeof b.delta === 'number' && b.delta > 0 ? `+${b.delta}` : dynamicLabel(b.delta)} 格）` : ''
+        const maxLabel = b.mode === 'create' && b.max !== undefined ? `（最大 ${renderDynamicIntZh(b.max)} 格）` : ''
+        const deltaLabel = b.mode === 'tick' && b.delta !== undefined ? `（变化 ${typeof b.delta === 'number' && b.delta > 0 ? `+${b.delta}` : renderDynamicIntZh(b.delta)} 格）` : ''
         return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」${maxLabel}${deltaLabel}`
       }
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
-      case 'if_else': {
-        const c = b.condition
-        if (c.kind === 'last_roll') return `如果上次掷骰为${termZh(ACTION_OUTCOME_ZH, c.outcome)}`
-        if (c.kind === 'has_status') {
-          const who = c.target === 'self' ? '自身' : '目标'
-          return `如果${who}${c.negated ? '不具有' : '具有'}${termZh(ACTION_STATUS_ZH, c.statusId)}状态`
-        }
-        if (c.kind === 'hp_check') {
-          const who = c.target === 'self' ? '自身' : '目标'
-          const opText = c.op === 'full' ? '已满' : c.op === 'not_full' ? '未满' : c.op === 'gte_half' ? '不少于一半' : `不少于 ${c.value ?? 0}`
-          return `如果${who}生命${opText}`
-        }
-        const who = c.target === 'room' ? '房间' : '自身'
-        const opText = c.op === 'gte' ? '不少于' : '不超过'
-        return `如果${who}${resourceName(c.resource, c.indicatorName)}${opText} ${c.value}`
-      }
+      case 'if_else': return `如果${conditionLabel(b.condition)}`
       case 'prompt_choice': return `选择：${b.title}${b.skippable ? `（可${b.skipLabel ?? '跳过'}）` : ''}`
     } })()
     lines.push(`${branch}${text}`)
@@ -353,7 +345,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
         "id": "ww_if",
         "condition": { "kind": "last_roll", "outcome": "hit" },
         "thenBlocks": [
-          { "kind": "deal_damage", "id": "ww_dmg_1", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true },
+          { "kind": "deal_damage", "id": "ww_dmg_1", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByStat": "proficiency" },
           {
             "kind": "prompt_choice",
             "id": "ww_sweep_choice",
@@ -367,7 +359,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
                 "blocks": [
                   { "kind": "pay_resource", "id": "ww_pay", "actor": "self", "resource": "hope", "amount": 1, "onInsufficient": "abort" },
                   { "kind": "select_targets", "id": "ww_sel_2", "mode": "area_around_self", "faction": "enemy", "range": "very_close" },
-                  { "kind": "deal_damage", "id": "ww_dmg_2", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true, "halfDamage": true }
+                  { "kind": "deal_damage", "id": "ww_dmg_2", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByStat": "proficiency", "halfDamage": true }
                 ]
               }
             ]
@@ -411,7 +403,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
         "id": "rk_if",
         "condition": { "kind": "last_roll", "outcome": "hit" },
         "thenBlocks": [
-          { "kind": "deal_damage", "id": "rk_dmg", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true }
+          { "kind": "deal_damage", "id": "rk_dmg", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByStat": "proficiency" }
         ]
       }
     ]
@@ -436,7 +428,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
         "id": "dm_if",
         "condition": { "kind": "last_roll", "outcome": "hit" },
         "thenBlocks": [
-          { "kind": "deal_damage", "id": "dm_dmg", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByProficiency": true }
+          { "kind": "deal_damage", "id": "dm_dmg", "formula": "1d8", "damageType": "physical", "useWeapon": "primary", "scaleByStat": "proficiency" }
         ]
       }
     ]
@@ -464,7 +456,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
             "blocks": [
               { "kind": "select_targets", "id": "is_sel", "mode": "single", "faction": "enemy", "range": "far", "maxCount": 1 },
               { "kind": "roll_action_check", "id": "is_atk_roll", "trait": "spellcast", "advantage": "auto", "difficulty": "target_defense" },
-              { "kind": "if_else", "id": "is_atk_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "deal_damage", "id": "is_dmg", "formula": "1d6", "damageType": "physical", "scaleByProficiency": true }] }
+              { "kind": "if_else", "id": "is_atk_if", "condition": { "kind": "last_roll", "outcome": "hit" }, "thenBlocks": [{ "kind": "deal_damage", "id": "is_dmg", "formula": "1d6", "damageType": "physical", "scaleByStat": "proficiency" }] }
             ]
           },
           {
@@ -527,8 +519,8 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
             "kind": "if_else",
             "id": "fb_react_if",
             "condition": { "kind": "last_roll", "outcome": "reaction_fail" },
-            "thenBlocks": [{ "kind": "deal_damage", "id": "fb_dmg_full", "formula": "1d20+5", "damageType": "magic", "scaleByProficiency": true }],
-            "elseBlocks": [{ "kind": "deal_damage", "id": "fb_dmg_half", "formula": "1d20+5", "damageType": "magic", "scaleByProficiency": true, "halfDamage": true }]
+            "thenBlocks": [{ "kind": "deal_damage", "id": "fb_dmg_full", "formula": "1d20+5", "damageType": "magic", "scaleByStat": "proficiency" }],
+            "elseBlocks": [{ "kind": "deal_damage", "id": "fb_dmg_half", "formula": "1d20+5", "damageType": "magic", "scaleByStat": "proficiency", "halfDamage": true }]
           }
         ]
       }
@@ -573,7 +565,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
             "id": "rob_dmg",
             "formula": "1d8+2",
             "damageType": "magic",
-            "scaleByProficiency": true,
+            "scaleByStat": "proficiency",
             "conditionalBonuses": [
               { "id": "rob_vuln_bonus", "formula": "1d8", "condition": { "kind": "has_status", "target": "target", "statusId": "vulnerable" }, "label": "脆弱增伤" }
             ]
@@ -601,7 +593,7 @@ export const PLAYER_ACTION_PRESETS: ActionScript[] = ([
         "condition": { "kind": "last_roll", "outcome": "hit" },
         "thenBlocks": [
           { "kind": "pay_resource", "id": "bb_pay", "actor": "self", "resource": "hope", "amount": 1, "onInsufficient": "abort" },
-          { "kind": "deal_damage", "id": "bb_dmg", "formula": "1d8+2", "damageType": "magic", "scaleByProficiency": true },
+          { "kind": "deal_damage", "id": "bb_dmg", "formula": "1d8+2", "damageType": "magic", "scaleByStat": "proficiency" },
           { "kind": "apply_status", "id": "bb_vuln", "target": "targets", "statusId": "vulnerable", "label": "脆弱", "polarity": "debuff", "expiresOn": "manual", "effects": [{ "kind": "grant_advantage_against" }] }
         ]
       }

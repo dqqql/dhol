@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { BUILTIN_STATUS_PRESETS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorKey, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
+import { BUILTIN_PROFESSIONS, BUILTIN_STATUS_PRESETS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorKey, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapTokenBinding, type MapTokenSize, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { actionCostBadge, actionPrimaryRange, actionRangeRadius, RANGE_LABELS, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import { resolveDynamicInt } from '../actions/action-runner'
@@ -40,15 +40,7 @@ const LABEL_COLORS = ['#263950', '#004BD6', '#E6332A', '#16A34A', '#E5A000', '#7
 const IMPROVISED_HINT_TEXT = '此处的选项与行动编辑器里预设的动作独立，会叠加在原来的结算上，用来保留即兴判定的能力。'
 
 const imageLabels: Record<typeof MAP_IMAGES[number], string> = {
-  bard: '吟游诗人',
-  druid: '德鲁伊',
-  guardian: '守护者',
-  ranger: '游侠',
-  rogue: '游荡者',
-  seraph: '神使',
-  sorcerer: '术士',
-  warrior: '战士',
-  wizard: '法师',
+  ...(BUILTIN_PROFESSIONS as Record<typeof MAP_CLASS_IMAGES[number], string>),
   dragon: '巨龙',
   golem: '魔像',
   ghost: '幽灵',
@@ -1461,13 +1453,6 @@ export default function MapPanel({
             const character = characters.find(c => c.name === contextMenu.characterName)
             const sourceToken = projected.tokens.get(contextMenu.tokenId)
             const equipped = (characterActions[contextMenu.characterName] ?? []).filter(a => a.equipped)
-            const grouped = new Map<string, ActionScript[]>()
-            for (const act of equipped) {
-              const key = act.groupName?.trim() || ''
-              const list = grouped.get(key)
-              if (list) list.push(act)
-              else grouped.set(key, [act])
-            }
             const startAction = (action: ActionScript) => {
               dismissContextMenu()
               if (!character || !sourceToken) return
@@ -1503,24 +1488,19 @@ export default function MapPanel({
                 {equipped.length === 0 ? (
                   <div className="room-map-context-menu__empty">装配区暂无行动</div>
                 ) : (
-                  [...grouped.entries()].map(([groupName, items]) => (
-                    <div key={groupName || '__default__'}>
-                      {groupName && <div className="room-map-context-menu__group">{groupName}</div>}
-                      {items.map(action => {
-                        const range = actionPrimaryRange(action)
-                        const cost = actionCostBadge(action)
-                        return (
-                          <button key={action.id} type="button" onClick={() => startAction(action)}>
-                            <span>{action.name}</span>
-                            <span className="room-map-context-menu__meta">
-                              {range && <span className="room-map-context-menu__pill">{RANGE_LABELS[range]}</span>}
-                              {cost && <span className="room-map-context-menu__pill">{cost}</span>}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ))
+                  equipped.map(action => {
+                    const range = actionPrimaryRange(action)
+                    const cost = actionCostBadge(action)
+                    return (
+                      <button key={action.id} type="button" onClick={() => startAction(action)}>
+                        <span>{action.name}</span>
+                        <span className="room-map-context-menu__meta">
+                          {range && <span className="room-map-context-menu__pill">{RANGE_LABELS[range]}</span>}
+                          {cost && <span className="room-map-context-menu__pill">{cost}</span>}
+                        </span>
+                      </button>
+                    )
+                  })
                 )}
                 {character && onOpenActionEditor && (
                   <button

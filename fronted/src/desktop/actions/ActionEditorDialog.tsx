@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import {
+  ACTION_TRAIT_ZH,
   BUILTIN_STATUS_PRESETS,
+  CHARACTER_ATTRIBUTES,
   effectiveDamageScaleStat,
   MAX_ACTION_PACK_BYTES,
   MAX_ACTIONS_PER_CHARACTER,
@@ -73,10 +75,10 @@ const PALETTE_GROUPS = (['blue', 'red', 'yellow', 'slate'] as const).map(cat => 
   cat,
   items: BLOCK_CATALOG.filter(item => item.category === cat),
 }))
-const DYNAMIC_STATS: Array<{value: DynamicStatRef; label: string}> = [
-  {value:'agility',label:'敏捷'},{value:'strength',label:'力量'},{value:'finesse',label:'灵巧'},
-  {value:'instinct',label:'本能'},{value:'presence',label:'风度'},{value:'knowledge',label:'知识'},
-  {value:'proficiency',label:'熟练度'},{value:'spellcast',label:'施法属性'},
+const DYNAMIC_STATS: Array<{ value: DynamicStatRef; label: string }> = [
+  ...CHARACTER_ATTRIBUTES.map(value => ({ value, label: ACTION_TRAIT_ZH[value] })),
+  { value: 'proficiency', label: '熟练度' },
+  { value: 'spellcast', label: ACTION_TRAIT_ZH.spellcast },
 ]
 
 function currentDynamicStatValue(character: CharacterSummary, stat: DynamicStatRef): number {
@@ -845,8 +847,8 @@ function BlockFields({
                   const nextStat = (e.target.value || null) as DynamicStatRef | null
                   onChange({
                     ...block,
-                    scaleByStat: nextStat === null || nextStat === 'proficiency' ? undefined : nextStat,
-                    scaleByProficiency: nextStat === 'proficiency' ? true : undefined,
+                    scaleByStat: nextStat ?? undefined,
+                    scaleByProficiency: undefined,
                   })
                 }}
               >
@@ -883,7 +885,7 @@ function BlockFields({
                 </select>
                 {condition?.kind==='has_status' && <><select aria-label="增伤状态" value={['vulnerable','restrained','hidden'].includes(condition.statusId)?condition.statusId:'custom'} onChange={e=>update({...bonus,condition:{...condition,statusId:e.target.value==='custom'?'custom_status':e.target.value}})}><option value="vulnerable">脆弱</option><option value="restrained">束缚</option><option value="hidden">隐匿</option><option value="custom">自定义状态</option></select>{!['vulnerable','restrained','hidden'].includes(condition.statusId)&&<input aria-label="自定义状态" value={condition.statusId} onChange={e=>update({...bonus,condition:{...condition,statusId:e.target.value}})} />}</>}
                 <span>额外</span><input aria-label="增伤公式" value={bonus.formula} onChange={e=>update({...bonus,formula:e.target.value})} />
-                <label className="ae-check"><input type="checkbox" checked={Boolean(bonus.scaleByProficiency)} onChange={e=>update({...bonus,scaleByProficiency:e.target.checked})} />按熟练度</label>
+                <label className="ae-check"><input type="checkbox" checked={effectiveDamageScaleStat(bonus) === 'proficiency'} onChange={e=>update({...bonus,scaleByStat:e.target.checked?'proficiency':undefined,scaleByProficiency:undefined})} />按熟练度</label>
                 <button type="button" aria-label="删除条件增伤" onClick={()=>onChange({...block,conditionalBonuses:block.conditionalBonuses!.filter((_,i)=>i!==index)})}>×</button>
               </div>
             })}
@@ -1851,7 +1853,6 @@ export default function ActionEditorDialog({
                     {PLAYER_ACTION_PRESETS.map(preset => (
                       <button key={preset.id} type="button" role="menuitem" onClick={() => addFromPreset(preset)}>
                         <strong>{preset.name}</strong>
-                        {preset.groupName && <small>{preset.groupName}</small>}
                       </button>
                     ))}
                   </div>

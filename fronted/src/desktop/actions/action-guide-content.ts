@@ -175,7 +175,6 @@ export const GUIDE_AI_EXAMPLE_AOE_SPELL = {
   schemaVersion: 1,
   id: 'starfall_shock',
   name: '星陨震爆',
-  groupName: '奥术领域',
   scope: 'character',
   equipped: false,
   range: 'far',
@@ -255,7 +254,7 @@ export const GUIDE_AI_EXAMPLE_DASH_STRIKE = {
           id: 'slash_dmg',
           formula: '1d10',
           useWeapon: 'primary',
-          scaleByProficiency: true,
+          scaleByStat: 'proficiency',
           damageType: 'physical',
           conditionalBonuses: [
             {
@@ -303,12 +302,11 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 - id: 唯一标识，仅限英文字母/数字/下划线/连字符（正则 ^[\\w-]{1,128}$），严禁包含中文或空格
 - name: 行动中文名称（1~48 字）
 - description?: 简短说明（可选，0~240 字）
-- groupName?: 分组名（可选，如领域卡系列名，1~32 字，不可为空字符串）
 - scope: 固定填写 "character"（或 "any" / "enemy"）
 - equipped: 固定填写 false（导入后落入草稿区，避免超出最多 6 个装配上限）
 - range?: "self" | "melee" | "very_close" | "close" | "far"（编辑器射程上限为 far，勿使用 very_far）
 - tags?: 字符串数组（最多 12 个，每个 1~32 字）
-- trigger: 固定为 { "kind": "on_manual_cast" }（可带可选 buttonLabel，1~32 字）
+- trigger: 固定为 { "kind": "on_manual_cast" }
 - body: ActionBlock 数组
 - 硬性上限：单个行动最多 60 个积木（MAX_BLOCKS = 60，含嵌套子积木）；嵌套深度最多 3 层（MAX_DEPTH = 3，即顶层为 0 层，最多嵌套 3 层容器）；单角色最多 64 条行动、总包不超过 128KB。
 - 所有 id 字段（行动 id、积木 id、conditionalBonuses[].id、prompt_choice.options[].id）均须满足 ^[\\w-]{1,128}$，且选项 id 不得为 "__skip__"。
@@ -328,7 +326,7 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 四、13 种积木（ActionBlock）精确字段定义
 【触发与检定】
 1. pay_resource（消耗资源）:
-   { kind: "pay_resource", id, actor: "self" | "room", resource: "hope" | "fear" | "meta_currency" | "stress" | "armor" | "hp" | "indicator", indicatorName?: "仅indicator必填 1~32字", amount: DynamicInt(1..99), onInsufficient?: "warn" | "abort" }
+   { kind: "pay_resource", id, actor: "self" | "room", resource: "hope" | "fear" | "stress" | "armor" | "hp" | "indicator", indicatorName?: "仅indicator必填 1~32字", amount: DynamicInt(1..99), onInsufficient?: "warn" | "abort" }
 2. roll_action_check（投掷动作检定）:
    { kind: "roll_action_check", id, trait: "primary_weapon" | "secondary_weapon" | "spellcast" | "agility" | "strength" | "finesse" | "instinct" | "presence" | "knowledge", modifier?: DynamicInt(-99..99), advantage: "auto" | "normal" | "advantage" | "disadvantage", difficulty?: <0..99整数> | "target_defense" }
 3. request_reaction_roll（发起反应检定）:
@@ -336,15 +334,15 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 
 【伤害与资源】
 4. deal_damage（造成伤害）:
-   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByProficiency?: boolean, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, rollMode?: "normal"|"advantage"|"disadvantage", mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByProficiency?: boolean, scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
-   （说明：conditionalBonuses 最多 4 条，按每个命中目标分别判定；使用 scaleByStat 时可省略 scaleByProficiency）
+   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
+   （说明：conditionalBonuses 最多 4 条，按每个命中目标分别判定；按熟练度缩放请填写 scaleByStat: "proficiency"）
 5. modify_resource（增减/恢复资源）:
    { kind: "modify_resource", id, target: "self" | "targets", resource: "hp" | "stress" | "armor" | "hope" | "fear" | "indicator", indicatorName?: "仅indicator必填 1~32字", mode: "heal" | "mark" | "add" | "subtract", amount: DynamicInt(1..99) }
    （说明：resource 为 "indicator" 且 mode 为 "add" 或 "heal" 时，若角色卡尚无同名指示物会自动新建）
 
 【状态与分支】
 6. apply_status（施加状态）:
-   { kind: "apply_status", id, target: "self" | "targets", statusId: "<1~64字>", label: "<中文显示名 1~64字>", polarity: "buff" | "debuff" | "neutral", stacks?: DynamicInt(1..99), visibility?: "public" | "gm_only", expiresOn: "manual" | "on_next_roll" | "on_hp_cleared" | "end_of_scene", effects?: [{ kind: "grant_advantage_against" | "impose_disadvantage_against" | "resistance_physical" | "resistance_magic" | "prevent_movement" | "evasion_mod" | "damage_mod" | "roll_advantage" | "roll_disadvantage", value?: <-99..99整数> }] }
+   { kind: "apply_status", id, target: "self" | "targets", statusId: "<1~64字>", label: "<中文显示名 1~64字>", polarity: "buff" | "debuff" | "neutral", stacks?: DynamicInt(1..99), visibility?: "public" | "gm_only", expiresOn: "manual" | "on_next_roll" | "on_hp_cleared" | "end_of_scene", effects?: [{ kind: "grant_advantage_against" | "impose_disadvantage_against" | "resistance_physical" | "resistance_magic" | "prevent_movement" | "evasion_mod", value?: <-99..99整数> }] }
    内置 3 种常用状态推荐直接复用：
    - vulnerable（脆弱, debuff, effects: [{ kind: "grant_advantage_against" }]）
    - restrained（束缚, debuff, effects: [{ kind: "prevent_movement" }]）

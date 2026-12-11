@@ -1,11 +1,8 @@
 import { memo, useState } from 'react'
-import { BUILTIN_STATUS_PRESETS, type ActorStatus, type CharacterSummary, type StatusPolarity, type TrackResource } from '@dhgc/shared/desktop'
+import { ACTION_EXPIRY_ZH, ACTION_TRAIT_ZH, BUILTIN_STATUS_PRESETS, CHARACTER_ATTRIBUTES, type ActorStatus, type CharacterSummary, type StatusPolarity, type TrackResource } from '@dhgc/shared/desktop'
 import ResourceTrack from './ResourceTrack'
 
-const attributes: Array<[keyof CharacterSummary['attributes'], string]> = [
-  ['agility', '敏捷'], ['strength', '力量'], ['finesse', '灵巧'],
-  ['instinct', '本能'], ['presence', '风度'], ['knowledge', '知识'],
-]
+const attributes: Array<[keyof CharacterSummary['attributes'], string]> = CHARACTER_ATTRIBUTES.map(key => [key, ACTION_TRAIT_ZH[key]])
 
 function weaponDamageDice(damage: string | null): string | null {
   return damage?.replace(/^(?:敏捷|力量|灵巧|本能|风度|知识)\s*[：:]\s*/, '').trim() || null
@@ -113,7 +110,7 @@ function CharacterSummaryCard({
           <span
             key={status.id}
             className={`character-status-tag character-status-tag--${status.polarity} ${status.visibility === 'gm_only' ? 'is-gm-only' : ''}`}
-            title={`${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${status.expiresOn === 'manual' ? '手动移除' : status.expiresOn === 'on_next_roll' ? '下次掷骰后清除' : status.expiresOn === 'on_hp_cleared' ? '恢复生命后清除' : '场景结束清除'}）`}
+            title={`${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${ACTION_EXPIRY_ZH[status.expiresOn]}）`}
           >
             <span className="character-status-tag__label">{status.label}{status.stacks > 1 ? ` ×${status.stacks}` : ''}</span>
             {onRemoveStatus && <button type="button" className="character-status-tag__remove" aria-label={`移除状态 ${status.label}`} disabled={!ready} onClick={() => onRemoveStatus(status)}>×</button>}

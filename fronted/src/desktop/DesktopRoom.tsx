@@ -23,7 +23,7 @@ import CombatDamageModal from './combat/CombatDamageModal'
 import ActionEditorDialog from './actions/ActionEditorDialog'
 import ActionChoiceModal from './actions/ActionChoiceModal'
 import ReactionRollModal from './actions/ReactionRollModal'
-import { formatActionRoomSummary, runActionScript, type ActionTarget, type ResourceUndoEntry } from './actions/action-runner'
+import { formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, type ActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -738,6 +738,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'room.adjustFear', delta })
         continue
       }
+      if (entry.resource.startsWith('enemy:')) continue
       const character = room.characters.find(c => c.name === entry.name)
       if (!character) continue
       if (entry.resource === 'hope') {
@@ -752,6 +753,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
           const delta = entry.delta > 0 ? 1 : -1
           for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id: indicator.id, delta })
         }
+      }
+    }
+    for (const { tokenId, enemyId, enemyStatus } of resolveEnemyUndoPatches(room.map?.tokens, entries)) {
+      submit({ type: 'map.token.update', id: tokenId, patch: { enemyStatus } })
+      if (enemyId) {
+        setEnemyHand(current => current.map(card => card.instanceId === enemyId
+          ? { ...card, hpMarked: enemyStatus.hpMarked, stressMarked: enemyStatus.stressMarked }
+          : card))
       }
     }
     setCombatToast(null)

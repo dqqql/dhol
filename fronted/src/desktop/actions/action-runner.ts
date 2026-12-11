@@ -55,6 +55,27 @@ export function resolveDynamicInt(expr: DynamicInt, actor: CharacterSummary | un
   return { value, detail: `引用${name} ${raw}${shifted !== raw ? `，调整后 ${shifted}` : ''}${value !== shifted ? `，按保底或上限取 ${value}` : ''}` }
 }
 export interface ResourceUndoEntry { name: string; resource: string; delta: number; index?: number }
+export function resolveEnemyUndoPatches(
+  tokens: readonly MapToken[] | undefined,
+  entries: readonly ResourceUndoEntry[],
+): Array<{ tokenId: string; enemyId?: string; enemyStatus: NonNullable<MapToken['enemyStatus']> }> {
+  const patches = new Map<string, { enemyId?: string; enemyStatus: NonNullable<MapToken['enemyStatus']> }>()
+  for (const entry of entries) {
+    const match = /^enemy:(.+):(hp|stress)$/.exec(entry.resource)
+    if (!match) continue
+    const [, tokenId, track] = match
+    const token = tokens?.find(t => t.id === tokenId)
+    if (!token?.enemyStatus) continue
+    const current = patches.get(tokenId) ?? {
+      enemyId: token.binding?.kind === 'enemy' ? token.binding.enemyId : undefined,
+      enemyStatus: { ...token.enemyStatus },
+    }
+    if (track === 'hp') current.enemyStatus.hpMarked = Math.max(0, Math.min(current.enemyStatus.hpMax, current.enemyStatus.hpMarked + entry.delta))
+    else current.enemyStatus.stressMarked = Math.max(0, Math.min(current.enemyStatus.stressMax, current.enemyStatus.stressMarked + entry.delta))
+    patches.set(tokenId, current)
+  }
+  return [...patches.entries()].map(([tokenId, item]) => ({ tokenId, ...item }))
+}
 export interface ActionRunOptions {
   mode: 'live' | 'dry_run'
   script: ActionScript
@@ -447,7 +468,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               const marks = total >= target.thresholdSevere ? 3 : total >= target.thresholdMajor ? 2 : total > 0 ? 1 : 0
               if (marks) enemyHpNote = applyEnemyTokenTrack(target, 'hp', marks, true).note ?? ''
             }
-            else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1}}) }
+            else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),severity:total>=target.thresholdSevere?'severe':total>=target.thresholdMajor?'major':'minor',suggestedHp:total>=target.thresholdSevere?3:total>=target.thresholdMajor?2:1,...(block.bypassArmor ? { bypassArmor: true } : {})}}) }
             targetDamages.push({ name: target.name, total, hpNote: enemyHpNote })
           }
           const damageLabel = `${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`

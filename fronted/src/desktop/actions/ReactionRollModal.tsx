@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ActionInteractionPrompt, CharacterAttribute } from '@dhgc/shared/desktop'
-
-const TRAIT_LABELS: Record<CharacterAttribute, string> = {
-  agility: '敏捷',
-  strength: '力量',
-  finesse: '灵巧',
-  instinct: '本能',
-  presence: '风度',
-  knowledge: '知识',
-}
+import { ACTION_TRAIT_ZH, type ActionInteractionPrompt } from '@dhgc/shared/desktop'
 
 export default function ReactionRollModal({
   prompt,
@@ -72,11 +63,11 @@ export default function ReactionRollModal({
       onCancel={e => { e.preventDefault(); onIgnore() }}
     >
       <div className="combat-damage-prompt__head">
-        <strong>反应掷骰 · {TRAIT_LABELS[prompt.trait]}</strong>
+        <strong>反应掷骰 · {ACTION_TRAIT_ZH[prompt.trait]}</strong>
         <span>{remaining} 秒</span>
       </div>
       <p>{prompt.attackerName} 使用「{prompt.actionName}」→ {prompt.targetCharacterName}</p>
-      <p>需要 {TRAIT_LABELS[prompt.trait]} 反应掷骰 · 难度 {prompt.difficulty}</p>
+      <p>需要 {ACTION_TRAIT_ZH[prompt.trait]} 反应掷骰 · 难度 {prompt.difficulty}</p>
       <div className="combat-damage-prompt__progress"><span style={{ width: `${remaining * 5}%` }} /></div>
       <div className="combat-damage-prompt__actions">
         <button
