@@ -38,7 +38,12 @@ import { clearRoomOwnerKey, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomHist
 import './components/character-panel/character-panel.css'
 import './combat/combat.css'
 
-export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { session: DesktopSession; onLeave: () => void; onSessionRefresh?: (next: DesktopSession) => void }) {
+export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntryResult }: {
+  session: DesktopSession
+  onLeave: () => void
+  onSessionRefresh?: (next: DesktopSession) => void
+  onEntryResult?: (error?: string) => void
+}) {
   const sync = useMemo(() => new RoomSync({
     roomId: session.roomId,
     actorId: session.playerId,
@@ -145,6 +150,12 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
   const ui = useSyncExternalStore(sync.ui.subscribe, sync.ui.getState)
   const room = state.room
   const ready = state.connection === 'ready'
+  useEffect(() => {
+    if (!onEntryResult) return
+    if (ready && room) onEntryResult()
+    else if (state.connection === 'expired') onEntryResult(state.reason || '房间或会话已过期')
+    else if (state.connection === 'reconnecting') onEntryResult(state.reason || '网络连接失败。')
+  }, [onEntryResult, ready, room, state.connection, state.reason])
   const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
   const currentGmId = room?.gmId ?? room?.members[0]?.id ?? null
   const isGm = Boolean(currentGmId && currentGmId === session.playerId)
@@ -889,7 +900,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh }: { se
         </div>
       )}
 
-      {!room && state.connection !== 'expired' ? (
+      {!room && !onEntryResult && state.connection !== 'expired' ? (
         <div className="loading-state" role="status">
           <span />
           <p>正在建立安全连接并同步房间…</p>
