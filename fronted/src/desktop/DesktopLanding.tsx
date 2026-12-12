@@ -11,7 +11,7 @@ const errors: Record<string, string> = {
   INVALID_BACKUP: '备份文件无效或不是新版房间备份。'
 }
 
-export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { onEnter: (session: DesktopSession) => void; initialInviteCode?: string }) {
+export default function DesktopLanding({ onEnter, onStart, onFailure, connectionError, initialInviteCode = '' }: { onEnter: (session: DesktopSession) => void; onStart?: (code?: string) => void; onFailure?: () => void; connectionError?: string; initialInviteCode?: string }) {
   const [nickname, setNickname] = useState(() => getSavedNickname())
   const [roomName, setRoomName] = useState('')
   const [inviteCode, setInviteCode] = useState(initialInviteCode)
@@ -24,9 +24,7 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
     return saved ? getRoomHistory(saved) : []
   })
   const [animKey, setAnimKey] = useState(0)
-  const [flyingCode, setFlyingCode] = useState<string | null>(null)
   const [historyMenu, setHistoryMenu] = useState<{ nickname: string; code: string; x: number; y: number } | null>(null)
-  const joinButtonRef = useRef<HTMLButtonElement | null>(null)
   const historyMenuRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -67,14 +65,18 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
   }
 
   async function request(path: string, body: unknown) {
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 30000)
     setBusy(true)
     setError('')
     try {
       const joining = path === '/api/v2/rooms/join'
       const joinBody = body as { invite_code?: string; inviteCode?: string }
-      const savedCodeKey = joining ? getRoomOwnerKeyByCode((joinBody.invite_code ?? joinBody.inviteCode ?? '').trim().toUpperCase()) : null
+      const code = joining ? (joinBody.invite_code ?? joinBody.inviteCode ?? '').trim().toUpperCase() : undefined
+      onStart?.(code)
+      const savedCodeKey = code ? getRoomOwnerKeyByCode(code) : null
       const send = (ownerKey?: string) => fetch(`${apiBase()}${path}`, {
-        method: 'POST',
+        method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...(ownerKey ? { 'X-Room-Owner-Key': ownerKey } : {}) },
         body: JSON.stringify(body)
       })
@@ -103,8 +105,10 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
 
       onEnter(result.session)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '网络连接失败。')
+      onFailure?.()
+      setError(controller.signal.aborted ? '网络连接超时。' : cause instanceof Error ? cause.message : '网络连接失败。')
     } finally {
+      window.clearTimeout(timeout)
       setBusy(false)
     }
   }
@@ -119,69 +123,15 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
     )
   }
 
-  function handleSelectHistoryRoom(room: HistoryRoomItem, cardEl: HTMLElement) {
-    if (busy || flyingCode) return
-    setHistoryMenu(null)
-    const currentNickname = nickname.trim()
-    if (!currentNickname) return
-
-    setFlyingCode(room.code)
-    setError('')
-
-    const targetEl = joinButtonRef.current || document.getElementById('invite-code')
-    if (!targetEl) {
-      setInviteCode(room.code)
-      void request('/api/v2/rooms/join', {
-        nickname: currentNickname,
-        invite_code: room.code
-      }).finally(() => {
-        setFlyingCode(null)
-      })
-      return
-    }
-
-    const fromRect = cardEl.getBoundingClientRect()
-    const toRect = targetEl.getBoundingClientRect()
-
-    const clone = cardEl.cloneNode(true) as HTMLElement
-    clone.classList.add('landing-history-card--flying-clone')
-    clone.style.position = 'fixed'
-    clone.style.left = `${fromRect.left}px`
-    clone.style.top = `${fromRect.top}px`
-    clone.style.width = `${fromRect.width}px`
-    clone.style.height = `${fromRect.height}px`
-    clone.style.margin = '0'
-    clone.style.zIndex = '99999'
-    clone.style.pointerEvents = 'none'
-    clone.style.boxShadow = '6px 6px 0px rgba(10, 10, 10, 0.45)'
-    clone.style.transition = 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease'
-    document.body.appendChild(clone)
-
-    cardEl.style.opacity = '0'
-
-    requestAnimationFrame(() => {
-      const deltaX = (toRect.left + toRect.width / 2) - (fromRect.left + fromRect.width / 2)
-      const deltaY = (toRect.top + toRect.height / 2) - (fromRect.top + fromRect.height / 2)
-      clone.style.transform = `translate(${deltaX}px, ${deltaY}px) scale(0.65)`
-      clone.style.opacity = '0.85'
-    })
-
-    setTimeout(() => {
-      if (clone.parentNode) clone.parentNode.removeChild(clone)
-      cardEl.style.opacity = ''
-      setInviteCode(room.code)
-      void request('/api/v2/rooms/join', {
-        nickname: currentNickname,
-        invite_code: room.code
-      }).finally(() => {
-        setFlyingCode(null)
-      })
-    }, 450)
+  function handleSelectHistoryRoom(room: HistoryRoomItem) {
+    if (busy || !nickname.trim()) return
+    setInviteCode(room.code)
+    void request('/api/v2/rooms/join', { nickname: nickname.trim(), invite_code: room.code })
   }
 
   function openHistoryMenu(event: MouseEvent<HTMLButtonElement>, room: HistoryRoomItem) {
     event.preventDefault()
-    if (busy || flyingCode) return
+    if (busy) return
     setHistoryMenu({
       nickname: nickname.trim(),
       code: room.code,
@@ -249,7 +199,7 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
             </section>
 
             {/* 错误提示 */}
-            {error && <p className="landing-error-bar" role="alert">{error}</p>}
+            {(error || connectionError) && <p className="landing-error-bar" role="alert">{error || connectionError}</p>}
 
             {/* 三栏核心动作区 */}
             <div className="landing-grid">
@@ -295,7 +245,6 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
                     />
                   </div>
                   <button
-                    ref={joinButtonRef}
                     type="submit"
                     className="landing-btn-submit"
                     disabled={busy || !canJoin}
@@ -350,18 +299,16 @@ export default function DesktopLanding({ onEnter, initialInviteCode = '' }: { on
             </header>
             <div className="landing-history__grid">
               {historyRooms.map((room, index) => {
-                const isFading = flyingCode !== null && flyingCode !== room.code
-                const isFlyingSource = flyingCode === room.code
                 return (
                   <button
                     key={`${animKey}:${room.code}`}
                     type="button"
-                    className={`landing-history-card${isFading ? ' landing-history-card--fading' : ''}${isFlyingSource ? ' landing-history-card--flying-source' : ''}`}
+                    className="landing-history-card"
                     style={{ animationDelay: `${index * 70}ms` }}
-                    onClick={event => handleSelectHistoryRoom(room, event.currentTarget)}
+                    onClick={() => handleSelectHistoryRoom(room)}
                     onContextMenu={event => openHistoryMenu(event, room)}
                     title={`加入房间：${room.name} (${room.code})`}
-                    disabled={busy || flyingCode !== null}
+                    disabled={busy}
                   >
                     <span className="landing-history-card__code">{room.code}</span>
                     <span className="landing-history-card__name">{room.name}</span>

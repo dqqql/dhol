@@ -1,0 +1,74 @@
+.room-entry {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 2147483647;
+  touch-action: none;
+  .center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    will-change: transform;
+  }
+  .stamp {
+    font:
+      bold 16px Consolas,
+      monospace;
+    padding: 5px 9px 5px 13px;
+    letter-spacing: 4px;
+    border: 2px solid;
+  }
+
+  #entry-axis {
+    width: 170vmax;
+    height: 170vmax;
+    transform: rotate(32deg);
+  }
+  .page {
+    position: absolute;
+    width: 50.1%;
+    will-change: transform;
+    height: 100%;
+    background: var(--blue);
+    right: 49.9%;
+    border-right: 3px solid #111;
+  }
+  #entry-right {
+    left: 50%;
+    background: #111;
+    border-left: 8px solid var(--red);
+  }
+  .page:before {
+    content: '';
+    position: absolute;
+    inset: 0 3vmin 0 auto;
+    border-right: 2px solid #111;
+  }
+  #entry-right:before {
+    left: 2vmin;
+    right: auto;
+    border-color: var(--red);
+  }
+  #entry-blade {
+    width: 42vmin;
+    z-index: 1;
+  }
+  #entry-slash {
+    height: 100%;
+    background: white;
+    width: 6px;
+    box-shadow: 6px 0 var(--red);
+    transform-origin: top;
+  }
+  #entry-stamp {
+    position: absolute;
+    right: 5vw;
+    bottom: max(12vh, 88px);
+    color: white;
+  }
+  .die {
+    width: 19vmin;
+    height: 19vmin;
+  }
+}

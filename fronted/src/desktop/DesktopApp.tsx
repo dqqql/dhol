@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import RoomEntryTransition from './components/RoomEntryTransition'
+import { useCallback, useEffect, useState } from 'react'
 import DesktopLanding from './DesktopLanding'
 import DesktopRoom from './DesktopRoom'
 import { apiBase, resolveWebsocketUrl, type DesktopSession } from './desktop-api'
@@ -22,20 +23,63 @@ function restore(targetRoom: string | null): DesktopSession | null {
 export default function DesktopApp() {
   const [targetRoom, setTargetRoom] = useState(() => roomCodeFromSearch(window.location.search))
   const [session, setSession] = useState<DesktopSession | null>(() => restore(targetRoom))
-  function enter(next: DesktopSession) {
-    const normalized = normalize(next)
+  const [entry, setEntry] = useState<'waiting' | 'ready' | 'failed' | null>(null)
+  const [covered, setCovered] = useState(false)
+  const [code, setCode] = useState<string>()
+  const [error, setError] = useState('')
+  const connecting = entry === 'waiting' && !!session
+
+  function fail(message = '') {
+    setSession(null)
+    setError(message)
+    setEntry('failed')
+  }
+
+  useEffect(() => {
+    if (!connecting) return
+    const timeout = window.setTimeout(() => fail('房间同步超时，请重试。'), 30000)
+    return () => window.clearTimeout(timeout)
+  }, [connecting])
+
+  const enter = useCallback((normalized: DesktopSession) => {
     localStorage.setItem(SESSION_KEY, JSON.stringify(normalized))
     const url = new URL(window.location.href)
     url.searchParams.set('room', normalized.inviteCode)
     window.history.replaceState(null, '', url)
     setTargetRoom(normalized.inviteCode)
     setSession(normalized)
-  }
+  }, [])
+  const refresh = useCallback((next: DesktopSession) => enter(normalize(next)), [enter])
   function leave() {
     localStorage.removeItem(SESSION_KEY)
     setSession(null)
   }
-  return session
-    ? <DesktopRoom key={`${session.roomId}:${session.playerId}`} session={session} onLeave={leave} onSessionRefresh={enter} />
-    : <DesktopLanding onEnter={enter} initialInviteCode={targetRoom ?? ''} />
+  return <>
+    {(!session || entry) && <div hidden={covered && !!session} inert={!!entry}>
+      <DesktopLanding initialInviteCode={targetRoom ?? ''} connectionError={error}
+        onStart={invite => {
+          setError('')
+          setCode(invite)
+          setCovered(false)
+          setEntry('waiting')
+        }}
+        onEnter={next => setSession(normalize(next))}
+        onFailure={fail} />
+    </div>}
+    {session && <div hidden={!!entry && !covered} inert={!!entry}>
+      <DesktopRoom key={`${session.roomId}:${session.playerId}`} session={session} onLeave={leave}
+        onSessionRefresh={refresh}
+        onEntryResult={connecting ? message => {
+          if (message) return fail(message)
+          try {
+            enter(session)
+            setEntry('ready')
+          } catch {
+            fail('无法保存房间会话，请重试。')
+          }
+        } : undefined} />
+    </div>}
+    {entry && <RoomEntryTransition status={entry} code={session?.inviteCode ?? code}
+      onCovered={() => setCovered(true)} onFinish={() => setEntry(null)} />}
+  </>
 }
