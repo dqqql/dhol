@@ -601,12 +601,16 @@
       ring(r - band * 0.73, W, band * 0.15);
       if (!o.thin) ring(r * 0.85, K, 2 * w);
     }
-    function Slash({ u, p, s, o }) {
-      const { angle, curvature = 24, count = 1, span = 36 } = o;
+    const MELEE_SCALE = 1.5;
+    function Slash({ u, p, s: size, o }) {
+      const s = size * MELEE_SCALE, span = 36;
+      const { angle, curvature = 24, count = 1 } = o;
       const end = Math.min(1, u * 3.6),
         start = Math.max(0, (u - 0.54) / 0.46);
       for (let j = 0; j < count; j++)
         at(0, 0, angle + j * (o.spread || 0), () => {
+          // Keep the midpoint between the blade tips fixed across mirrored strokes.
+          ctx.translate(0, -curvature * s / 2);
           const edge = [],
             inside = [];
           for (let i = 0; i <= 20; i++) {
@@ -620,18 +624,18 @@
           const blade = edge.concat(inside);
           ctx.lineJoin = "bevel";
           poly(blade, p.main, W, 5);
-          poly(blade, p.main, K, 2, span > 60);
+          poly(blade, p.main);
           for (let i = 0; i < 2; i++) {
             const d = span * s,
               y = (0.16 + i * 0.14) * d;
             poly(
-              [d * (2 * start - 1), y, d * (2 * end - 1), y - 0.22 * d, d * (start + end - 1), y - 0.15 * d],
+              [d * (2 * start - 1) * 0.9, y, d * (2 * end - 1) * 0.68, y - 0.22 * d, d * (start + end - 1), y - 0.15 * d],
               i ? K : p.main,
               null,
             );
           }
           if (u > 0.24 && u < 0.58) {
-            const b = (0.58 - u) * Math.min(span * 1.45, 92) * s;
+            const b = (0.58 - u) * span * 1.45 * s;
             poly(
               [
                 -b,
@@ -868,9 +872,9 @@
   {"label":"闪电链","anchor":"line","life":"oneshot","color":5,"tracks":[
     ["Beam",0,360,"start:end"],["Impact",80],["Beam",100,340,"end:B"],["Impact",180],["Beam",200,320,"B:A"],["Impact",280]]},
   {"label":"刀光斩击","anchor":"point","life":"oneshot","color":1,"tracks":[
-    ["Slash",0,300,"end",{"angle":-0.77,"curvature":24,"count":1}],["Impact",80]]},
+    ["Slash",0,300,"end",{"angle":-0.77}],["Impact",80]]},
   {"label":"爪击","anchor":"point","life":"oneshot","color":1,"tracks":[
-    ["Slash",0,302,"end",{"angle":-0.65,"span":204,"curvature":82}],["Impact",80],["Slash",95,265,"end",{"angle":0.46,"span":204,"curvature":82}]]},
+    ["Slash",0,302,"end",{"angle":-0.77}],["Impact",80],["Slash",95,265,"end",{"angle":0.77}]]},
   {"label":"护甲护盾","anchor":"self","life":"loop","color":0,"tracks":[["Dome",0,4000,"self"]]},
   {"label":"治疗阵","anchor":"self","life":"oneshot","color":4,"tracks":[
     ["Shockwave",0,80,"self",{"charge":true}],["Impact",80],["Shockwave",80,510,"self",{"heal":true}],["Shards",100,620,"self",{"cross":true,"n":8}]]},
