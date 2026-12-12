@@ -70,6 +70,31 @@
     nav {
       border: var(--rule);
     }
+    nav {
+      max-height: max(225px, calc(100dvh - 470px));
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    summary {
+      cursor: pointer;
+      background: var(--k);
+      color: var(--p);
+      padding: 7px 10px;
+      font: 700 13px monospace;
+    }
+    nav button {
+      white-space: nowrap;
+    }
+    nav button[data-active="true"] span::before {
+      content: "● ";
+    }
+    @media (max-width: 1200px) {
+      nav button {
+        font-size: 12px;
+        gap: 4px !important;
+        padding: 0 5px !important;
+      }
+    }
     button,
     input {
       font: inherit;
@@ -88,7 +113,8 @@
       padding: 0 10px;
       border: none;
     }
-    nav button + button {
+    nav button + button,
+    details + details {
       border-top: var(--rule);
     }
     nav svg {
@@ -273,6 +299,10 @@
   </footer>
   <script>
     "use strict";
+    // Primitive index: Bolt / Beam (paths), Shockwave / GroundPatch (areas),
+    // Slash / Cone (arcs), Column (vertical sequences), Shards (debris),
+    // Dome / Assemble / Badge (attached geometry). Afterimage samples a path.
+    // Impact controls hit stop and paper flash or InvertFlash (one negative frame).
     const $ = (s) => document.querySelector(s),
       stage = $("main"),
       map = $("#map").getContext("2d"),
@@ -603,14 +633,15 @@
     }
     const MELEE_SCALE = 1.5;
     function Slash({ u, p, s: size, o }) {
-      const s = size * MELEE_SCALE, span = 36;
+      const s = size * MELEE_SCALE,
+        span = 36;
       const { angle, curvature = 24, count = 1 } = o;
       const end = Math.min(1, u * 3.6),
         start = Math.max(0, (u - 0.54) / 0.46);
       for (let j = 0; j < count; j++)
         at(0, 0, angle + j * (o.spread || 0), () => {
           // Keep the midpoint between the blade tips fixed across mirrored strokes.
-          ctx.translate(0, -curvature * s / 2);
+          ctx.translate(0, (-curvature * s) / 2);
           const edge = [],
             inside = [];
           for (let i = 0; i <= 20; i++) {
@@ -629,7 +660,14 @@
             const d = span * s,
               y = (0.16 + i * 0.14) * d;
             poly(
-              [d * (2 * start - 1) * 0.9, y, d * (2 * end - 1) * 0.68, y - 0.22 * d, d * (start + end - 1), y - 0.15 * d],
+              [
+                d * (2 * start - 1) * 0.9,
+                y,
+                d * (2 * end - 1) * 0.68,
+                y - 0.22 * d,
+                d * (start + end - 1),
+                y - 0.15 * d,
+              ],
               i ? K : p.main,
               null,
             );
@@ -858,27 +896,181 @@
         );
       }
     }
+    // A shared unit for the new printed motifs. Distances in the timeline are cells.
+    function motif(x, y, a, k, draw) {
+      at(x, y, a, () => {
+        ctx.scale(k, k);
+        draw();
+      });
+    }
+    // A fan of diverging strips. A full half-turn with a continuous edge forms a sweep.
+    function Cone({ u, t, p, s, o, radius }) {
+      const r = radius * ease(Math.min(1, u * 2.6)),
+        beat = floor(t * 0.03);
+      const decay = 1 - phase(Math.max(0, (u - 0.5) * 2));
+      for (let i = 0; i < o.n; i++)
+        at(0, 0, (i / (o.n - 1) - 0.5) * o.arc, () => {
+          const d = r * (0.73 + 0.27 * hash(i + 8)),
+            h = d * 0.085 * decay;
+          const back = d * Math.max(0.06, (u - 0.52) * 1.8);
+          poly(
+            [back, 0, d * 0.62, -h, d * 0.5, -h * 1.7, d, -h * 0.28, d * 0.86, h, d * 0.54, h * 0.3],
+            i % 2 ? p.main : p.dark,
+            K,
+            2,
+            i % 2,
+          );
+          poly([back, 0, d * 0.7, -h * 0.4, d * 0.94, 0, d * 0.57, h * 0.26], W, null);
+          motif(d * 0.64, 0, Math.PI + sin(i + beat) * 0.09, (d / 260) * decay, () => flame(p, beat + i));
+          diamond(d * 1.18, h, 6 * s * decay, 4 * s * decay, p.light);
+        });
+    }
+    // Vertical travel and stagger are independent of the falling or rising payload.
+    function Column({ t, p, s, o, u }) {
+      const { n = 1, delay = 0, spacing = 0 } = o;
+      const k = grid * s;
+      for (let i = 0; i < n; i++) {
+        const v = (u - i * delay) / (1 - (n - 1) * delay);
+        if (v < 0 || v >= 1) continue;
+        const tx = (i - (n - 1) / 2) * spacing * k,
+          ty = n === 1 ? 0 : (i % 2 ? 1 : -1) * k * 0.61;
+        const travel = o.rise ? ease(Math.min(1, v * 2)) : Math.min(1, (v / 0.38) ** 3);
+        const y = (o.rise ? -travel : travel - 1) * o.height * k;
+        const fade = 1 - phase(Math.max(0, (v - 0.62) / 0.38));
+        at(tx, ty, 0, () => {
+          if (o.bolt) {
+            at(0, -o.height * k, Math.PI / 2, () =>
+              Beam({ u: v, p, s: s * o.bolt, t, length: o.height * k }),
+            );
+          }
+          if (o.flames) {
+            const w = k * fade;
+            poly([-w * 0.75, 0, -w, y * 0.65, -w * 0.25, y, w * 0.66, y, w, 0], p.main, K, 3, true);
+            poly([-w * 0.45, 0, -w * 0.26, y * 0.82, 0, y * 0.6, w * 0.32, y * 0.96, w * 0.48, 0], p.light);
+            poly([-w * 0.2, 0, 0, y * 0.71, w * 0.19, 0], W, null);
+            for (let j = -2; j <= 2; j++)
+              motif(j * w * 0.32, y + Math.abs(j) * w * 0.37, Math.PI / 2 + j * 0.44, w / 62, () =>
+                flame(p, floor(t * 0.03) + j + 2),
+              );
+          }
+          if (o.ice) {
+            if (v < 0.69) motif(0, y, 0.5 * Math.PI, s, () => crystal(p, 128, 17));
+            if (v >= 0.38) {
+              const q = (v - 0.38) / 0.62;
+              for (let j = 0; j < 6; j++) {
+                const a = j * 2.4,
+                  d = 70 * s * q;
+                motif(d * cos(a), d * (sin(a) - 1 + q), a + q * 3, s * fade, () => crystal(p, 30, 7));
+              }
+            }
+          }
+        });
+      }
+    }
+    // Radial cuts double as scorch marks, fractures and short impact rays.
+    function GroundPatch({ u, p, s, o, radius, t }) {
+      const beat = floor(t * 0.03);
+      if (o.rays) {
+        const d = radius * ease(Math.min(1, u * 5)),
+          w = (1 - phase(u)) * s;
+        for (let i = 0; i < o.rays; i++)
+          at(0, 0, (i * tau) / o.rays, () => {
+            const r = d * (0.51 + 0.49 * hash(i));
+            poly([0, 0, r * 0.43, -12 * w, r * 0.58, -4 * w, r, -9 * w, r * 0.56, 7 * w, r * 0.4, 0], K);
+            poly([0, 0, r * 0.43, -7 * w, r * 0.56, 2 * w, r * 0.4, -2 * w], p.main, null);
+          });
+        return;
+      }
+      const outline = [];
+      for (let i = 0; i < 32; i++) {
+        const a = (i * tau) / 32,
+          d = radius * (0.75 + hash(i) * 0.25);
+        outline.push(cos(a) * d, sin(a) * d * 0.65);
+      }
+      poly(outline, p.dark, K, 3, true);
+      const k = radius / 150;
+      for (let i = 0; i < 14; i++) {
+        const x = ((i % 5) - 2 + hash(i) * 0.4) * 0.29 * radius,
+          y = (floor(i / 5) - 1 + hash(i + 3) * 0.6) * radius * 0.31;
+        const v = (u * 2 + hash(i)) % 1;
+        motif(x, y, Math.PI / 2 + sin(i + beat * 0.2) * 0.14, (0.31 + hash(i) * 0.31) * k * s, () =>
+          flame(p, beat + i),
+        );
+        diamond(x + 10 * sin(tau * v), y - v * radius * 0.89, 5 * k * s, 9 * k * s, p.light);
+      }
+    }
+    // Arrange repeated facets around a centre, with an opening for the Token.
+    function Assemble({ u, p, s, o, age, life }) {
+      for (let i = 0; i < o.n; i++) {
+        const a = (i * tau) / o.n;
+        motif(0, 0, a, s, () => {
+          const d = 26 + (1 - life) * 42;
+          poly([d, -13, d + 17, -22, d + 32, -12, d + 29, 18, d + 15, 22, d, 13], p.light, K, 2);
+          poly([d + 3, 13, d + 16, 18, d + 31, 0, d + 15, -5], p.main, null, 0, true);
+          poly([d, -12, d + 14, -6, d + 27, -1, d + 16, -14], W, null);
+          if (age > i * 400 + 160)
+            poly([d, -8, d + 12, 1, d + 14, -4, d + 30, 9, d + 14, 1, d + 12, 6], K, W, 1);
+        });
+      }
+    }
+    // A badge can mount a repeated stroke at any angle around a tracked anchor.
+    function Badge({ t, p, s, o }) {
+      const step = floor(t / 110);
+      for (let j = 0; j < o.n; j++) {
+        const a = tau * (j / o.n + hash(step + j) * 0.24);
+        at(0, 0, a, () =>
+          at(46 * s, -32 * s, Math.PI / 2, () => Beam({ u: 0, t, p, s: s * 0.56, length: 68 * s })),
+        );
+      }
+    }
+    // A moving, tapered stack of path silhouettes, sampled in effect time.
+    function Afterimage({ length, u, s, p, o }) {
+      const progress = Math.min(1, u / 0.68);
+      for (let i = 3; i >= 0; i--) {
+        const q = progress - i * 0.23;
+        if (q < 0) continue;
+        const k = grid * s * o.width * (1 - i * 0.14) * (1 - phase(Math.max(0, (u - 0.68) / 0.32)));
+        motif(length * q, 0, 0, k, () => {
+          poly(o.path, i ? null : p.main, W, 5 / k);
+          poly(o.path, i ? null : p.main, K, 2 / k);
+        });
+      }
+    }
     // Timeline entries: primitive, start ms, duration ms, anchor (or segment), options.
     // prettier-ignore
     const presets=[
-  {"label":"火球术","anchor":"point","life":"oneshot","color":1,"radius":4,"tracks":[
+  {"group":"火 FIRE","label":"火球术","anchor":"point","life":"oneshot","color":1,"radius":4,"tracks":[
     ["Bolt",0,365,"start:end",{"width":23}],["Impact",365],["Shockwave",365,350,"end",{"burst":true}],["Shards",365,490,"end",{"n":20}]]},
-  {"label":"震荡波","anchor":"point","life":"oneshot","color":0,"radius":6,"tracks":[
+  {"group":"奥术 ARCANE","label":"震荡波","anchor":"point","life":"oneshot","color":0,"radius":6,"tracks":[
     ["Shockwave",0,80,"end",{"charge":true}],["Impact",80],["Shockwave",80,390,"end",{"spikes":36}],["Shockwave",139,390,"end",{"thin":true}],["Shockwave",206,390,"end",{"thin":true}]]},
-  {"label":"火焰箭","anchor":"line","life":"oneshot","color":1,"tracks":[
+  {"group":"火 FIRE","label":"火焰箭","anchor":"line","life":"oneshot","color":1,"tracks":[
     ["Bolt",0,330,"start:end",{"element":"fire"}],["Impact",330],["Shards",330,370,"end",{"element":"fire"}]]},
-  {"label":"冰刺","anchor":"line","life":"oneshot","color":0,"tracks":[
+  {"group":"冰 ICE","label":"冰刺","anchor":"line","life":"oneshot","color":0,"tracks":[
     ["Bolt",0,355,"start:end",{"element":"ice"}],["Impact",355],["Shards",355,450,"end",{"element":"ice"}]]},
-  {"label":"闪电链","anchor":"line","life":"oneshot","color":5,"tracks":[
+  {"group":"雷 LIGHTNING","label":"闪电链","anchor":"line","life":"oneshot","color":5,"tracks":[
     ["Beam",0,360,"start:end"],["Impact",80],["Beam",100,340,"end:B"],["Impact",180],["Beam",200,320,"B:A"],["Impact",280]]},
-  {"label":"刀光斩击","anchor":"point","life":"oneshot","color":1,"tracks":[
+  {"group":"近战 BLADE","label":"刀光斩击","anchor":"point","life":"oneshot","color":1,"tracks":[
     ["Slash",0,300,"end",{"angle":-0.77}],["Impact",80]]},
-  {"label":"爪击","anchor":"point","life":"oneshot","color":1,"tracks":[
+  {"group":"近战 BLADE","label":"爪击","anchor":"point","life":"oneshot","color":1,"tracks":[
     ["Slash",0,302,"end",{"angle":-0.77}],["Impact",80],["Slash",95,265,"end",{"angle":0.77}]]},
-  {"label":"护甲护盾","anchor":"self","life":"loop","color":0,"tracks":[["Dome",0,4000,"self"]]},
-  {"label":"治疗阵","anchor":"self","life":"oneshot","color":4,"tracks":[
+  {"group":"守护 AURA","label":"护甲护盾","anchor":"self","life":"loop","color":0,"tracks":[["Dome",0,4000,"self"]]},
+  {"group":"神圣 SPLENDOR","label":"治疗阵","anchor":"self","life":"oneshot","color":4,"tracks":[
     ["Shockwave",0,80,"self",{"charge":true}],["Impact",80],["Shockwave",80,510,"self",{"heal":true}],["Shards",100,620,"self",{"cross":true,"n":8}]]},
-  {"label":"毒雾","anchor":"point","life":"loop","color":4,"radius":3,"tracks":[["Shockwave",0,4000,"end",{"cloud":true}]]}
+  {"group":"毒 TOXIC","label":"毒雾","anchor":"point","life":"loop","color":4,"radius":3,"tracks":[["Shockwave",0,4000,"end",{"cloud":true}]]},
+  {"label":"火焰喷射","group":"火 FIRE","anchor":"cone","life":"oneshot","color":1,"radius":5,"tracks":[
+    ["Cone",0,510,"start:end",{"arc":0.94,"n":7}],["Impact",80]]},
+  {"label":"烈焰柱","group":"火 FIRE","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Shockwave",0,80,"end",{"charge":true}],["Impact",80],["Column",80,490,"end",{"height":4,"rise":true,"flames":true}],["Shards",80,440,"end",{"element":"fire"}]]},
+  {"label":"燃烧地面","group":"火 FIRE","anchor":"point","life":"loop","color":1,"radius":3,"tracks":[
+    ["GroundPatch",0,2600,"end",{}]]},
+  {"label":"冰锥雨","group":"冰 ICE","anchor":"point","life":"oneshot","color":0,"tracks":[
+    ["Column",0,800,"end",{"height":5,"n":6,"delay":0.1,"spacing":0.96,"ice":true}],["Impact",152]]},
+  {"label":"冰封","group":"冰 ICE","anchor":"self","life":"loop","color":0,"tracks":[
+    ["Assemble",0,2400,"self",{"n":8}]]},
+  {"label":"落雷","group":"雷 LIGHTNING","anchor":"point","life":"oneshot","color":5,"tracks":[
+    ["Shockwave",0,80,"end",{"charge":true}],["Impact",80,80],["GroundPatch",80,460,"end",{"rays":15}],["Column",80,270,"end",{"height":14,"bolt":2.2}]]},
+  {"label":"电弧缠绕","group":"雷 LIGHTNING","anchor":"self","life":"loop","color":5,"tracks":[
+    ["Badge",0,2200,"self",{"n":4}]]}
 ];
     const params = presets.map((p) => ({
       palette: derivePalette(colors[p.color]),
@@ -886,7 +1078,20 @@
       speed: 1,
       radius: p.radius,
     }));
-    const primitives = { Bolt, Beam, Shockwave, Slash, Shards, Dome };
+    const primitives = {
+      Bolt,
+      Beam,
+      Shockwave,
+      Slash,
+      Shards,
+      Dome,
+      Cone,
+      Column,
+      GroundPatch,
+      Assemble,
+      Badge,
+      Afterimage,
+    };
     let scheduled = false,
       active = [],
       last = 0,
@@ -896,11 +1101,18 @@
       shake = 0,
       flash = false,
       slow = false;
-    function Impact() {
+    function InvertFlash() {
+      ctx.drawImage(map.canvas, 0, 0, width, height);
+      ctx.globalCompositeOperation = "difference";
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    function Impact(duration = 60, mode = true) {
       if (!$("#impact").checked) return;
-      hold = 60;
+      hold = duration;
       shake = 145;
-      flash = true;
+      flash = mode;
     }
     function playPreset(preset, anchors, params) {
       if (!scheduled) {
@@ -911,8 +1123,14 @@
       }
       active.push({ preset, anchors, params, time: 0 });
     }
-    function render({ preset, anchors, params, time }) {
-      const s = params.size,
+    const ENTER = 160,
+      EXIT = 220;
+    function render({ preset, anchors, params, time, exitAt }) {
+      const life =
+        preset.life === "oneshot"
+          ? 1
+          : Math.min(1, time / ENTER) * (exitAt === undefined ? 1 : 1 - phase((time - exitAt) / EXIT));
+      const s = (params.size * grid) / 50,
         radius = params.radius ? params.radius * grid : 120 * s;
       for (const [type, start, duration, key, o = {}] of preset.tracks) {
         if (type === "Impact" || time < start) continue;
@@ -922,8 +1140,11 @@
         const dx = b ? b.x - a.x : 0,
           dy = b ? b.y - a.y : 0;
         const angle = Math.atan2(dy, dx);
-        at(a.x, a.y, angle, () =>
+        at(a.x, a.y, angle, () => {
+          ctx.scale(life, life);
           primitives[type]({
+            age: time,
+            life,
             u: t / duration,
             t,
             p: params.palette,
@@ -932,8 +1153,8 @@
             angle,
             length: Math.hypot(dx, dy),
             o,
-          }),
-        );
+          });
+        });
       }
     }
     function tick(now) {
@@ -945,12 +1166,14 @@
       active = active.filter((item) => {
         const { preset, params, time } = item;
         item.time += step * params.speed;
-        for (const [type, start] of preset.tracks)
-          if (type === "Impact" && time < start && item.time >= start) Impact();
+        for (const [type, start, duration, mode] of preset.tracks)
+          if (type === "Impact" && time < start && item.time >= start) Impact(duration, mode);
+        if (item.exitAt !== undefined) return item.time - item.exitAt < EXIT;
         return preset.life === "loop" || preset.tracks.some(([, start, d]) => item.time < start + d);
       });
       ctx.clearRect(0, 0, width, height);
-      if (flash) {
+      if (flash === "invert") InvertFlash();
+      else if (flash) {
         ctx.fillStyle = W;
         ctx.fillRect(0, 0, width, height);
       }
@@ -994,6 +1217,13 @@
         map.beginPath();
         map.moveTo(drag.start.x, drag.start.y);
         map.lineTo(guide.x, guide.y);
+        if (presets[selected].anchor === "cone") {
+          const a = Math.atan2(guide.y - drag.start.y, guide.x - drag.start.x),
+            half = presets[selected].tracks[0][4].arc / 2;
+          map.moveTo(drag.start.x, drag.start.y);
+          map.arc(drag.start.x, drag.start.y, params[selected].radius * grid, a - half, a + half);
+          map.closePath();
+        }
         map.setLineDash([8, 6]);
         map.strokeStyle = colors[1];
         map.lineWidth = 4;
@@ -1055,29 +1285,31 @@
       "M8 2h8v6h6v8h-6v6H8v-6H2V8h6Z",
       "M1 16 4 9l4 1 4-7 7 4 1 5 3 2-2 6H4ZM2 2h4v4H2Z",
     ];
-    const running = (p) => active.find((a) => a.preset === p);
+    const running = (p) => active.find((a) => a.preset === p && a.exitAt === undefined);
     function choose(i) {
       selected = i;
       const p = presets[i],
         v = params[i];
       presets.forEach((q, j) => {
-        const btn = $("nav").children[j],
+        const btn = buttons[j],
           loop = q.life === "loop";
         btn.setAttribute("aria-pressed", i === j);
-        btn.querySelector("span").textContent = loop
-          ? running(q)
-            ? "● 开"
-            : "○ 关"
-          : { self: "自身", point: "落点", line: "连线" }[q.anchor];
+        btn.dataset.active = loop && !!running(q);
+        btn.querySelector("span").textContent =
+          { self: "自身", point: "落点", line: "连线", cone: "锥" }[q.anchor] +
+          " · " +
+          (loop ? (running(q) ? "持续中" : "持续") : "一次");
       });
       $("#hint").textContent =
-        p.anchor === "self"
-          ? "点击 A / B 施放 · 拖动令牌移动"
-          : p.anchor === "line"
-            ? "点击从 A 发射 · 拖拽连线"
-            : p.life === "loop"
-              ? "点击放置或移位 · 再选关闭"
-              : "＋  点击选择落点";
+        p.anchor === "cone"
+          ? "从 A 拖拽瞄准 · 松开喷射"
+          : p.anchor === "self"
+            ? "点击 A / B 施放 · 拖动令牌移动"
+            : p.anchor === "line"
+              ? "点击从 A 发射 · 拖拽连线"
+              : p.life === "loop"
+                ? "点击放置或移位 · 再选关闭"
+                : "＋  点击选择落点";
       for (const k of ["size", "speed", "radius"]) {
         const el = $("#" + k);
         el.parentElement.hidden = !v[k];
@@ -1097,24 +1329,34 @@
       else playPreset(p, anchors, params[selected]);
       choose(selected);
     }
+    const groups = new Map(),
+      buttons = [];
+    for (const group of new Set(presets.map((p) => p.group))) {
+      const details = document.createElement("details");
+      details.open = true;
+      details.innerHTML = "<summary>" + group + "</summary>";
+      groups.set(group, details);
+      $("nav").append(details);
+    }
     presets.forEach((p, i) => {
       const button = document.createElement("button");
       button.innerHTML =
         '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="' +
-        icons[i] +
+        icons[presets.findIndex((q) => q.group === p.group)] +
         '"/></svg>' +
         p.label +
         "<span></span>";
       button.onclick = () => {
         const old = running(p);
-        if (p.life === "loop" && old && selected === i) active = active.filter((a) => a !== old);
+        if (p.life === "loop" && old && selected === i) old.exitAt = old.time;
         else if (p.anchor === "self" && (!old || p.life === "oneshot")) {
           selected = i;
           cast(tokens[0]);
         }
         choose(i);
       };
-      $("nav").append(button);
+      buttons.push(button);
+      groups.get(p.group).append(button);
     });
     function recolor(hex) {
       params[selected].palette = derivePalette(hex);
@@ -1140,7 +1382,7 @@
     stage.onpointerdown = (e) => {
       if (!e.isPrimary) return;
       const start = point(e);
-      drag = { start, token: hit(start) };
+      drag = presets[selected].anchor === "cone" ? { start: tokens[0] } : { start, token: hit(start) };
       stage.setPointerCapture(e.pointerId);
     };
     stage.onpointermove = (e) => {
@@ -1152,7 +1394,7 @@
       if (drag.token) {
         Object.assign(drag.token, p);
         bound(drag.token);
-      } else if (presets[selected].anchor === "line") guide = p;
+      } else if (["line", "cone"].includes(presets[selected].anchor)) guide = p;
       drawMap();
     };
     stage.onpointerup = (e) => {
