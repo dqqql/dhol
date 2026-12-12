@@ -919,9 +919,9 @@
             inner = [];
           for (let i = 0; i <= 36; i++) {
             const q = i / 36,
-              a = o.angle + ((front - back) * q + back - 0.5) * o.arc;
-            const d = r * (1 - j * 0.22),
-              w = (j ? 6 : 34) * s * sin(q * Math.PI) * (1 - phase(u) * 0.55);
+              a = o.angle + ((front - back) * q + back - 0.5) * o.arc * (1 - j * 0.09) + j * 0.12;
+            const d = r * (1 - j * 0.18),
+              w = (j ? 5 : 31) * s * sin(q * Math.PI) * (1 - phase(u) * 0.55);
             outer.push(cos(a) * d, sin(a) * d);
             inner.unshift(cos(a) * (d - w), sin(a) * (d - w));
           }
@@ -947,7 +947,9 @@
             i % 2,
           );
           poly([back, 0, d * 0.7, -h * 0.4, d * 0.94, 0, d * 0.57, h * 0.26], W, null);
-          motif(d * 0.64, 0, Math.PI + sin(i + beat) * 0.09, (d / 260) * decay, () => flame(p, beat + i));
+          motif(d * 0.64, 0, Math.PI + sin(i + beat) * 0.09, (d / 260) * decay * Math.sqrt(s), () =>
+            flame(p, beat + i),
+          );
           diamond(d * 1.18, h, 6 * s * decay, 4 * s * decay, p.light);
         });
     }
@@ -972,9 +974,8 @@
               poly([0, 0, -0.08, -3.8, 0, -4.8, 0.08, -3.8], p.light, null);
             });
           if (o.bolt) {
-            at(0, -o.height * k, Math.PI / 2, () =>
-              Beam({ u: v, p, s: s * o.bolt, t, length: o.height * k }),
-            );
+            const altitude = Math.max(height, o.height * k);
+            at(0, -altitude, Math.PI / 2, () => Beam({ u: v, p, s: s * o.bolt, t, length: altitude }));
           }
           if (o.flames) {
             const w = k * fade;
@@ -987,6 +988,7 @@
               );
           }
           if (o.ice) {
+            if (v < 0.38) diamond(0, 0, 16 * s, 5 * s, p.light);
             if (v < 0.69) motif(0, y, 0.5 * Math.PI, s, () => crystal(p, 128, 17));
             if (v >= 0.38) {
               const q = (v - 0.38) / 0.62;
@@ -1055,7 +1057,7 @@
         outline.push(cos(a) * d, sin(a) * d * 0.65);
       }
       poly(outline, p.dark, K, 3, true);
-      const k = radius / 150;
+      const k = radius / (grid * 3);
       for (let i = 0; i < 14; i++) {
         const x = ((i % 5) - 2 + hash(i) * 0.4) * 0.29 * radius,
           y = (floor(i / 5) - 1 + hash(i + 3) * 0.6) * radius * 0.31;
@@ -1087,7 +1089,7 @@
           const d = 26 + (1 - life) * 42;
           poly([d, -13, d + 17, -22, d + 32, -12, d + 29, 18, d + 15, 22, d, 13], p.light, K, 2);
           poly([d + 3, 13, d + 16, 18, d + 31, 0, d + 15, -5], p.main, null, 0, true);
-          poly([d, -12, d + 14, -6, d + 27, -1, d + 16, -14], W, null);
+          poly([d, -12, d + 14, -6, d + 27, -1, d + 16, -14], floor(u * 8) === i ? p.light : W, null);
           if (age > i * 400 + 160)
             poly([d, -8, d + 12, 1, d + 14, -4, d + 30, 9, d + 14, 1, d + 12, 6], K, W, 1);
         });
@@ -1116,9 +1118,10 @@
             poly(o.path, K, W, 4 / k);
             poly([-1, 0, -2.7, -0.23, -2.2, 0.1, -3.4, 0.35], p.light, null);
           } else {
-            poly(o.path, i ? null : p.main, W, 5 / k);
+            poly(o.path, i ? W : p.main, W, 5 / k);
             poly(o.path, i ? null : p.main, K, 2 / k);
-            poly([-1.9, 0, -0.4, -0.51, 0.3, 0, -0.4, 0.51], p.main, K, 1 / k);
+            poly([-2, 0, -0.4, -0.54, 0.3, 0, -0.4, 0.54], i ? p.main : W, K, 1 / k);
+            poly([-3.2, 0.64, -1.1, 0.55, -1.1, 0.73], K, null);
           }
         });
       }
@@ -1207,6 +1210,7 @@
       flash = false,
       slow = false;
     function InvertFlash() {
+      ctx.globalCompositeOperation = "destination-over";
       ctx.drawImage(map.canvas, 0, 0, width, height);
       ctx.globalCompositeOperation = "difference";
       ctx.fillStyle = "#fff";
@@ -1234,7 +1238,8 @@
       const life =
         preset.life === "oneshot"
           ? 1
-          : Math.min(1, time / ENTER) * (exitAt === undefined ? 1 : 1 - phase((time - exitAt) / EXIT));
+          : Math.min(1, (exitAt ?? time) / ENTER) *
+            (exitAt === undefined ? 1 : 1 - phase((time - exitAt) / EXIT));
       const s = ((params.size * grid) / 50) * (preset.group === "近战 BLADE" ? MELEE_SCALE : 1),
         radius = params.radius ? params.radius * grid : 120 * s;
       for (const [type, start, duration, key, o = {}] of preset.tracks) {
@@ -1277,8 +1282,7 @@
         return preset.life === "loop" || preset.tracks.some(([, start, d]) => item.time < start + d);
       });
       ctx.clearRect(0, 0, width, height);
-      if (flash === "invert") InvertFlash();
-      else if (flash) {
+      if (flash === true) {
         ctx.fillStyle = W;
         ctx.fillRect(0, 0, width, height);
       }
@@ -1286,10 +1290,12 @@
       map.canvas.style.transform = shake ? "translate(" + offset + "px," + -offset + "px)" : "";
       at(offset, -offset, 0, () => {
         for (const item of active) {
-          if (flash) render({ ...item, params: { ...item.params, palette: { main: K, dark: W, light: K } } });
+          if (flash === true)
+            render({ ...item, params: { ...item.params, palette: { main: K, dark: W, light: K } } });
           else render(item);
         }
       });
+      if (flash === "invert") InvertFlash();
       flash = false;
       $("#count").textContent = "ACTIVE " + active.length;
       frames++;
@@ -1378,18 +1384,17 @@
       drawMap();
     }
     new ResizeObserver(resize).observe(stage);
-    const icons = [
-      "M3 18 2 9l5 3L10 1l4 8 6-5 1 11-6 7H8zm5-2 4 4 5-5-5-4Z",
-      "M1 12 12 1l11 11-11 11zm4 0 7 7 7-7-7-7zm3 0 4-4 4 4-4 4Z",
-      "M1 22 12 8 8 7l15-6-6 15-1-5Z",
-      "M1 23 9 6l14-5-5 14zm5-5L19 5l-8 3Z",
-      "M14 1 3 14h8l-3 9 14-14h-9l5-8Z",
-      "M1 19Q12 16 23 1 17 17 1 19M5 23 21 12Q16 21 5 23",
-      "M1 2Q14 5 23 22Q12 11 1 2M1 22Q9 6 23 2Q11 12 1 22",
-      "M2 4 12 1l10 3-2 12-8 7-8-7zm10 0v15l6-5 1-8Z",
-      "M8 2h8v6h6v8h-6v6H8v-6H2V8h6Z",
-      "M1 16 4 9l4 1 4-7 7 4 1 5 3 2-2 6H4ZM2 2h4v4H2Z",
-    ];
+    const icons = {
+      "火 FIRE": "M3 18 2 9l5 3L10 1l4 8 6-5 1 11-6 7H8zm5-2 4 4 5-5-5-4Z",
+      "冰 ICE": "M1 23 9 6l14-5-5 14zm5-5L19 5l-8 3Z",
+      "雷 LIGHTNING": "M14 1 3 14h8l-3 9 14-14h-9l5-8Z",
+      "毒 TOXIC": "M1 16 4 9l4 1 4-7 7 4 1 5 3 2-2 6H4ZM2 2h4v4H2Z",
+      "神圣 SPLENDOR": "M8 2h8v6h6v8h-6v6H8v-6H2V8h6Z",
+      "奥术 ARCANE": "M1 12 12 1l11 11-11 11zm4 0 7 7 7-7-7-7zm3 0 4-4 4 4-4 4Z",
+      "近战 BLADE": "M1 19Q12 16 23 1 17 17 1 19M5 23 21 12Q16 21 5 23",
+      "暗影 SHADOW": "M0 16 8 10 5 8 24 3 16 10 20 12 0 21 7 15Z",
+      "守护 AURA": "M2 4 12 1l10 3-2 12-8 7-8-7zm10 0v15l6-5 1-8Z",
+    };
     const running = (p) => active.find((a) => a.preset === p && a.exitAt === undefined);
     function choose(i) {
       selected = i;
@@ -1436,7 +1441,7 @@
     }
     const groups = new Map(),
       buttons = [];
-    for (const group of new Set(presets.map((p) => p.group))) {
+    for (const group of Object.keys(icons)) {
       const details = document.createElement("details");
       details.open = true;
       details.innerHTML = "<summary>" + group + "</summary>";
@@ -1447,7 +1452,7 @@
       const button = document.createElement("button");
       button.innerHTML =
         '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="' +
-        icons[p.group === "暗影 SHADOW" ? 3 : presets.findIndex((q) => q.group === p.group)] +
+        icons[p.group] +
         '"/></svg>' +
         p.label +
         "<span></span>";
