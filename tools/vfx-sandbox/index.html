@@ -11,6 +11,8 @@ arcane / 震荡波、奥术飞弹、奥术爆破、传送、符文印记、魔�
 blade / 刀光斩击、爪击、连斩、横扫、突进、钝击、咬击
 shadow / 暗影箭、暗影裂隙
 aura / 护甲护盾
+grace / 音波震荡、心灵尖刺、魅惑螺旋、激励、幻象干扰
+water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
 -->
 <html lang="zh-CN">
   <meta charset="utf-8" />
@@ -494,6 +496,11 @@ aura / 护甲护盾
         bar: ["M-15 -3H15V3H-15Z"],
         cross: ["M-4 -13H4V-4H13V4H4V13H-4V4H-13V-4H-4Z"],
         body: ["M-6 -20H6V-9H-6ZM-12 -6H12L7 4 9 17H2L0 8 -2 17H-9L-7 4Z"],
+        note: ["M-10 2H-3V-13L10 -10V-3L1 -6V8L-5 13 -12 9Z", "M-7 4H-3V7H-7Z"],
+        needle: ["M-30 0L-6 -4 32 0 -6 4Z", "M-18 0L-5 -2 13 0Z"],
+        crest: ["M-14 -14L3 -12 14 -4 11 6 4 10 6 3 2 2 -6 15 -14 14Z", "M-11 -11L4 -9 11 -3 5 1 0 -3 -7 8Z"],
+        drop: ["M-5 3L0 -14 6 3 4 10 -4 11Z", "M-2 2L0 -5 1 6Z"],
+        foam: ["M-14 -3L7 -6 14 0 7 4 -14 3Z", "M-9 -2H6V1H-9Z"],
       };
       // Local coordinates, with solid paper cuts and an optional printed screen.
       function at(x, y, a, draw) {
@@ -1430,7 +1437,7 @@ aura / 护甲护盾
         const { n = 1, turn = 0, angle = 0, width = 8, arc = tau, twist = 0, aspect = 1 } = o;
         const q = o.in ? 1 - u : u;
         const r = (o.r === undefined ? radius : o.r * s) * (o.expand ? ease(q) : 1);
-        at(0, (o.y || 0) * s, 0, () => {
+        at((o.jitter || 0) * s * sin(floor(u * 32)), (o.y || 0) * s, 0, () => {
           for (let j = 0; j < n; j++) {
             const a0 = angle + turn * tau * u + (j * tau) / n;
             const outer = [],
@@ -1655,7 +1662,54 @@ aura / 护甲护盾
   {"id":"ray","nameZh":"持续射线","category":"arcane","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
     ["Band",0,2400,"start:end",{"width":8}],
     ["Link",0,360,"start:end",{"shape":"gem","flow":1,"step":53,"size":0.8,"ink":"light"}],
-    ["Field",0,460,"end",{"shape":"star","size":2.2,"r":0,"pulse":0.28}]]}
+    ["Field",0,460,"end",{"shape":"star","size":2.2,"r":0,"pulse":0.28}]]},
+  {"id":"echo","nameZh":"音波震荡","category":"grace","spatial":"cone","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":5,"color":"#7A3FD1"},"tracks":[
+    ["Ribbon",0,386,"start:end",{"arc":1.19,"angle":-0.595,"expand":true,"fade":true,"jitter":4,"width":19,"paper":false}],
+    ["Ribbon",79,386,"start:end",{"arc":1.19,"angle":-0.595,"expand":true,"fade":true,"jitter":4,"width":5,"paper":true}],
+    ["Ribbon",154,386,"start:end",{"arc":1.19,"angle":-0.595,"expand":true,"fade":true,"jitter":4,"width":19,"paper":false}],
+    ["Ribbon",233,386,"start:end",{"arc":1.19,"angle":-0.595,"expand":true,"fade":true,"jitter":4,"width":5,"paper":true}],
+    ["Impact",84,60],
+    ["Field",12,350,"start:end",{"shape":"bar","n":9,"angle":-0.59,"arc":1.29,"out":true,"face":true,"jitter":4}]]},
+  {"id":"psy","nameZh":"心灵尖刺","category":"grace","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
+    ["Band",0,255,"start:end",{"width":1.8}],
+    ["Parabola",0,205,"start:end",{"shape":"needle","size":2.2}],
+    ["Impact",205,60],
+    ["Ribbon",205,320,"end",{"r":40,"n":5,"arc":0.92,"width":5,"turn":-0.28,"expand":true,"fade":true,"jitter":4}],
+    ["Ribbon",231,320,"end",{"r":66,"n":5,"arc":0.92,"width":5,"turn":0.29,"expand":true,"fade":true,"jitter":4}],
+    ["Ribbon",257,320,"end",{"r":98,"n":5,"arc":0.92,"width":5,"turn":0.29,"expand":true,"fade":true,"jitter":4}]]},
+  {"id":"charm","nameZh":"魅惑螺旋","category":"grace","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
+    ["Ribbon",0,2400,"self",{"r":42,"n":2,"twist":1,"arc":6.4,"y":-73,"turn":1,"width":6}],
+    ["Ribbon",0,2400,"self",{"r":34,"n":2,"twist":1,"arc":6.4,"y":-73,"angle":0.52,"turn":1,"width":4,"paper":true}],
+    ["Field",0,2400,"self",{"r":54,"n":6,"shape":"gem","size":0.6,"pulse":0.55,"stagger":true,"turn":-1,"y":-73}]]},
+  {"id":"song","nameZh":"激励","category":"grace","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
+    ["Parabola",0,457,"start:end",{"shape":"note","lift":90,"tail":6,"trail":"note","size":1.65}],
+    ["Field",408,246,"end",{"shape":"star","r":0,"size":2.9,"fade":true}],
+    ["Field",422,313,"end",{"shape":"star","n":8,"r":86,"out":true,"fade":true}]]},
+  {"id":"illusion","nameZh":"幻象干扰","category":"grace","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
+    ["Field",0,584,"self",{"shape":"body","size":2.6,"x":0,"y":-12,"r":0,"ink":"dark","jitter":9}],
+    ["Field",0,584,"self",{"shape":"body","size":2.6,"x":12,"y":6,"r":0,"ink":"light","jitter":21}],
+    ["Field",0,584,"self",{"shape":"body","size":2.6,"x":-6,"y":0,"r":0,"ink":"outline","jitter":3}]]},
+  {"id":"jet","nameZh":"高压水弹","category":"water","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Band",0,370,"start:end",{"width":19,"travel":true,"fade":true}],
+    ["Impact",165,60],
+    ["Field",165,372,"end",{"shape":"foam","n":16,"r":134,"aspect":0.59,"out":true,"spread":0.87,"fade":true,"face":true,"varied":true}]]},
+  {"id":"tide","nameZh":"浪潮冲击","category":"water","spatial":"cone","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":5,"color":"#004BD6"},"tracks":[
+    ["Ribbon",0,506,"start:end",{"arc":1.25,"angle":-0.625,"expand":true,"width":33,"dots":false,"fade":true}],
+    ["Field",0,506,"start:end",{"shape":"crest","n":10,"angle":-0.56,"arc":1.25,"face":true,"out":true,"size":1.36,"varied":true,"ink":"main"}],
+    ["Ribbon",108,506,"start:end",{"arc":1.25,"angle":-0.625,"expand":true,"width":33,"dots":true,"fade":true}],
+    ["Field",108,506,"start:end",{"shape":"crest","n":10,"angle":-0.56,"arc":1.25,"face":true,"out":true,"size":1.36,"varied":true,"ink":"light"}],
+    ["Ribbon",216,506,"start:end",{"arc":1.25,"angle":-0.625,"expand":true,"width":33,"dots":false,"fade":true}],
+    ["Field",216,506,"start:end",{"shape":"crest","n":10,"angle":-0.56,"arc":1.25,"face":true,"out":true,"size":1.36,"varied":true,"ink":"main"}],
+    ["Impact",86,60]]},
+  {"id":"vortex","nameZh":"漩涡","category":"water","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
+    ["Ribbon",0,2400,"end",{"twist":0.94,"n":3,"turn":-1,"arc":5.6,"width":18,"taper":true,"dots":true}],
+    ["Field",0,2400,"end",{"n":18,"shape":"foam","turn":-1,"in":true,"stagger":true,"face":true,"tilt":1.2,"fade":true}],
+    ["Ribbon",0,2400,"end",{"r":26,"width":13}]]},
+  {"id":"bubble","nameZh":"水泡囚笼","category":"water","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Ribbon",0,2400,"self",{"r":64,"width":5}],
+    ["Ribbon",0,2400,"self",{"r":57,"width":3,"paper":true}],
+    ["Ribbon",0,2400,"self",{"angle":3.39,"arc":1.31,"taper":true,"width":13,"r":52}],
+    ["Field",0,2400,"self",{"shape":"foam","ink":"paper","n":3,"arc":1.02,"angle":0.46,"r":48,"size":0.52,"face":true,"tilt":1.57,"pulse":0.17}]]}
 ];
     // [5 Sandbox UI/harness]
     const $ = (s) => document.querySelector(s),
