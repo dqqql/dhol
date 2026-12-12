@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-图元一览 Weather / Flames / Lattice / Dashes / Field / Ribbon / Parabola / Link / Band / Bolt / Beam / Shockwave / Slash / Shards / Dome / Cone / Column / GroundPatch / Assemble / Badge / Afterimage / Impact / InvertFlash
+图元一览 Numeral / Weather / Flames / Lattice / Dashes / Field / Ribbon / Parabola / Link / Band / Bolt / Beam / Shockwave / Slash / Shards / Dome / Cone / Column / GroundPatch / Assemble / Badge / Afterimage / Impact / InvertFlash
 预设一览
 fire / 火球术、火焰箭、火焰喷射、烈焰柱、燃烧地面、灼烧、陨石坠落
 ice / 冰刺、冰锥雨、冰封、霜冻区域、冰墙、暴雪
@@ -13,6 +13,7 @@ ranged / 箭矢、弩弹、飞刀、多重射击、投掷物、箭雨、弹射�
 shadow / 暗影箭、暗影裂隙、吸取生命、骸骨刺、恐惧、死亡标记、诅咒、暗影步、灵魂收割
 aura / 护甲护盾、护甲强化、迅捷、力量增幅、隐身、束缚、眩晕、目标标记、希望 / 恐惧点、嘲讽 / 决斗、流血、沉默
 nature / 荆棘缠绕、地裂、岩石投掷、治愈藤蔓、风刃、沙尘暴
+utility / 命中、未命中、伤害数字、治疗数字、范围预览、陷阱触发、传送门、地图 Ping、聚焦落环
 grace / 音波震荡、心灵尖刺、魅惑螺旋、激励、幻象干扰
 water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
 -->
@@ -349,6 +350,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       }
       const screenInk = ctx.createPattern(tile, "repeat");
       const primitives = {
+        Numeral,
         Weather,
         Flames,
         Lattice,
@@ -547,6 +549,8 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           "M-18 2L-24 -6 -11 -5 -8 -11 6 -8 13 -11 16 -4 25 -2 18 5 21 8 9 7 5 12 -8 7 -16 9Z",
           "M-16 -2L-7 -8 8 -6 -3 -5 -8 0Z",
         ],
+        triangle: ["M0 -16L16 12H-16Z", "M-2 -7H2L1 4H-1ZM-2 6H2V9H-2Z"],
+        pin: ["M0 15L-10 0 -9 -10 0 -14 9 -10 10 0Z", "M0 0L-6 -5 0 -10 6 -5Z"],
       };
       // Local coordinates, with solid paper cuts and an optional printed screen.
       function at(x, y, a, draw) {
@@ -1489,6 +1493,11 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         const q = o.in ? 1 - u : u;
         const r = (o.r === undefined ? radius : o.r * s) * (o.expand ? ease(q) : 1);
         at((o.jitter || 0) * s * sin(floor(u * 32)), (o.y || 0) * s, 0, () => {
+          if (o.screen) {
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, tau);
+            paint(screenInk, null, 0);
+          }
           for (let j = 0; j < n; j++) {
             const a0 = angle + turn * tau * u + (j * tau) / n;
             const outer = [],
@@ -1622,6 +1631,17 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           at(0, top, Math.atan2(y - top, x), () =>
             Beam({ p, t, s: s * 0.7, u: q - 0.45, length: Math.hypot(x, y - top) }),
           );
+      }
+      function Numeral({ u, p, s, o }) {
+        const y = -s * (34 + phase(u) * 81);
+        ctx.font = "900 " + Math.round(s * 47) + "px Arial";
+        ctx.lineJoin = "bevel";
+        ctx.textAlign = "center";
+        ctx.lineWidth = 6 * s;
+        ctx.strokeStyle = W;
+        ctx.strokeText(o.text, 0, y);
+        ctx.fillStyle = p.main;
+        ctx.fillText(o.text, 0, y);
       }
       return api;
     }
@@ -2049,7 +2069,43 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
   {"id":"reap","nameZh":"灵魂收割","category":"shadow","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
     ["Ribbon",0,518,"end",{"angle":0.54,"arc":3.54,"r":169,"taper":true,"width":48,"turn":0.41,"black":true}],
     ["Impact",80,65,"invert"],
-    ["Field",93,526,"end",{"shape":"ghost","r":89,"n":7,"aspect":0.43,"drift":-174,"ink":"paper","varied":true,"fade":true}]]}
+    ["Field",93,526,"end",{"shape":"ghost","r":89,"n":7,"aspect":0.43,"drift":-174,"ink":"paper","varied":true,"fade":true}]]},
+  {"id":"hit","nameZh":"命中","category":"utility","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Field",0,370,"end",{"shape":"cross","r":0,"size":1.8,"tilt":0.785}],
+    ["Ribbon",0,346,"end",{"r":53,"width":6,"expand":true,"fade":true}]]},
+  {"id":"miss","nameZh":"未命中","category":"utility","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Ribbon",0,447,"end",{"r":44,"arc":0.29,"n":12,"turn":0.25,"width":4}],
+    ["Field",0,356,"end",{"shape":"bar","size":2.34,"r":0,"tilt":-0.83,"ink":"ink"}]]},
+  {"id":"damage","nameZh":"伤害数字","category":"utility","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Numeral",0,702,"self",{"text":"−12"}],
+    ["Field",0,429,"self",{"shape":"mark","r":0,"size":1.21,"fade":true}]]},
+  {"id":"mend","nameZh":"治疗数字","category":"utility","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Numeral",0,701,"self",{"text":"+8"}],
+    ["Field",0,677,"self",{"shape":"cross","n":3,"r":34,"size":0.74,"aspect":0.42,"drift":-54,"fade":true,"stagger":true}]]},
+  {"id":"range","nameZh":"范围预览","category":"utility","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
+    ["Ribbon",0,2400,"end",{"width":4,"screen":true}]]},
+  {"id":"trap","nameZh":"陷阱触发","category":"utility","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Field",0,323,"end",{"shape":"triangle","r":0,"size":2.1,"pulse":0.14}],
+    ["Impact",322,60],
+    ["Shockwave",322,302,"end",{"spikes":12}],
+    ["Field",322,315,"end",{"shape":"mark","n":9,"face":true,"tilt":-1.57,"out":true,"fade":true}]]},
+  {"id":"portal","nameZh":"传送门","category":"utility","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Ribbon",0,1990,"start",{"aspect":1.51,"r":46,"width":8,"dots":true,"y":-38}],
+    ["Ribbon",0,2700,"start",{"aspect":1.51,"r":37,"width":5,"y":-38,"n":4,"arc":1.25,"turn":-1}],
+    ["Field",0,2700,"start",{"shape":"gem","r":52,"aspect":1.51,"y":-38,"turn":-1,"n":3}],
+    ["Ribbon",0,1990,"end",{"aspect":1.51,"r":46,"width":8,"dots":true,"y":-38}],
+    ["Ribbon",0,2700,"end",{"aspect":1.51,"r":37,"width":5,"y":-38,"n":4,"arc":1.25,"turn":1}],
+    ["Field",0,2700,"end",{"shape":"gem","r":52,"aspect":1.51,"y":-38,"turn":1,"n":3}]]},
+  {"id":"ping","nameZh":"地图 Ping","category":"utility","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Field",0,698,"end",{"shape":"pin","r":0,"size":1.77,"y":-32}],
+    ["Ribbon",0,481,"end",{"r":93,"expand":true,"in":true,"fade":true,"width":7}],
+    ["Ribbon",125,481,"end",{"r":93,"expand":true,"in":true,"fade":true,"width":7}],
+    ["Ribbon",250,481,"end",{"r":93,"expand":true,"in":true,"fade":true,"width":7}],
+    ["Field",0,679,"end",{"shape":"bar","n":4,"face":true,"r":43,"size":0.66}]]},
+  {"id":"land","nameZh":"聚焦落环","category":"utility","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Ribbon",0,437,"self",{"r":118,"in":true,"expand":true,"width":7}],
+    ["Field",214,370,"self",{"shape":"mark","r":42,"face":true,"n":4,"tilt":1.57,"angle":0.785}],
+    ["Ribbon",311,340,"self",{"r":38,"width":5}]]}
 ];
     // [5 Sandbox UI/harness]
     const $ = (s) => document.querySelector(s),
