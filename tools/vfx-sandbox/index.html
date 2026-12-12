@@ -9,7 +9,7 @@ toxic / 毒雾、酸液飞溅、腐蚀、孢子爆、毒刺
 splendor / 治疗阵、治疗光柱、审判、祝福光环、复活、净化、圣盾结界
 arcane / 震荡波、奥术飞弹、奥术爆破、传送、符文印记、魔法护罩、魔法镜像、驱散、召唤阵、力场墙、重力坍缩、持续射线
 blade / 刀光斩击、爪击、连斩、横扫、突进、钝击、咬击、暴击标记、盾击、旋风斩、重击劈砍、格挡弹反
-ranged / 箭矢、弩弹、飞刀、多重射击、投掷物、箭雨、弹射飞刃
+ranged / 箭矢、弩弹、回旋飞刀、多重射击、投掷物、箭雨、弹射飞刃、绳索锁链
 shadow / 暗影箭、暗影裂隙、吸取生命、骸骨刺、恐惧、死亡标记、诅咒、暗影步、灵魂收割
 aura / 护甲护盾、护甲强化、迅捷、力量增幅、隐身、束缚、眩晕、目标标记、希望 / 恐惧点、嘲讽 / 决斗、流血、沉默
 nature / 荆棘缠绕、地裂、岩石投掷、治愈藤蔓、风刃、沙尘暴
@@ -230,6 +230,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       position: relative;
       overflow: hidden;
       touch-action: none;
+      user-select: none;
       cursor: crosshair;
     }
     canvas {
@@ -284,6 +285,49 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         gap: 10px;
       }
     }
+    #search {
+      width: 100%;
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 8px;
+      border-bottom: none;
+      cursor: text;
+    }
+    nav {
+      max-height: max(182px, calc(100dvh - 492px));
+    }
+    nav span {
+      white-space: nowrap;
+      flex: none;
+    }
+    nav button {
+      gap: 6px;
+      padding: 0 7px;
+    }
+    summary {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    summary b {
+      float: right;
+      color: var(--p);
+      font: inherit;
+    }
+    @media (max-width: 1200px) {
+      section {
+        padding-inline: 10px;
+      }
+      nav button {
+        padding-inline: 4px;
+      }
+      nav svg {
+        width: 17px;
+      }
+      nav span {
+        font-size: 10px;
+      }
+    }
   </style>
   <aside>
     <header>
@@ -294,7 +338,8 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       >DHOL<small>VFX / 沙盒</small>
     </header>
     <section>
-      <h2>01 / 法术列表 <span>PRESETS</span></h2>
+      <h2>01 / 法术列表 <span id="resultCount">PRESETS</span></h2>
+      <input id="search" type="search" placeholder="查找法术 / 分类" aria-label="查找法术或分类" />
       <nav></nav>
     </section>
     <section>
@@ -318,6 +363,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
   <script>
     "use strict";
     // [1 Constants & palette]
+    const GLASS_ALPHA = 0.38;
     const K = "#111111",
       W = "#FAF9F6",
       tau = Math.PI * 2,
@@ -373,7 +419,20 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         Badge,
         Afterimage,
       };
+      function defaultsFor({ defaults }) {
+        return {
+          palette: derivePalette(defaults.color),
+          size: defaults.size,
+          speed: defaults.speed,
+          radius: defaults.radiusCells,
+        };
+      }
+      function stop(item) {
+        item.exitAt = item.time;
+      }
       const api = {
+        defaultsFor,
+        stop,
         width: ctx.canvas.width,
         height: ctx.canvas.height,
         playPreset,
@@ -405,14 +464,16 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         shake = 145;
         flash = mode;
       }
-      function playPreset(preset, anchors, params) {
+      function playPreset(preset, anchors, params = defaultsFor(preset)) {
         if (!scheduled) {
           scheduled = true;
           last = sample = performance.now();
           frames = 0;
           requestAnimationFrame(tick);
         }
-        active.push({ preset, anchors, params, time: 0 });
+        const item = { preset, anchors, params, time: 0 };
+        active.push(item);
+        return item;
       }
       const ENTER = 160,
         EXIT = 220;
@@ -1012,7 +1073,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       function Dome({ u, p, s }) {
         const r = grid * 1.2 * s;
         function glass(fill) {
-          ctx.globalAlpha = 0.38;
+          ctx.globalAlpha = GLASS_ALPHA;
           ctx.fillStyle = fill;
           ctx.fill();
           ctx.globalAlpha = 1;
@@ -1402,7 +1463,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       const stamps = Object.fromEntries(
         Object.entries(shapes).map(([id, paths]) => [id, paths.map((path) => new Path2D(path))]),
       );
-      function stamp(key, p, x, y, a, k, ink = "main", dots = false) {
+      function stamp(key, p, x, y, a, k, ink = "main", dots = false, glass = false) {
         if (k <= 0) return;
         motif(x, y, a, k, () => {
           const [outer, cut] = stamps[key];
@@ -1411,7 +1472,9 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           ctx.strokeStyle = ink === "ink" ? W : K;
           if (ink !== "outline") {
             ctx.fillStyle = ink === "ink" ? K : ink === "paper" ? W : p[ink];
+            if (glass) ctx.globalAlpha = GLASS_ALPHA;
             ctx.fill(outer, "evenodd");
+            if (glass) ctx.globalAlpha = 1;
             if (dots) {
               ctx.fillStyle = screenInk;
               ctx.fill(outer, "evenodd");
@@ -1425,7 +1488,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         });
       }
       // Glyph instances can rotate, rise, rain, assemble or scatter about an anchor.
-      function Field({ u, t, p, s, o, radius }) {
+      function Field({ u, t, p, s, o, radius, length }) {
         const {
           n = 1,
           shape = "gem",
@@ -1441,7 +1504,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           drift = 0,
           spread = 0,
         } = o;
-        const r = o.r === undefined ? radius : o.r * s;
+        const r = o.r === undefined ? radius : o.r * s + (o.snap || 0) * s * (1 - ease(Math.min(u * 5, 1)));
         const beat = floor(t * 0.03) / 30;
         for (let i = 0; i < n; i++) {
           const q = (u + (o.stagger ? i / n : 0)) % 1;
@@ -1462,6 +1525,11 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             px = (hash(i + (o.seed || 0)) * 2 - 1) * r;
             py = (hash(i + 11) - 0.5) * r * 0.77 - o.fall * s * (1 - Math.min(1, q * 1.55) ** 3);
             px += py * 0.38;
+          }
+          if (o.gust) px = (((u + hash(i)) % 1) * 2 - 1) * r;
+          if (o.column) {
+            px = length;
+            py = (i - (n - 1) / 2) * o.column * s;
           }
           if (o.row) {
             px = (i - (n - 1) / 2) * o.row * s;
@@ -1484,6 +1552,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             k,
             o.ink,
             o.dots,
+            o.glass,
           );
         }
       }
@@ -1504,7 +1573,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
               inner = [];
             for (let i = 0; i <= 52; i++) {
               const v = i / 52,
-                a = a0 + v * arc,
+                a = a0 + v * arc * (1 - (o.fracture || 0) * sin(u * Math.PI)),
                 d = r * (1 - twist * v);
               const w = width * s * (o.fade ? 1 - phase(u) : 1) * (o.taper ? sin(v * Math.PI) : 1);
               outer.push(cos(a) * d, sin(a) * d * aspect);
@@ -1538,7 +1607,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         }
       }
       // Tile a motif along an arbitrary segment, with cyclic flow for currents.
-      function Link({ u, p, s, o, length }) {
+      function Link({ u, p, s, o, length, life, age }) {
         const n = Math.max(1, Math.ceil(length / (o.step * s)));
         for (let i = 0; i < n; i++) {
           const v = (i + 0.5 + (o.flow || 0) * (u - 0.5)) / n;
@@ -1547,8 +1616,8 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             o.shape,
             p,
             v * length,
-            h,
-            (o.tilt || 0) + (o.spin || 0) * u * tau,
+            h + (o.rise ? 24 * s * (1 - life) : 0),
+            o.break && life < 1 && age > 160 ? (1 - life) * i : (o.tilt || 0) + (o.spin || 0) * u * tau,
             s * o.size,
             i % 2 ? o.alt || o.ink : o.ink,
             o.dots,
@@ -1556,7 +1625,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         }
       }
       function Band({ u, p, s, o, length }) {
-        const w = s * o.width * (o.fade ? 1 - phase(u) : 1),
+        const w = s * o.width * (1 + (o.pulse || 0) * sin(u * tau * 4)) * (o.fade ? 1 - phase(u) : 1),
           x = length * (o.travel ? ease(u) : 1);
         const y = (o.y || 0) * s;
         poly([0, y - w, x, y - w, x, y + w, 0, y + w], p.main, K, 2, o.dots);
@@ -1775,7 +1844,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Field",0,2400,"self",{"shape":"hex","ink":"outline","n":6,"r":42,"size":1.99,"turn":-1}],
     ["Field",0,2400,"self",{"shape":"box","ink":"outline","r":0,"size":0.74,"spin":-1}]]},
   {"id":"mirror","nameZh":"魔法镜像","category":"arcane","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
-    ["Field",0,490,"self",{"shape":"body","row":73,"n":3,"size":1.5,"pulse":0.16,"ink":"light","dots":true}],
+    ["Field",0,490,"self",{"shape":"body","row":73,"n":3,"size":1.5,"pulse":0.16,"ink":"main","dots":true,"glass":true}],
     ["Ribbon",0,450,"self",{"r":105,"aspect":0.32,"expand":true,"y":32,"fade":true}]]},
   {"id":"dispel","nameZh":"驱散","category":"arcane","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
     ["Ribbon",0,450,"end",{"expand":true,"in":true,"turn":-1,"n":4,"arc":1.37}],
@@ -1801,7 +1870,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Impact",440,80],
     ["Shockwave",440,220,"end",{"spikes":15}]]},
   {"id":"ray","nameZh":"持续射线","category":"arcane","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
-    ["Band",0,2400,"start:end",{"width":8}],
+    ["Band",0,2400,"start:end",{"width":8,"pulse":0.35}],
     ["Link",0,360,"start:end",{"shape":"gem","flow":1,"step":53,"size":0.8,"ink":"light"}],
     ["Field",0,460,"end",{"shape":"star","size":2.2,"r":0,"pulse":0.28}]]},
   {"id":"echo","nameZh":"音波震荡","category":"grace","spatial":"cone","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":5,"color":"#7A3FD1"},"tracks":[
@@ -1822,11 +1891,11 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",0,2400,"self",{"r":42,"n":2,"twist":1,"arc":6.4,"y":-73,"turn":1,"width":6}],
     ["Ribbon",0,2400,"self",{"r":34,"n":2,"twist":1,"arc":6.4,"y":-73,"angle":0.52,"turn":1,"width":4,"paper":true}],
     ["Field",0,2400,"self",{"r":54,"n":6,"shape":"gem","size":0.6,"pulse":0.55,"stagger":true,"turn":-1,"y":-73}]]},
-  {"id":"song","nameZh":"激励","category":"grace","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
+  {"id":"song","nameZh":"激励","category":"grace","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
     ["Parabola",0,457,"start:end",{"shape":"note","lift":90,"tail":6,"trail":"note","size":1.65}],
     ["Field",408,246,"end",{"shape":"star","r":0,"size":2.9,"fade":true}],
     ["Field",422,313,"end",{"shape":"star","n":8,"r":86,"out":true,"fade":true}]]},
-  {"id":"illusion","nameZh":"幻象干扰","category":"grace","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
+  {"id":"illusion","nameZh":"幻象干扰","category":"grace","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
     ["Field",0,584,"self",{"shape":"body","size":2.6,"x":0,"y":-12,"r":0,"ink":"dark","jitter":9}],
     ["Field",0,584,"self",{"shape":"body","size":2.6,"x":12,"y":6,"r":0,"ink":"light","jitter":21}],
     ["Field",0,584,"self",{"shape":"body","size":2.6,"x":-6,"y":0,"r":0,"ink":"outline","jitter":3}]]},
@@ -1851,11 +1920,11 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",0,2400,"self",{"r":57,"width":3,"paper":true}],
     ["Ribbon",0,2400,"self",{"angle":3.39,"arc":1.31,"taper":true,"width":13,"r":52}],
     ["Field",0,2400,"self",{"shape":"foam","ink":"paper","n":3,"arc":1.02,"angle":0.46,"r":48,"size":0.52,"face":true,"tilt":1.57,"pulse":0.17}]]},
-  {"id":"armor","nameZh":"护甲强化","category":"aura","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
-    ["Field",0,2400,"self",{"shape":"plate","angle":0,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":false}],
-    ["Field",83,2400,"self",{"shape":"plate","angle":1.57,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":true}],
-    ["Field",166,2400,"self",{"shape":"plate","angle":3.14,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":false}],
-    ["Field",249,2400,"self",{"shape":"plate","angle":4.71,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":true}]]},
+  {"id":"armor","nameZh":"护甲强化","category":"aura","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Field",0,690,"self",{"shape":"plate","angle":0,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":false,"snap":48}],
+    ["Field",83,607,"self",{"shape":"plate","angle":1.57,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":true,"snap":48}],
+    ["Field",166,524,"self",{"shape":"plate","angle":3.14,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":false,"snap":48}],
+    ["Field",249,441,"self",{"shape":"plate","angle":4.71,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":true,"snap":48}]]},
   {"id":"swift","nameZh":"迅捷","category":"aura","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
     ["Field",0,415,"self",{"shape":"bar","r":0,"x":-47,"y":-17,"size":1.2,"jitter":8,"ink":"light"}],
     ["Field",0,415,"self",{"shape":"bar","r":0,"x":-53,"y":-6,"size":1.96,"jitter":8,"ink":"main"}],
@@ -1876,7 +1945,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",0,2400,"self",{"r":54,"y":-51,"aspect":0.34,"width":3}],
     ["Field",0,1580,"self",{"shape":"star","r":54,"n":4,"aspect":0.34,"turn":1,"y":-51,"spin":-1,"stagger":true,"pulse":0.42}]]},
   {"id":"focus","nameZh":"目标标记","category":"aura","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
-    ["Ribbon",0,2400,"self",{"r":53,"width":5,"arc":1.11,"n":4,"turn":1}],
+    ["Ribbon",0,2400,"self",{"r":53,"width":5,"arc":1.11,"n":4,"turn":0.25}],
     ["Field",0,720,"self",{"shape":"mark","r":50,"n":4,"face":true,"tilt":1.57,"pulse":0.33}],
     ["Ribbon",0,1480,"self",{"r":82,"in":true,"expand":true,"fade":true}]]},
   {"id":"fate","nameZh":"希望 / 恐惧点","category":"aura","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
@@ -1905,14 +1974,14 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Parabola",0,168,"start:end",{"shape":"shell","size":1.45}],
     ["Impact",168,60],
     ["Shards",168,178,"end",{"n":7}]]},
-  {"id":"knife","nameZh":"飞刀","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+  {"id":"knife","nameZh":"回旋飞刀","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
     ["Parabola",0,329,"start:end",{"shape":"knife","spin":2,"size":1.75,"lift":55,"tail":3,"trail":"knife"}],
     ["Impact",329,60],
-    ["Field",329,330,"end",{"shape":"knife","tilt":1.28,"size":1.87,"r":0,"shake":true}]]},
+    ["Parabola",329,335,"end:start",{"shape":"knife","size":1.71,"lift":63,"spin":-2,"tail":4,"trail":"knife"}]]},
   {"id":"volley","nameZh":"多重射击","category":"ranged","spatial":"cone","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":6,"color":"#D9A400"},"tracks":[
     ["Parabola",0,377,"start:end",{"shape":"shaft","n":5,"split":54,"tail":5,"trail":"bar","arc":0.73}],
     ["Impact",377,60],
-    ["Field",377,204,"end",{"shape":"star","r":0,"n":5,"row":54,"tilt":0,"fade":true}]]},
+    ["Field",377,204,"start:end",{"shape":"star","r":0,"n":5,"column":54,"fade":true}]]},
   {"id":"toss","nameZh":"投掷物","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
     ["Parabola",0,427,"start:end",{"shape":"box","size":1.25,"spin":1,"lift":156,"tail":7,"trail":"gem"}],
     ["Impact",427,60],
@@ -1933,9 +2002,10 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Parabola",332,212,"B:A",{"shape":"knife","size":1.5,"spin":1.6,"tail":5,"trail":"bar"}],
     ["Impact",525,44],
     ["Field",525,207,"A",{"shape":"star","r":0,"size":1.9,"fade":true}]]},
-  {"id":"bramble","nameZh":"荆棘缠绕","category":"nature","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
-    ["Field",0,2400,"self",{"shape":"thorn","n":9,"r":48,"face":true,"turn":1,"tilt":1.57,"size":1.42}],
-    ["Field",0,2400,"self",{"shape":"leaf","r":39,"n":5,"turn":-1,"pulse":0.29,"stagger":true}]]},
+  {"id":"bramble","nameZh":"荆棘缠绕","category":"nature","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Field",0,2400,"end",{"shape":"thorn","n":9,"r":48,"face":true,"turn":1,"tilt":1.57,"size":1.42}],
+    ["Field",0,2400,"end",{"shape":"leaf","r":39,"n":5,"turn":-1,"pulse":0.29,"stagger":true}],
+    ["Field",0,3200,"end",{"shape":"thorn","n":7,"r":26,"tilt":1.57,"face":true,"turn":-1,"ink":"dark","grow":true,"stagger":true}]]},
   {"id":"quake","nameZh":"地裂","category":"nature","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
     ["Link",0,575,"start:end",{"shape":"crack","size":1.38,"step":27,"wave":7,"ink":"dark"}],
     ["Parabola",0,336,"start:end",{"shape":"rock","size":0.7,"tail":5,"trail":"rock","lift":25}],
@@ -1950,13 +2020,13 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",0,735,"self",{"r":63,"aspect":0.48,"n":2,"twist":0.68,"turn":1,"arc":6.1,"width":6,"y":-20}],
     ["Field",0,745,"self",{"shape":"leaf","n":10,"r":54,"aspect":0.4,"turn":1,"drift":-88,"spin":-1,"stagger":true}],
     ["Field",230,512,"self",{"shape":"cross","r":0,"y":-62,"drift":-33,"size":1.4,"fade":true}]]},
-  {"id":"wind","nameZh":"风刃","category":"nature","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
-    ["Ribbon",0,566,"end",{"r":51,"aspect":0.38,"y":0,"taper":true,"turn":1,"angle":0,"arc":4.96,"width":23,"dots":false}],
-    ["Ribbon",40,566,"end",{"r":76,"aspect":0.38,"y":-39,"taper":true,"turn":1.25,"angle":1,"arc":4.96,"width":23,"dots":true}],
-    ["Ribbon",80,566,"end",{"r":101,"aspect":0.38,"y":-78,"taper":true,"turn":1.5,"angle":2,"arc":4.96,"width":23,"dots":false}],
-    ["Ribbon",120,566,"end",{"r":126,"aspect":0.38,"y":-117,"taper":true,"turn":1.75,"angle":3,"arc":4.96,"width":23,"dots":true}]]},
+  {"id":"wind","nameZh":"风刃","category":"nature","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Ribbon",0,1320,"end",{"r":51,"aspect":0.38,"y":0,"taper":true,"turn":1,"angle":0,"arc":4.96,"width":23,"dots":false}],
+    ["Ribbon",40,1200,"end",{"r":76,"aspect":0.38,"y":-39,"taper":true,"turn":1,"angle":1,"arc":4.96,"width":23,"dots":true}],
+    ["Ribbon",80,1080,"end",{"r":101,"aspect":0.38,"y":-78,"taper":true,"turn":1,"angle":2,"arc":4.96,"width":23,"dots":false}],
+    ["Ribbon",120,960,"end",{"r":126,"aspect":0.38,"y":-117,"taper":true,"turn":1,"angle":3,"arc":4.96,"width":23,"dots":true}]]},
   {"id":"sand","nameZh":"沙尘暴","category":"nature","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":4,"color":"#D9A400"},"tracks":[
-    ["Field",0,2400,"end",{"n":23,"shape":"bar","scatter":true,"varied":true,"aspect":0.56,"jitter":22,"ink":"dark"}],
+    ["Field",0,2400,"end",{"n":23,"shape":"bar","scatter":true,"varied":true,"aspect":0.56,"jitter":22,"ink":"dark","gust":true}],
     ["Field",0,2400,"end",{"n":27,"shape":"box","size":0.56,"scatter":true,"drift":-66,"stagger":true,"spin":2,"aspect":0.62,"fade":true}]]},
   {"id":"crit","nameZh":"暴击标记","category":"blade","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
     ["Impact",82,80],
@@ -1975,16 +2045,16 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Slash",0,346,"end",{"angle":1.57,"curvature":14,"span":66}],
     ["Impact",102,80],
     ["GroundPatch",102,349,"end",{"rays":7,"reach":1.2,"weight":0.45}]]},
-  {"id":"parry","nameZh":"格挡弹反","category":"blade","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
-    ["Ribbon",0,296,"end",{"r":62,"angle":-0.94,"arc":1.92,"width":11,"dots":true}],
+  {"id":"parry","nameZh":"格挡弹反","category":"blade","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Ribbon",0,296,"self",{"r":62,"angle":-0.94,"arc":1.92,"width":11,"dots":true}],
     ["Impact",81,60],
-    ["Field",81,260,"end",{"shape":"star","r":0,"x":53,"size":1.6,"fade":true}],
-    ["Field",81,217,"end",{"shape":"bar","r":63,"n":7,"angle":-1.37,"arc":2.75,"x":54,"face":true,"spread":0.6,"out":true,"fade":true}]]},
+    ["Field",81,260,"self",{"shape":"star","r":0,"x":53,"size":1.6,"fade":true}],
+    ["Field",81,217,"self",{"shape":"bar","r":63,"n":7,"angle":-1.37,"arc":2.75,"x":54,"face":true,"spread":0.6,"out":true,"fade":true}]]},
   {"id":"frost","nameZh":"霜冻区域","category":"ice","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
     ["Lattice",0,2400,"end",{"cell":"crack","node":"snow","step":55,"rotate":true}],
     ["Field",0,2400,"end",{"shape":"icicle","r":88,"aspect":0.74,"n":7,"stagger":true,"grow":true,"size":1.3}]]},
   {"id":"icewall","nameZh":"冰墙","category":"ice","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
-    ["Link",0,2400,"start:end",{"shape":"icicle","size":2.1,"step":34,"alt":"light","wave":5}],
+    ["Link",0,2400,"start:end",{"shape":"icicle","size":2.1,"step":34,"alt":"light","wave":5,"break":true,"rise":1}],
     ["Link",0,2400,"start:end",{"shape":"snow","size":0.64,"step":57,"flow":1,"ink":"paper"}]]},
   {"id":"blizzard","nameZh":"暴雪","category":"ice","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
     ["Field",0,740,"end",{"shape":"bar","r":155,"tilt":1.17,"n":26,"stagger":true,"rain":274,"y":134,"ink":"paper","varied":true}],
@@ -1999,7 +2069,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Shockwave",307,294,"end",{"spikes":14}],
     ["Shards",307,386,"end",{"n":18,"blocks":true}]]},
   {"id":"thunder","nameZh":"雷暴云","category":"lightning","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#7A3FD1"},"tracks":[
-    ["Field",0,2400,"end",{"shape":"storm","r":0,"y":-153,"size":3.75,"dots":true}],
+    ["Field",0,2400,"end",{"shape":"storm","r":0,"y":-153,"size":3.75,"dots":true,"jitter":3}],
     ["Weather",0,3300,"end",{"n":6}]]},
   {"id":"static","nameZh":"静电场","category":"lightning","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#7A3FD1"},"tracks":[
     ["Lattice",0,2400,"end",{"cell":"box","node":"zap","step":39}],
@@ -2026,13 +2096,13 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",0,2400,"self",{"r":46,"y":-56,"aspect":0.33,"width":8}],
     ["Field",0,4500,"self",{"shape":"bar","r":47,"n":18,"y":-56,"aspect":0.34,"face":true,"size":0.29,"turn":1}],
     ["Field",0,2400,"self",{"shape":"star","r":55,"n":6,"aspect":0.52,"y":-68,"stagger":true,"pulse":0.59,"size":0.59,"turn":-1}]]},
-  {"id":"revive","nameZh":"复活","category":"splendor","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
-    ["Field",0,424,"end",{"shape":"body","tilt":1.57,"r":0,"size":1.83,"ink":"ink"}],
-    ["Column",191,639,"end",{"height":6,"path":[-0.64,0,-0.64,-8,0.64,-8,0.64,0],"inlay":[-0.48,0,-0.48,-8,0.48,-8,0.48,0]}],
+  {"id":"revive","nameZh":"复活","category":"splendor","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Field",0,424,"self",{"shape":"body","tilt":1.57,"r":0,"size":1.83,"ink":"ink"}],
+    ["Column",191,639,"self",{"height":6,"path":[-0.64,0,-0.64,-8,0.64,-8,0.64,0],"inlay":[-0.48,0,-0.48,-8,0.48,-8,0.48,0]}],
     ["Impact",434,80],
-    ["Field",434,531,"end",{"shape":"body","size":1.86,"r":0,"drift":-53}],
-    ["Field",434,510,"end",{"shape":"cross","r":0,"y":-112,"size":1.72,"pulse":0.34}],
-    ["Shockwave",434,283,"end",{"thin":true}]]},
+    ["Field",434,531,"self",{"shape":"body","size":1.86,"r":0,"drift":-53}],
+    ["Field",434,510,"self",{"shape":"cross","r":0,"y":-112,"size":1.72,"pulse":0.34}],
+    ["Shockwave",434,283,"self",{"thin":true}]]},
   {"id":"cleanse","nameZh":"净化","category":"splendor","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
     ["Field",0,385,"end",{"shape":"splash","ink":"ink","size":3,"r":0,"fade":true}],
     ["Impact",76,60],
@@ -2046,7 +2116,8 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",0,2400,"end",{"aspect":0.57,"y":-53,"width":5,"paper":true}]]},
   {"id":"drain","nameZh":"吸取生命","category":"shadow","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
     ["Parabola",0,595,"end:start",{"shape":"shard","size":1.46,"fan":74,"n":3,"tail":6,"trail":"drop","ink":"ink"}],
-    ["Field",557,230,"start",{"shape":"star","r":0,"fade":true,"size":2}]]},
+    ["Field",557,230,"start",{"shape":"star","r":0,"fade":true,"size":2}],
+    ["Impact",67,43,"invert"]]},
   {"id":"bones","nameZh":"骸骨刺","category":"shadow","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
     ["Field",0,448,"end",{"shape":"splash","r":0,"size":4,"ink":"ink"}],
     ["Impact",80,60],
@@ -2057,7 +2128,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",92,311,"self",{"r":57,"expand":true,"fade":true,"width":11,"black":true}]]},
   {"id":"death","nameZh":"死亡标记","category":"shadow","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
     ["Field",0,2400,"self",{"shape":"skull","r":0,"y":-68,"size":1.94,"ink":"ink"}],
-    ["Ribbon",0,1630,"self",{"n":5,"arc":0.95,"width":6,"r":44,"y":-68,"turn":0.2,"black":true}]]},
+    ["Ribbon",0,1630,"self",{"n":5,"arc":0.95,"width":6,"r":44,"y":-68,"turn":0.2,"black":true,"fracture":0.36}]]},
   {"id":"curse","nameZh":"诅咒","category":"shadow","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
     ["Field",0,2400,"self",{"shape":"chain","n":7,"r":52,"turn":1,"face":true,"tilt":1.57,"ink":"ink"}],
     ["Field",0,2400,"self",{"shape":"gem","n":3,"r":51,"turn":-1,"pulse":0.48,"stagger":true}]]},
@@ -2105,7 +2176,11 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
   {"id":"land","nameZh":"聚焦落环","category":"utility","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
     ["Ribbon",0,437,"self",{"r":118,"in":true,"expand":true,"width":7}],
     ["Field",214,370,"self",{"shape":"mark","r":42,"face":true,"n":4,"tilt":1.57,"angle":0.785}],
-    ["Ribbon",311,340,"self",{"r":38,"width":5}]]}
+    ["Ribbon",311,340,"self",{"r":38,"width":5}]]},
+  {"id":"tether","nameZh":"绳索锁链","category":"ranged","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Link",0,1020,"start:end",{"shape":"chain","step":29,"size":1.26,"alt":"light","wave":3}],
+    ["Ribbon",0,1200,"start",{"r":22,"width":6}],
+    ["Ribbon",0,1200,"end",{"r":22,"width":6}]]}
 ];
     // [5 Sandbox UI/harness]
     const $ = (s) => document.querySelector(s),
@@ -2113,15 +2188,9 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       map = $("#map").getContext("2d"),
       ctx = $("#fx").getContext("2d");
     const grid = 50;
-    const params = presets.map((p) => ({
-      palette: derivePalette(p.defaults.color),
-      size: p.defaults.size,
-      speed: p.defaults.speed,
-      radius: p.defaults.radiusCells,
-    }));
-
     const engine = createEngine(ctx, (anchors, key) => anchors[key], grid);
-    engine.onFrame = ({ count, fps, offset, invert }) => {
+    const params = presets.map(engine.defaultsFor);
+    engine.onFrame = ({ count, fps, offset }) => {
       map.canvas.style.transform = offset ? "translate(" + offset + "px," + -offset + "px)" : "";
       $("#count").textContent = "ACTIVE " + count;
       $("#state").textContent = count ? "rAF · RUNNING" : "IDLE · 0 draws";
@@ -2233,15 +2302,21 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           (loop ? (running(q) ? "持续中" : "持续") : "一次");
       });
       $("#hint").textContent =
-        p.spatial === "cone"
+        p.nameZh +
+        "　" +
+        (p.spatial === "cone"
           ? "从 A 拖拽瞄准 · 松开施放"
           : p.spatial === "self"
-            ? "点击 A / B 施放 · 拖动令牌移动"
+            ? p.persistent
+              ? "点 A / B 切换 · 再选关闭"
+              : "点击 A / B 施放 · 拖动令牌移动"
             : p.spatial === "line"
-              ? "点击从 A 发射 · 拖拽连线"
+              ? p.persistent
+                ? "点击或拖拽连线 · 再选关闭"
+                : "点击从 A 发射 · 拖拽连线"
               : p.persistent
                 ? "点击放置或移位 · 再选关闭"
-                : "＋  点击选择落点";
+                : "＋  点击选择落点");
       for (const k of ["size", "speed", "radius"]) {
         const el = $("#" + k);
         el.parentElement.hidden = !v[k];
@@ -2256,13 +2331,14 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     }
     function cast(end, start = tokens[0], self = tokens[0]) {
       const p = presets[selected],
-        anchors = {
-          start: p.persistent && p.spatial === "line" ? start : { ...start },
-          end: p.persistent && p.spatial === "line" ? (hit(end) ?? end) : end,
-          self,
-          A: tokens[0],
-          B: tokens[1],
-        };
+        follow = p.persistent && p.spatial === "line";
+      const anchors = {
+        start: follow ? start : { ...start },
+        end: follow ? (hit(end) ?? end) : end,
+        self,
+        A: tokens[0],
+        B: tokens[1],
+      };
       if (p.persistent && running(p)) running(p).anchors = anchors;
       else engine.playPreset(p, anchors, params[selected]);
       choose(selected);
@@ -2288,7 +2364,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     for (const group of Object.keys(labels).filter((k) => presets.some((p) => p.category === k))) {
       const details = document.createElement("details");
       details.open = true;
-      details.innerHTML = "<summary>" + labels[group] + " " + group.toUpperCase() + "</summary>";
+      details.innerHTML = "<summary>" + labels[group] + " " + group.toUpperCase() + "<b></b></summary>";
       groups.set(group, details);
       $("nav").append(details);
     }
@@ -2302,7 +2378,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         "<span></span>";
       button.onclick = () => {
         const old = running(p);
-        if (p.persistent && old && selected === i) old.exitAt = old.time;
+        if (p.persistent && old && selected === i) engine.stop(old);
         else if (p.spatial === "self" && (!old || !p.persistent)) {
           selected = i;
           cast(tokens[0]);
@@ -2312,6 +2388,26 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       buttons.push(button);
       groups.get(p.category).append(button);
     });
+    function filterList() {
+      const q = $("#search").value.trim().toLowerCase();
+      let total = 0;
+      for (const [category, details] of groups) {
+        let count = 0;
+        for (const b of details.querySelectorAll("button")) {
+          const match =
+            b.textContent.toLowerCase().includes(q) || category.includes(q) || labels[category].includes(q);
+          b.hidden = !match;
+          if (match) count++;
+        }
+        details.hidden = !count;
+        if (q && count) details.open = true;
+        details.querySelector("b").textContent = count;
+        total += count;
+      }
+      $("#resultCount").textContent = total + " / " + presets.length;
+    }
+    $("#search").oninput = filterList;
+    filterList();
     function recolor(hex) {
       params[selected].palette = derivePalette(hex);
       choose(selected);
