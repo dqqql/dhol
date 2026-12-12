@@ -9,8 +9,10 @@ toxic / 毒雾
 splendor / 治疗阵、治疗光柱、审判
 arcane / 震荡波、奥术飞弹、奥术爆破、传送、符文印记、魔法护罩、魔法镜像、驱散、召唤阵、力场墙、重力坍缩、持续射线
 blade / 刀光斩击、爪击、连斩、横扫、突进、钝击、咬击
+ranged / 箭矢、弩弹、飞刀、多重射击、投掷物、箭雨、弹射飞刃
 shadow / 暗影箭、暗影裂隙
 aura / 护甲护盾、护甲强化、迅捷、力量增幅、隐身、束缚、眩晕、目标标记、希望 / 恐惧点、嘲讽 / 决斗、流血、沉默
+nature / 荆棘缠绕、地裂、岩石投掷、治愈藤蔓、风刃、沙尘暴
 grace / 音波震荡、心灵尖刺、魅惑螺旋、激励、幻象干扰
 water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
 -->
@@ -435,7 +437,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
               s,
               radius,
               angle,
-              length: Math.hypot(dx, dy),
+              length: preset.spatial === "cone" ? radius : Math.hypot(dx, dy),
               o,
             });
           });
@@ -510,6 +512,16 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         dice: ["M0 -15L14 -5 9 11 -8 12 -14 -4Z", "M0 -11L8 -3 0 7 -8 -3Z"],
         linkArrow: ["M-13 -5H1V-10L14 0 1 10 1 5H-13Z"],
         mouth: ["M-15 0L-7 -6 0 -4 7 -6 15 0 5 6 -5 6Z", "M-10 0L0 -2 10 0 0 2Z"],
+        shaft: [
+          "M-30 -6L-20 -6 -16 -2 15 -2 12 -7 30 0 12 7 15 2 -16 2 -20 6 -30 6 -26 0Z",
+          "M16 -2L24 0H16Z",
+        ],
+        knife: ["M-18 -4L-10 -2 -7 -6 -6 -3 8 -5 20 0 8 5 -6 3 -7 6 -10 2 -18 4Z", "M-4 -2H10L17 0H-4Z"],
+        rock: ["M-14 1L-11 -9 0 -15 12 -10 16 4 6 14 -7 12Z", "M-10 -7L0 -12 10 -8 0 -5 -5 3Z"],
+        leaf: ["M-12 11L-7 -4 13 -12 9 4 -3 11Z", "M-8 8L8 -7 2 3Z"],
+        thorn: ["M-16 2L-7 -5 -11 -17 0 -6 15 -3 16 2 4 1 8 13 -5 2 -16 7Z", "M-9 -1L-4 -3 6 -2Z"],
+        crack: ["M-21 0L-5 -6 -6 -17 1 -5 6 2 21 -2 3 10 -3 1Z"],
+        shell: ["M-16 -5H9L17 0 9 5H-16Z", "M-11 -3H6L9 -1H-11Z"],
       };
       // Local coordinates, with solid paper cuts and an optional printed screen.
       function at(x, y, a, draw) {
@@ -1417,6 +1429,11 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             py = (q - 1) * o.rain * s;
             px += py * 0.24;
           }
+          if (o.fall) {
+            px = (hash(i + (o.seed || 0)) * 2 - 1) * r;
+            py = (hash(i + 11) - 0.5) * r * 0.77 - o.fall * s * (1 - Math.min(1, q * 1.55) ** 3);
+            px += py * 0.38;
+          }
           if (o.row) {
             px = (i - (n - 1) / 2) * o.row * s;
             py = 0;
@@ -1434,7 +1451,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             p,
             px + x * s,
             (y + drift * q) * s + py,
-            tilt + spin * tau * q + (o.face ? a : 0),
+            tilt + spin * tau * q + (o.face ? a : 0) + (o.shake ? 0.08 * sin(beat * 39) : 0),
             k,
             o.ink,
             o.dots,
@@ -1472,13 +1489,14 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             const v = u - j * 0.08;
             if (v < 0) continue;
             const x = length * v,
-              y = -4 * h * v * (1 - v);
+              y = -4 * h * v * (1 - v) + (o.split || 0) * (i - (n - 1) / 2) * v * s;
             stamp(
               j ? o.trail || "gem" : o.shape,
               p,
               x,
               y,
-              Math.atan2(4 * h * (2 * v - 1), length) + spin * v * tau,
+              Math.atan2(4 * h * (2 * v - 1) + (o.split || 0) * (i - (n - 1) / 2) * s, length) +
+                spin * v * tau,
               s * size * (j ? 0.52 / (1 + j * 0.28) : 1),
               j ? "light" : o.ink,
             );
@@ -1779,7 +1797,70 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Field",0,2400,"self",{"shape":"mouth","r":0,"y":-58,"size":1.76}],
     ["Ribbon",0,2400,"self",{"r":34,"width":4,"y":-58}],
     ["Field",0,2400,"self",{"shape":"bar","r":0,"y":-58,"tilt":-0.73,"size":1.85,"ink":"ink"}],
-    ["Field",0,2400,"self",{"shape":"bar","r":0,"y":-58,"tilt":0.73,"size":1.85,"ink":"ink"}]]}
+    ["Field",0,2400,"self",{"shape":"bar","r":0,"y":-58,"tilt":0.73,"size":1.85,"ink":"ink"}]]},
+  {"id":"shaft","nameZh":"箭矢","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Parabola",0,328,"start:end",{"shape":"shaft","size":1.35,"tail":4,"trail":"bar"}],
+    ["Impact",328,60],
+    ["Field",328,232,"end",{"shape":"bar","n":8,"r":56,"out":true,"face":true,"fade":true}]]},
+  {"id":"shell","nameZh":"弩弹","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Field",0,150,"start",{"shape":"star","size":2.8,"r":0,"fade":true}],
+    ["Band",0,168,"start:end",{"width":2.8,"travel":true}],
+    ["Parabola",0,168,"start:end",{"shape":"shell","size":1.45}],
+    ["Impact",168,60],
+    ["Shards",168,178,"end",{"n":7}]]},
+  {"id":"knife","nameZh":"飞刀","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Parabola",0,329,"start:end",{"shape":"knife","spin":2,"size":1.75,"lift":55,"tail":3,"trail":"knife"}],
+    ["Impact",329,60],
+    ["Field",329,330,"end",{"shape":"knife","tilt":1.28,"size":1.87,"r":0,"shake":true}]]},
+  {"id":"volley","nameZh":"多重射击","category":"ranged","spatial":"cone","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":6,"color":"#D9A400"},"tracks":[
+    ["Parabola",0,377,"start:end",{"shape":"shaft","n":5,"split":54,"tail":5,"trail":"bar","arc":0.73}],
+    ["Impact",377,60],
+    ["Field",377,204,"end",{"shape":"star","r":0,"n":5,"row":54,"tilt":0,"fade":true}]]},
+  {"id":"toss","nameZh":"投掷物","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Parabola",0,427,"start:end",{"shape":"box","size":1.25,"spin":1,"lift":156,"tail":7,"trail":"gem"}],
+    ["Impact",427,60],
+    ["Shockwave",427,241,"end",{"spikes":9}],
+    ["Shards",427,350,"end",{"n":10,"blocks":true}]]},
+  {"id":"barrage","nameZh":"箭雨","category":"ranged","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Field",0,558,"end",{"shape":"shaft","r":158,"n":6,"fall":378,"tilt":1.21,"shake":true,"x":0,"y":0,"seed":0}],
+    ["Field",72,558,"end",{"shape":"shaft","r":158,"n":6,"fall":378,"tilt":1.21,"shake":true,"x":23,"y":39,"seed":10}],
+    ["Field",137,558,"end",{"shape":"shaft","r":158,"n":6,"fall":378,"tilt":1.21,"shake":true,"x":46,"y":78,"seed":20}],
+    ["Impact",358,60]]},
+  {"id":"ricochet","nameZh":"弹射飞刃","category":"ranged","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Parabola",0,212,"start:end",{"shape":"knife","size":1.5,"spin":1.6,"tail":5,"trail":"bar"}],
+    ["Impact",193,44],
+    ["Field",193,207,"end",{"shape":"star","r":0,"size":1.9,"fade":true}],
+    ["Parabola",166,212,"end:B",{"shape":"knife","size":1.5,"spin":1.6,"tail":5,"trail":"bar"}],
+    ["Impact",359,44],
+    ["Field",359,207,"B",{"shape":"star","r":0,"size":1.9,"fade":true}],
+    ["Parabola",332,212,"B:A",{"shape":"knife","size":1.5,"spin":1.6,"tail":5,"trail":"bar"}],
+    ["Impact",525,44],
+    ["Field",525,207,"A",{"shape":"star","r":0,"size":1.9,"fade":true}]]},
+  {"id":"bramble","nameZh":"荆棘缠绕","category":"nature","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Field",0,2400,"self",{"shape":"thorn","n":9,"r":48,"face":true,"turn":1,"tilt":1.57,"size":1.42}],
+    ["Field",0,2400,"self",{"shape":"leaf","r":39,"n":5,"turn":-1,"pulse":0.29,"stagger":true}]]},
+  {"id":"quake","nameZh":"地裂","category":"nature","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Link",0,575,"start:end",{"shape":"crack","size":1.38,"step":27,"wave":7,"ink":"dark"}],
+    ["Parabola",0,336,"start:end",{"shape":"rock","size":0.7,"tail":5,"trail":"rock","lift":25}],
+    ["Impact",298,60],
+    ["Field",298,388,"end",{"shape":"rock","n":10,"r":92,"out":true,"fade":true,"spin":1,"spread":1,"varied":true}]]},
+  {"id":"boulder","nameZh":"岩石投掷","category":"nature","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Parabola",0,455,"start:end",{"shape":"rock","size":2.5,"lift":130,"tail":3,"spin":0.67,"trail":"shard","ink":"dark"}],
+    ["Impact",455,80],
+    ["GroundPatch",455,280,"end",{"rays":9}],
+    ["Shards",455,330,"end",{"n":9,"blocks":true}]]},
+  {"id":"vine","nameZh":"治愈藤蔓","category":"nature","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Ribbon",0,735,"self",{"r":63,"aspect":0.48,"n":2,"twist":0.68,"turn":1,"arc":6.1,"width":6,"y":-20}],
+    ["Field",0,745,"self",{"shape":"leaf","n":10,"r":54,"aspect":0.4,"turn":1,"drift":-88,"spin":-1,"stagger":true}],
+    ["Field",230,512,"self",{"shape":"cross","r":0,"y":-62,"drift":-33,"size":1.4,"fade":true}]]},
+  {"id":"wind","nameZh":"风刃","category":"nature","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Ribbon",0,566,"end",{"r":51,"aspect":0.38,"y":0,"taper":true,"turn":1,"angle":0,"arc":4.96,"width":23,"dots":false}],
+    ["Ribbon",40,566,"end",{"r":76,"aspect":0.38,"y":-39,"taper":true,"turn":1.25,"angle":1,"arc":4.96,"width":23,"dots":true}],
+    ["Ribbon",80,566,"end",{"r":101,"aspect":0.38,"y":-78,"taper":true,"turn":1.5,"angle":2,"arc":4.96,"width":23,"dots":false}],
+    ["Ribbon",120,566,"end",{"r":126,"aspect":0.38,"y":-117,"taper":true,"turn":1.75,"angle":3,"arc":4.96,"width":23,"dots":true}]]},
+  {"id":"sand","nameZh":"沙尘暴","category":"nature","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":4,"color":"#D9A400"},"tracks":[
+    ["Field",0,2400,"end",{"n":23,"shape":"bar","scatter":true,"varied":true,"aspect":0.56,"jitter":22,"ink":"dark"}],
+    ["Field",0,2400,"end",{"n":27,"shape":"box","size":0.56,"scatter":true,"drift":-66,"stagger":true,"spin":2,"aspect":0.62,"fade":true}]]}
 ];
     // [5 Sandbox UI/harness]
     const $ = (s) => document.querySelector(s),
@@ -2027,7 +2108,16 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     };
     stage.onpointerup = (e) => {
       if (!drag || !e.isPrimary) return;
-      if (!(drag.token && drag.moved)) cast(point(e), guide ? drag.start : tokens[0], drag.token);
+      if (!(drag.token && drag.moved)) {
+        const end = point(e);
+        if (presets[selected].spatial === "cone") {
+          const a = Math.atan2(end.y - tokens[0].y, end.x - tokens[0].x),
+            r = params[selected].radius * grid;
+          end.x = tokens[0].x + Math.cos(a) * r;
+          end.y = tokens[0].y + Math.sin(a) * r;
+        }
+        cast(end, guide ? drag.start : tokens[0], drag.token);
+      }
       drag = guide = null;
       drawMap();
     };
