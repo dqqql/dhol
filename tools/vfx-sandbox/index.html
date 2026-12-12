@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DHOL / 法术特效沙盒</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+    :root {
+      --k: #111111;
+      --p: #faf9f6;
+      --b: #004bd6;
+      --r: #e6332a;
+      --rule: 2px solid var(--k);
+    }
+    body {
+      margin: 0;
+      background: var(--p);
+      color: var(--k);
+      font:
+        bold 14px Arial,
+        "Microsoft YaHei",
+        sans-serif;
+      display: grid;
+      height: 100dvh;
+      grid-template: 1fr 36px / clamp(244px, 22vw, 304px) 1fr;
+      overflow: hidden;
+    }
+    aside {
+      overflow: auto;
+      border-right: var(--rule);
+      scrollbar-width: thin;
+    }
+    header,
+    section {
+      padding: 14px 18px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      border-bottom: var(--rule);
+      font: 1000 30px Arial;
+      letter-spacing: -2px;
+    }
+    header svg {
+      width: 32px;
+      fill: var(--r);
+    }
+    header small {
+      margin-left: auto;
+      letter-spacing: 0;
+      font: 700 13px monospace;
+    }
+    h2,
+    footer,
+    output {
+      font:
+        700 12px Consolas,
+        monospace;
+    }
+    h2 {
+      display: flex;
+      justify-content: space-between;
+      letter-spacing: 1px;
+      margin: 0 0 10px;
+    }
+    nav {
+      border: var(--rule);
+    }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+      background: inherit;
+      cursor: pointer;
+      border: var(--rule);
+      padding: 0;
+    }
+    nav button {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      height: clamp(32px, 4.65vh, 46px);
+      padding: 0 10px;
+      border: none;
+    }
+    nav button + button {
+      border-top: var(--rule);
+    }
+    nav svg {
+      width: 22px;
+      fill: currentColor;
+    }
+    nav span {
+      margin-left: auto;
+      font-size: 11px;
+    }
+    button:hover {
+      color: var(--b);
+    }
+    button[aria-pressed="true"] {
+      background: var(--b);
+      color: var(--p);
+    }
+
+    section + section {
+      border-top: var(--rule);
+    }
+    label,
+    #colors {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      min-height: 34px;
+    }
+    #colors {
+      gap: 5px;
+      margin: 4px 0 10px;
+    }
+    #colors button,
+    #color {
+      height: 30px;
+      flex: 1;
+      min-width: 0;
+    }
+    #colors button[aria-pressed="true"] {
+      outline: 2px solid var(--k);
+      outline-offset: 1px;
+    }
+    #color {
+      padding: 1px;
+      flex: 1.5;
+    }
+    input[type="range"] {
+      appearance: none;
+      flex: 1;
+      min-width: 20px;
+      height: 2px;
+      background: var(--k);
+      border: 0;
+      margin: 0;
+    }
+    input::-webkit-slider-thumb {
+      appearance: none;
+      width: 13px;
+      height: 18px;
+      background: var(--b);
+      border: var(--rule);
+    }
+    output {
+      width: 44px;
+      text-align: right;
+      color: var(--b);
+    }
+    #impact {
+      margin-left: auto;
+      appearance: none;
+      width: 36px;
+      height: 19px;
+      padding: 2px;
+    }
+    #impact:before {
+      content: "";
+      display: block;
+      width: 11px;
+      height: 11px;
+      background: var(--k);
+    }
+    #impact:checked {
+      background: var(--b);
+    }
+    #impact:checked:before {
+      margin-left: auto;
+      background: var(--p);
+    }
+    #slow {
+      width: 100%;
+      height: 36px;
+      margin-top: 8px;
+    }
+    main {
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    #hint {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      top: 18px;
+      white-space: nowrap;
+      padding: 9px 15px;
+      background: var(--k);
+      color: var(--p);
+      font-size: 13px;
+      pointer-events: none;
+      border: 2px solid var(--p);
+    }
+    footer {
+      grid-column: 1/-1;
+      border-top: var(--rule);
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 0 18px;
+    }
+    #state {
+      margin-left: auto;
+      color: var(--b);
+    }
+    [hidden] {
+      display: none;
+    }
+    @media (max-width: 640px) {
+      body {
+        grid-template: 1fr 36vh 32px / 1fr;
+      }
+      main {
+        grid-row: 1;
+      }
+      aside {
+        border-top: var(--rule);
+        border-right: none;
+      }
+      header,
+      #gridLabel {
+        display: none;
+      }
+      footer {
+        gap: 10px;
+      }
+    }
+  </style>
+  <aside>
+    <header>
+      <svg viewBox="0 0 32 32">
+        <path
+          d="M13 0h6v10l8-7 3 5-9 5h11v6H21l9 5-3 5-8-7v10h-6V22l-8 7-3-5 9-5H0v-6h11L2 8l3-5 8 7Z"
+        /></svg
+      >DHOL<small>VFX / 沙盒</small>
+    </header>
+    <section>
+      <h2>01 / 法术列表 <span>PRESETS</span></h2>
+      <nav></nav>
+    </section>
+    <section>
+      <h2>02 / 参数 <span id="hex"></span></h2>
+      <div id="colors"><input id="color" aria-label="自定义主色" type="color" /></div>
+      <label>大小<input id="size" type="range" min=".5" max="2" step=".05" /><output></output></label>
+      <label>速度<input id="speed" type="range" min=".5" max="2" step=".05" /><output></output></label>
+      <label>半径<input id="radius" type="range" min="1" max="10" /><output></output></label>
+      <label>顿帧 &amp; 震动<input type="checkbox" id="impact" checked /></label>
+      <button id="slow" aria-pressed="false">慢放　0.25×</button>
+    </section>
+  </aside>
+  <main>
+    <canvas id="map"></canvas><canvas id="fx"></canvas>
+    <div id="hint"></div>
+  </main>
+  <footer>
+    <span id="gridLabel">GRID　50 PX</span><span id="fps">0 FPS</span><span id="count">ACTIVE 0</span
+    ><span id="state">IDLE · 0 draws</span>
+  </footer>
+  <script>
+    "use strict";
+    const $ = (s) => document.querySelector(s),
+      stage = $("main"),
+      map = $("#map").getContext("2d"),
+      ctx = $("#fx").getContext("2d");
+    const K = "#111111",
+      W = "#FAF9F6",
+      grid = 50,
+      tau = Math.PI * 2,
+      { sin, cos, floor } = Math;
+    const colors = ["#004BD6", "#E6332A", K, "#D9A400", "#0E9F6E", "#7A3FD1"];
+    const tile = new OffscreenCanvas(10, 10),
+      dot = tile.getContext("2d");
+    dot.fillStyle = K;
+    for (const x of [2.5, 7.5]) {
+      dot.beginPath();
+      dot.arc(x, x, 1.55, 0, tau);
+      dot.fill();
+    }
+    const screenInk = ctx.createPattern(tile, "repeat");
+    function derivePalette(hex) {
+      const [r, g, b] = hex
+        .slice(1)
+        .match(/../g)
+        .map((x) => parseInt(x, 16) / 255);
+      const max = Math.max(r, g, b),
+        min = Math.min(r, g, b),
+        d = max - min,
+        l = (max + min) / 2;
+      const h = !d ? 0 : 60 * (max === r ? (g - b) / d : max === g ? 2 + (b - r) / d : 4 + (r - g) / d);
+      const s = d ? (100 * d) / (1 - Math.abs(2 * l - 1)) : 0;
+      const tone = (v) => "hsl(" + h + " " + s + "% " + v + "%)";
+      return { main: hex, dark: tone(l * 52), light: tone(68 + l * 28) };
+    }
+    // Local coordinates, with solid paper cuts and an optional printed screen.
+    function at(x, y, a, draw) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a);
+      draw();
+      ctx.restore();
+    }
+    function paint(fill, stroke, width, dots) {
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (dots) {
+        ctx.fillStyle = screenInk;
+        ctx.fill();
+      }
+      if (stroke && width) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+    }
+    function poly(points, fill, stroke = K, width = 2, dots = false) {
+      ctx.beginPath();
+      for (let i = 0; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+      ctx.closePath();
+      paint(fill, stroke, width, dots);
+    }
+    function ring(r, c, w) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, tau);
+      paint(null, c, w);
+    }
+    function diamond(x, y, w, h, c, edge = K) {
+      poly([x - w, y, x, y - h, x + w, y, x, y + h], c, edge);
+    }
+    const phase = (u) => floor(u * 5) / 5,
+      ease = (u) => 1 - (1 - u) ** 3;
+    const hash = (i) => (((sin(i * 41.39 + 9) * 3245) % 1) + 1) % 1;
+    function Bolt({ u, p, s, length, o }) {
+      const v = Math.max(0, (u - 0.19) / 0.81),
+        x = length * v ** 1.32;
+      const span = (o.ice ? 130 : o.width ? 84 : 76) * s,
+        h = (o.width || 13) * s * (v ? 1 : 0.4 + phase(u / 0.19));
+      at(x, 0, 0, () => {
+        for (let i = 0; i < 8; i++) {
+          const t = (i + 1) / 9,
+            y = (i % 2 ? 1 : -1) * h * (0.28 + phase(v) * 0.5),
+            a = Math.min(x, 350 * s);
+          const start = -a * t,
+            end = start + a * 0.115;
+          if (a > 15)
+            poly(
+              [start, y, end, y - h * (1 - t), end + 7, y, end, y + h * (1 - t)],
+              i % 3 ? p.main : p.light,
+              K,
+              2,
+              i % 3 === 0,
+            );
+        }
+        const back = -span * (v ? 1 : 0.2 + u * 3);
+        if (o.ice) {
+          poly([24, 0, back * 0.32, -h * 1.3, back, 0, back * 0.32, h * 1.3], p.light, K, 3);
+          poly([20, 0, back * 0.32, 0, back, 0, back * 0.32, h * 1.22], p.main, null);
+        } else {
+          poly(
+            [
+              10,
+              0,
+              back * 0.33,
+              -h,
+              back,
+              -h * 1.16,
+              back * 0.67,
+              -h * 0.44,
+              back * 1.45,
+              0,
+              back * 0.74,
+              h * 0.55,
+              back,
+              h,
+              back * 0.36,
+              h,
+            ],
+            p.main,
+            K,
+            3,
+          );
+        }
+        poly([6, 0, back * 0.48, h, back * 0.75, 0], p.dark, null, 0, true);
+        poly([4, 0, back * 0.48, -h * 0.7, back * 0.74, 0, back * 0.42, -h * 0.2], W, null);
+        if (o.width) diamond(back * 0.39, 0, h * 0.57, h * 0.57, W);
+      });
+    }
+    function Beam({ u, length, p, s, t }) {
+      const n = Math.max(4, Math.ceil(length / 44)),
+        seed = floor(t / 43) * 29;
+      const path = [[0, 0]];
+      for (let i = 1; i < n; i++) {
+        const x = (length * (i + hash(i + seed + 37) * 0.62 - 0.31)) / n,
+          y = (hash(i + seed + 1) > 0.5 ? 1 : -1) * (6 + hash(i + seed) * 30) * s;
+        path.push([x, y]);
+        if (i % 3 !== 2) path.push([x - (length / n) * 0.24, y * 0.18]);
+        if (i % 3 === 1)
+          poly(
+            [x - 6, y, x + 14, y * 2, x + 7, y * 2, x + 40, y * 3, x + 16, y * 1.5, x + 21, y * 1.6],
+            p.main,
+          );
+      }
+      path.push([length, 0]);
+      for (const [c, w] of [
+        [K, 16],
+        [p.main, 11],
+        [W, 3],
+      ]) {
+        ctx.beginPath();
+        for (const [x, y] of path) ctx.lineTo(x, y);
+        ctx.strokeStyle = c;
+        ctx.lineWidth = w * s * (1 - phase(u));
+        ctx.stroke();
+      }
+      diamond(length, 0, 11 * s, 19 * s, p.light);
+    }
+    function Shockwave({ u, p, s, o, radius }) {
+      const r = o.charge ? 40 * s * (1 - 0.9 * u) : radius * ease(Math.min(1, u * 1.35));
+      const w = (1 - phase(u)) * s;
+      if (o.cloud) {
+        cloud(radius, p, s, u);
+        return;
+      }
+      if (o.heal) {
+        at(0, 0, 0.78 + u * 0.55, () => {
+          for (const k of [1, 0.7]) {
+            const a = r * 0.7 * k;
+            poly([-a, -a, a, -a, a, a, -a, a], null, K, 11 * w);
+            poly([-a, -a, a, -a, a, a, -a, a], null, p.main, 6 * w);
+          }
+        });
+      }
+      if (o.burst) {
+        for (const [scale, color] of [
+          [1, p.main],
+          [0.72, p.light],
+          [0.48, W],
+        ]) {
+          const rays = [];
+          for (let i = 0; i < 28; i++) {
+            const a = (i * tau) / 28,
+              distance = r * scale * (i % 2 ? 0.36 : 0.6 + hash(i + 2) * 0.38) * (1 - phase(u) * 0.85);
+            rays.push(cos(a) * distance, sin(a) * distance);
+          }
+          poly(rays, color, K, 2, scale === 1);
+        }
+      }
+      if (o.spikes)
+        for (let i = 0; i < o.spikes; i++) {
+          const a = hash(i),
+            l = r * (0.22 + 0.57 * a) * w,
+            b = Math.min(15 * w, r * 0.1);
+          at(0, 0, (i * tau) / o.spikes, () =>
+            poly([r - l, -b, r * 0.93, 0, r - l, b, r - l * 1.3, 0], i % 3 ? p.main : W, K, 2, i % 2),
+          );
+        }
+      const band = Math.min(r / 3, (o.thin ? 6 : 20) * w);
+      ring(r - band / 2, K, band);
+      ring(r - band / 2, p.main, band * 0.7);
+      ring(r - band * 0.73, W, band * 0.15);
+      if (!o.thin) ring(r * 0.85, K, 2 * w);
+    }
+    function Slash({ u, p, s, o }) {
+      const k = 1 - phase(u),
+        a = s * (0.3 + 0.7 * ease(u * 2 > 1 ? 1 : u * 2));
+      at((u - 0.5) * 95, 0, o.angle, () => {
+        const edge = [],
+          inside = [];
+        for (let i = -12; i <= 12; i++) {
+          const t = i / 12,
+            x = 204 * t * a,
+            y = (t * t - 0.5) * 82 * a;
+          edge.push(x, y);
+          inside.unshift(x, y + (1 - t * t) * 42 * k * s);
+        }
+        const blade = edge.concat(inside);
+        poly(blade, p.main, W, 9);
+        poly(blade, p.main, K, 3, true);
+        poly([-120 * a, -9 * a, 0, -40 * a, 126 * a, -9 * a, 0, -31 * a], W, null);
+        for (let i = 0; i < 4; i++) {
+          const y = (i * 9 + 32) * s;
+          poly(
+            [(-230 + i * 33) * a, y, 110 * a, y - 8, (-90 + i * 34) * a, y - 5 * k],
+            i % 2 ? K : p.main,
+            null,
+          );
+        }
+      });
+    }
+    function Shards({ u, p, s, o, radius }) {
+      for (let i = 0; i < o.n; i++) {
+        const a = i * 2.4,
+          v = hash(i),
+          d = radius * (0.54 + hash(i + 31) * 1.35),
+          k = (1 - phase(u)) * s;
+        const x = d * cos(a) * u,
+          y = (sin(a) * d - 130 * s) * u + 210 * s * u * u;
+        if (o.cross) {
+          const b = (8 + v * 13) * k;
+          at(cos(a) * radius * 0.76, -u * radius * 1.4 + sin(a) * 45, 0, () => {
+            ctx.scale(b, b);
+            poly(
+              [
+                -1, -0.33, -0.33, -0.33, -0.33, -1, 0.33, -1, 0.33, -0.33, 1, -0.33, 1, 0.33, 0.33, 0.33,
+                0.33, 1, -0.33, 1, -0.33, 0.33, -1, 0.33,
+              ],
+              i % 3 ? p.main : W,
+              K,
+              2 / b,
+            );
+          });
+        } else {
+          const ground = (0.35 + v * 0.55) * radius;
+          if (y > ground + 38) continue;
+          at(x, Math.min(y, ground), a + u * 6, () => {
+            const b = (5 + v * 16) * k * (y > ground ? 0.4 : 1);
+            poly([-b, -b * 0.6, b * 1.7, 0, -b * 0.55, b * 0.7], i % 4 ? p.main : p.light, K, 2, i % 3 === 0);
+          });
+        }
+      }
+    }
+    function Orbit({ t, p, s }) {
+      for (let i = 0; i < 6; i++)
+        at(0, 0, (t * tau) / 4000 + (i * tau) / 6, () => {
+          at(62 * s, 0, Math.PI / 2, () => {
+            ctx.scale(s, s);
+            poly([-21, -13, 0, -19, 21, -13, 17, 8, 0, 23, -17, 8], p.main, K, 2 / s);
+            poly([0, -16, 18, -11, 14, 6, 0, 19], p.dark, null, 0, true);
+            diamond(0, 0, 8, 13, W);
+            diamond(0, 0, 3, 7, p.main, null);
+            diamond(33, 6, 4, 7, p.light);
+          });
+        });
+    }
+    // The area outline stays at exactly the selected radius. Each bank drifts
+    // continuously while its cut paper silhouette changes on twos.
+    function cloud(r, p, s, u) {
+      const beat = floor(u * 120) / 120;
+      ring(r - 1, K, 2);
+      const banks = [
+        [0, 0, 0.84],
+        [0.02, -0.56, 0.39],
+        [-0.48, -0.35, 0.37],
+        [0.52, -0.29, 0.38],
+        [-0.57, 0.12, 0.38],
+        [0.53, 0.19, 0.41],
+        [0, 0.32, 0.55],
+        [-0.27, -0.12, 0.46],
+        [0.25, -0.04, 0.49],
+        [-0.28, 0.48, 0.4],
+        [0.27, 0.55, 0.32],
+      ];
+      banks.forEach(([x, y, b], i) => {
+        const a = i * 2.3 + tau * u;
+        at(r * (x + 0.04 * sin(a)), r * (y + 0.045 * cos(a)), 0.09 * sin(a), () => {
+          const hull = [],
+            size = b * r;
+          for (let j = 0; j < 18; j++) {
+            const angle = (j * tau) / 18,
+              k = size * (0.91 + 0.07 * sin(j * 3 + i + beat * tau) + 0.05 * cos(j + beat * tau * 2));
+            hull.push(cos(angle) * k, sin(angle) * k);
+          }
+          poly(hull, p.dark, K, 2, true);
+          const lip = hull
+            .slice(16)
+            .concat(
+              hull.slice(0, 4),
+              size * 0.49,
+              size * 0.34,
+              size * 0.1,
+              size * 0.18,
+              -size * 0.33,
+              size * 0.41,
+            );
+          poly(lip, i % 4 === 1 ? p.light : p.main, null, 0, i % 4 === 1);
+          poly(hull, null);
+          const d = size * 0.75;
+          poly(
+            [-d, 0.02 * d, -d * 0.9, -d * 0.53, -d * 0.29, -d, -d * 0.04, -d, -d * 0.56, -d * 0.56],
+            p.light,
+            null,
+          );
+        });
+      });
+      // A poison stamp cut into the centre.
+      at(0, -r * 0.05 + sin(tau * u) * 4, 0, () => {
+        const k = Math.min(r / 95, s);
+        ctx.scale(k, k);
+        poly(
+          [-28, -13, -16, -26, 14, -26, 28, -13, 25, 6, 13, 12, 13, 24, -13, 24, -13, 12, -25, 6],
+          W,
+          K,
+          3 / k,
+        );
+        for (const sign of [1, -1]) {
+          ctx.scale(sign, 1);
+          poly([4, -4, 20, -11, 17, 2, 7, 4], K, null);
+          poly([4, 15, 7, 15, 7, 25, 4, 25], K, null);
+        }
+      });
+      for (let i = 0; i < 11; i++) {
+        const v = (u * 2 + hash(i)) % 1,
+          b = (5 + hash(i + 3) * 7) * s * (1 - phase(v));
+        at(
+          (hash(i + 12) - 0.5) * r * 1.76 + 7 * sin(i + tau * u),
+          r * (0.55 - v * 1.8),
+          i % 2 ? 0.785 : 0,
+          () => diamond(0, 0, b, b, i % 3 ? p.light : W),
+        );
+      }
+    }
+    // Timeline entries: primitive, start ms, duration ms, anchor (or segment), options.
+    // prettier-ignore
+    const presets=[
+  {"label":"火球术","anchor":"point","life":"oneshot","color":1,"radius":4,"tracks":[
+    ["Bolt",0,365,"start:end",{"width":23}],["Impact",365],["Shockwave",365,350,"end",{"burst":true}],["Shards",365,490,"end",{"n":20}]]},
+  {"label":"震荡波","anchor":"point","life":"oneshot","color":0,"radius":6,"tracks":[
+    ["Shockwave",0,80,"end",{"charge":true}],["Impact",80],["Shockwave",80,390,"end",{"spikes":36}],["Shockwave",139,390,"end",{"thin":true}],["Shockwave",206,390,"end",{"thin":true}]]},
+  {"label":"火焰箭","anchor":"line","life":"oneshot","color":1,"tracks":[
+    ["Bolt",0,330,"start:end"],["Impact",330],["Shards",330,240,"end",{"n":9}]]},
+  {"label":"冰刺","anchor":"line","life":"oneshot","color":0,"tracks":[
+    ["Bolt",0,355,"start:end",{"ice":true}],["Impact",355],["Shards",355,390,"end",{"n":24}]]},
+  {"label":"闪电链","anchor":"line","life":"oneshot","color":5,"tracks":[
+    ["Beam",0,360,"start:end"],["Impact",80],["Beam",100,340,"end:B"],["Impact",180],["Beam",200,320,"B:A"],["Impact",280]]},
+  {"label":"刀光斩击","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Slash",0,302,"end",{"angle":-0.65}],["Impact",80],["Slash",95,265,"end",{"angle":0.46}]]},
+  {"label":"护甲护盾","anchor":"self","life":"loop","color":0,"tracks":[["Orbit",0,4000,"self"]]},
+  {"label":"治疗阵","anchor":"self","life":"oneshot","color":4,"tracks":[
+    ["Shockwave",0,80,"self",{"charge":true}],["Impact",80],["Shockwave",80,510,"self",{"heal":true}],["Shards",100,620,"self",{"cross":true,"n":8}]]},
+  {"label":"毒雾","anchor":"point","life":"loop","color":4,"radius":3,"tracks":[["Shockwave",0,4000,"end",{"cloud":true}]]}
+];
+    const params = presets.map((p) => ({
+      palette: derivePalette(colors[p.color]),
+      size: 1,
+      speed: 1,
+      radius: p.radius,
+    }));
+    const primitives = { Bolt, Beam, Shockwave, Slash, Shards, Orbit };
+    let scheduled = false,
+      active = [],
+      last = 0,
+      frames = 0,
+      sample = 0,
+      hold = 0,
+      shake = 0,
+      flash = false,
+      slow = false;
+    function Impact() {
+      if (!$("#impact").checked) return;
+      hold = 60;
+      shake = 145;
+      flash = true;
+    }
+    function playPreset(preset, anchors, params) {
+      if (!scheduled) {
+        scheduled = true;
+        last = sample = performance.now();
+        frames = 0;
+        requestAnimationFrame(tick);
+      }
+      active.push({ preset, anchors, params, time: 0 });
+    }
+    function render({ preset, anchors, params, time }) {
+      const s = params.size,
+        radius = params.radius ? params.radius * grid : 120 * s;
+      for (const [type, start, duration, key, o = {}] of preset.tracks) {
+        if (type === "Impact" || time < start) continue;
+        const t = preset.life === "loop" ? (time - start) % duration : time - start;
+        if (t >= duration) continue;
+        const [a, b] = key.split(":").map((k) => anchors[k]);
+        const dx = b ? b.x - a.x : 0,
+          dy = b ? b.y - a.y : 0;
+        at(a.x, a.y, Math.atan2(dy, dx), () =>
+          primitives[type]({
+            u: t / duration,
+            t,
+            p: params.palette,
+            s,
+            radius,
+            length: Math.hypot(dx, dy),
+            o,
+          }),
+        );
+      }
+    }
+    function tick(now) {
+      const dt = Math.min(50, Math.max(0, now - last)) * (slow ? 0.25 : 1);
+      last = now;
+      const step = Math.max(0, dt - hold);
+      hold = Math.max(0, hold - dt);
+      shake = Math.max(0, shake - dt);
+      active = active.filter((item) => {
+        const { preset, params, time } = item;
+        item.time += step * params.speed;
+        for (const [type, start] of preset.tracks)
+          if (type === "Impact" && time < start && item.time >= start) Impact();
+        return preset.life === "loop" || preset.tracks.some(([, start, d]) => item.time < start + d);
+      });
+      ctx.clearRect(0, 0, width, height);
+      if (flash) {
+        ctx.fillStyle = W;
+        ctx.fillRect(0, 0, width, height);
+      }
+      const offset = shake ? 3 * sin(shake * 0.18) : 0;
+      map.canvas.style.transform = shake ? "translate(" + offset + "px," + -offset + "px)" : "";
+      at(offset, -offset, 0, () => {
+        for (const item of active) {
+          if (flash) render({ ...item, params: { ...item.params, palette: { main: K, dark: W, light: K } } });
+          else render(item);
+        }
+      });
+      flash = false;
+      $("#count").textContent = "ACTIVE " + active.length;
+      frames++;
+      if (!active.length || now - sample >= 250) {
+        $("#fps").textContent = (active.length ? Math.round((frames * 1000) / (now - sample)) : 0) + " FPS";
+        frames = 0;
+        sample = now;
+      }
+      $("#state").textContent = active.length ? "rAF · RUNNING" : "IDLE · 0 draws";
+      if (active.length) requestAnimationFrame(tick);
+      else {
+        scheduled = false;
+        hold = shake = 0;
+        map.canvas.style.transform = "";
+      }
+    }
+    let width,
+      height,
+      selected = 0,
+      drag,
+      guide;
+    const tokens = [];
+    function drawMap() {
+      map.fillStyle = W;
+      map.fillRect(0, 0, width, height);
+      map.fillStyle = K;
+      for (let x = 0; x < width; x += grid) map.fillRect(x - 1, 0, 2, height);
+      for (let y = 0; y < height; y += grid) map.fillRect(0, y - 1, width, 2);
+      if (guide) {
+        map.beginPath();
+        map.moveTo(drag.start.x, drag.start.y);
+        map.lineTo(guide.x, guide.y);
+        map.setLineDash([8, 6]);
+        map.strokeStyle = colors[1];
+        map.lineWidth = 4;
+        map.stroke();
+        map.setLineDash([]);
+      }
+      tokens.forEach(({ x, y }, i) => {
+        map.beginPath();
+        if (i) map.arc(x, y, 21, 0, tau);
+        else map.rect(x - 21, y - 21, 42, 42);
+        map.fillStyle = colors[i];
+        map.fill();
+        map.strokeStyle = K;
+        map.lineWidth = 2;
+        map.stroke();
+        map.font = "900 23px Arial";
+        map.textAlign = "center";
+        map.fillStyle = W;
+        map.fillText(i ? "B" : "A", x, y + 8);
+      });
+    }
+    function bound(p) {
+      p.x = Math.max(23, Math.min(width - 23, p.x));
+      p.y = Math.max(23, Math.min(height - 23, p.y));
+    }
+    function resize() {
+      width = stage.clientWidth;
+      height = stage.clientHeight;
+      for (const c of [map, ctx]) {
+        const d = devicePixelRatio;
+        c.canvas.width = width * d;
+        c.canvas.height = height * d;
+        c.canvas.style.width = width + "px";
+        c.canvas.style.height = height + "px";
+        c.scale(d, d);
+      }
+      if (!tokens.length)
+        for (const [x, y] of [
+          [0.23, 0.61],
+          [0.76, 0.37],
+        ])
+          tokens.push({
+            x: floor((width * x) / grid) * grid + 25,
+            y: floor((height * y) / grid) * grid + 25,
+          });
+      tokens.forEach(bound);
+      drawMap();
+    }
+    new ResizeObserver(resize).observe(stage);
+    const icons = [
+      "M3 18 2 9l5 3L10 1l4 8 6-5 1 11-6 7H8zm5-2 4 4 5-5-5-4Z",
+      "M1 12 12 1l11 11-11 11zm4 0 7 7 7-7-7-7zm3 0 4-4 4 4-4 4Z",
+      "M1 22 12 8 8 7l15-6-6 15-1-5Z",
+      "M1 23 9 6l14-5-5 14zm5-5L19 5l-8 3Z",
+      "M14 1 3 14h8l-3 9 14-14h-9l5-8Z",
+      "M1 19Q12 16 23 1 17 17 1 19M5 23 21 12Q16 21 5 23",
+      "M2 4 12 1l10 3-2 12-8 7-8-7zm10 0v15l6-5 1-8Z",
+      "M8 2h8v6h6v8h-6v6H8v-6H2V8h6Z",
+      "M1 16 4 9l4 1 4-7 7 4 1 5 3 2-2 6H4ZM2 2h4v4H2Z",
+    ];
+    const running = (p) => active.find((a) => a.preset === p);
+    function choose(i) {
+      selected = i;
+      const p = presets[i],
+        v = params[i];
+      presets.forEach((q, j) => {
+        const btn = $("nav").children[j],
+          loop = q.life === "loop";
+        btn.setAttribute("aria-pressed", i === j);
+        btn.querySelector("span").textContent = loop
+          ? running(q)
+            ? "● 开"
+            : "○ 关"
+          : { self: "自身", point: "落点", line: "连线" }[q.anchor];
+      });
+      $("#hint").textContent =
+        p.anchor === "self"
+          ? "点击 A / B 施放 · 拖动令牌移动"
+          : p.anchor === "line"
+            ? "点击从 A 发射 · 拖拽连线"
+            : p.life === "loop"
+              ? "点击放置或移位 · 再选关闭"
+              : "＋  点击选择落点";
+      for (const k of ["size", "speed", "radius"]) {
+        const el = $("#" + k);
+        el.parentElement.hidden = !v[k];
+        el.value = v[k] || 1;
+        el.nextElementSibling.value = k === "radius" ? el.value + " 格" : v[k].toFixed(2) + "×";
+      }
+      $("#hex").textContent = v.palette.main.toUpperCase();
+      $("#color").value = v.palette.main;
+      document
+        .querySelectorAll("#colors button")
+        .forEach((b, j) => b.setAttribute("aria-pressed", colors[j] === $("#hex").textContent));
+    }
+    function cast(end, start = tokens[0], self = tokens[0]) {
+      const p = presets[selected],
+        anchors = { start: { ...start }, end, self, A: tokens[0], B: tokens[1] };
+      if (p.life === "loop" && running(p)) running(p).anchors = anchors;
+      else playPreset(p, anchors, params[selected]);
+      choose(selected);
+    }
+    presets.forEach((p, i) => {
+      const button = document.createElement("button");
+      button.innerHTML =
+        '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="' +
+        icons[i] +
+        '"/></svg>' +
+        p.label +
+        "<span></span>";
+      button.onclick = () => {
+        const old = running(p);
+        if (p.life === "loop" && old && selected === i) active = active.filter((a) => a !== old);
+        else if (p.anchor === "self" && (!old || p.life === "oneshot")) {
+          selected = i;
+          cast(tokens[0]);
+        }
+        choose(i);
+      };
+      $("nav").append(button);
+    });
+    function recolor(hex) {
+      params[selected].palette = derivePalette(hex);
+      choose(selected);
+    }
+    colors.forEach((c, i) => {
+      const b = document.createElement("button");
+      b.style.background = c;
+      b.title = ["钴蓝", "朱红", "墨黑", "金", "翠", "紫"][i];
+      b.onclick = () => recolor(c);
+      $("#colors").append(b);
+    });
+    $("#color").oninput = (e) => recolor(e.target.value);
+    for (const el of document.querySelectorAll("input[type=range]"))
+      el.oninput = () => {
+        params[selected][el.id] = +el.value;
+        choose(selected);
+      };
+    $("#slow").onclick = (e) => e.target.setAttribute("aria-pressed", (slow = !slow));
+    const point = (e) => ({ x: e.clientX - stage.offsetLeft, y: e.clientY - stage.offsetTop });
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const hit = (p) => tokens.find((t) => distance(t, p) < 24);
+    stage.onpointerdown = (e) => {
+      if (!e.isPrimary) return;
+      const start = point(e);
+      drag = { start, token: hit(start) };
+      stage.setPointerCapture(e.pointerId);
+    };
+    stage.onpointermove = (e) => {
+      const p = point(e);
+      stage.style.cursor = hit(p) ? "grab" : "crosshair";
+      if (!drag || !e.isPrimary) return;
+      if (distance(p, drag.start) > 4) drag.moved = true;
+      if (!drag.moved) return;
+      if (drag.token) {
+        Object.assign(drag.token, p);
+        bound(drag.token);
+      } else if (presets[selected].anchor === "line") guide = p;
+      drawMap();
+    };
+    stage.onpointerup = (e) => {
+      if (!drag || !e.isPrimary) return;
+      if (!(drag.token && drag.moved)) cast(point(e), guide ? drag.start : tokens[0], drag.token);
+      drag = guide = null;
+      drawMap();
+    };
+    stage.onpointercancel = () => {
+      drag = guide = null;
+      drawMap();
+    };
+    choose(0);
+  </script>
+</html>
