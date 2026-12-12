@@ -632,9 +632,8 @@
       if (!o.thin) ring(r * 0.85, K, 2 * w);
     }
     const MELEE_SCALE = 1.5;
-    function Slash({ u, p, s: size, o }) {
-      const s = size * MELEE_SCALE,
-        span = 36;
+    function Slash({ u, p, s, o }) {
+      const span = 36;
       const { angle, curvature = 24, count = 1 } = o;
       const end = Math.min(1, u * 3.6),
         start = Math.max(0, (u - 0.54) / 0.46);
@@ -777,6 +776,12 @@
           if (y > ground + 38) continue;
           at(x, Math.min(y, ground), a + u * 6, () => {
             const b = (5 + v * 16) * k * (y > ground ? 0.4 : 1);
+            if (o.blocks) {
+              ctx.scale(0.63, 0.63);
+              poly([-b, -b, b, -b, b, b, -b, b], i % 2 ? p.main : p.dark, K, 2, i % 3 === 0);
+              poly([-b, -b, b, -b, b * 0.4, -b * 0.46, -b, -b * 0.46], W, null);
+              return;
+            }
             poly([-b, -b * 0.6, b * 1.7, 0, -b * 0.55, b * 0.7], i % 4 ? p.main : p.light, K, 2, i % 3 === 0);
           });
         }
@@ -905,6 +910,27 @@
     }
     // A fan of diverging strips. A full half-turn with a continuous edge forms a sweep.
     function Cone({ u, t, p, s, o, radius }) {
+      if (o.edge) {
+        const r = radius * ease(Math.min(1, u * 3));
+        const front = Math.min(1, u * 2.1),
+          back = Math.max(0, (u - 0.56) / 0.44);
+        for (let j = 0; j < 3; j++) {
+          const outer = [],
+            inner = [];
+          for (let i = 0; i <= 36; i++) {
+            const q = i / 36,
+              a = o.angle + ((front - back) * q + back - 0.5) * o.arc;
+            const d = r * (1 - j * 0.22),
+              w = (j ? 6 : 34) * s * sin(q * Math.PI) * (1 - phase(u) * 0.55);
+            outer.push(cos(a) * d, sin(a) * d);
+            inner.unshift(cos(a) * (d - w), sin(a) * (d - w));
+          }
+          ctx.lineJoin = "bevel";
+          poly(outer.concat(inner), p.main, W, 6);
+          poly(outer.concat(inner), j ? W : p.main, K, 2, !j);
+        }
+        return;
+      }
       const r = radius * ease(Math.min(1, u * 2.6)),
         beat = floor(t * 0.03);
       const decay = 1 - phase(Math.max(0, (u - 0.5) * 2));
@@ -938,6 +964,13 @@
         const y = (o.rise ? -travel : travel - 1) * o.height * k;
         const fade = 1 - phase(Math.max(0, (v - 0.62) / 0.38));
         at(tx, ty, 0, () => {
+          if (o.path)
+            motif(0, y, 0, k, () => {
+              ctx.scale(fade, 1);
+              poly(o.path, p.main, K, 3 / k, true);
+              poly(o.inlay, W, K, 2 / k);
+              poly([0, 0, -0.08, -3.8, 0, -4.8, 0.08, -3.8], p.light, null);
+            });
           if (o.bolt) {
             at(0, -o.height * k, Math.PI / 2, () =>
               Beam({ u: v, p, s: s * o.bolt, t, length: o.height * k }),
@@ -970,8 +1003,42 @@
     // Radial cuts double as scorch marks, fractures and short impact rays.
     function GroundPatch({ u, p, s, o, radius, t }) {
       const beat = floor(t * 0.03);
+      if (o.tear) {
+        const tick = floor(u * 90) / 90;
+        at(0, 0, -0.37, () => {
+          const hull = [],
+            gap = [];
+          for (const sign of [1, -1])
+            for (let i = -9; i <= 9; i++) {
+              const x = (sign * i) / 9,
+                y = (1 - Math.abs(x)) * (0.11 + 0.19 * hash(i + 9 * sign) + 0.05 * sin(tick * tau + i));
+              hull.push(x * radius, sign * y * radius);
+              gap.push(x * radius, sign * y * radius * 0.45);
+              if (i % 3 === 0) {
+                const v = (u + hash(i * sign + 3)) % 1;
+                diamond(
+                  x * radius + sin(v * tau) * 12 * s,
+                  sign * (y * radius + v * 55 * s),
+                  s * 5,
+                  s * 13 * (1 - phase(v)),
+                  K,
+                  W,
+                );
+              }
+            }
+          poly(hull, K, K, 9);
+          poly(hull, K, W, 4);
+          poly(gap, p.light, null, 0, true);
+          poly(
+            gap.map((v, i) => (i % 2 ? v * 0.62 : v)),
+            p.main,
+            null,
+          );
+        });
+        return;
+      }
       if (o.rays) {
-        const d = radius * ease(Math.min(1, u * 5)),
+        const d = (o.reach ? grid * s * o.reach : radius) * ease(Math.min(1, u * 5)),
           w = (1 - phase(u)) * s;
         for (let i = 0; i < o.rays; i++)
           at(0, 0, (i * tau) / o.rays, () => {
@@ -1001,6 +1068,19 @@
     }
     // Arrange repeated facets around a centre, with an opening for the Token.
     function Assemble({ u, p, s, o, age, life }) {
+      if (o.rows) {
+        const k = 1 - phase(Math.max(0, (u - 0.54) / 0.46));
+        for (const side of [-1, 1])
+          motif(0, 0, side === 1 ? 0 : Math.PI, s * k, () => {
+            const y = -17 - 22 * (1 - Math.min(1, u / 0.27) ** 3);
+            poly([-32, y - 2, -21, y - 10, 21, y - 10, 32, y - 2, 24, y + 6, -24, y + 6], p.main, K, 2, true);
+            for (let i = 0; i < o.n; i++) {
+              const x = (i - o.n / 2) * 10;
+              poly([x - 4, y, x + 6, y, x + (i < 3 ? 5 : -3), y + (i === 0 || i === 5 ? 27 : 20)], W, K, 1.5);
+            }
+          });
+        return;
+      }
       for (let i = 0; i < o.n; i++) {
         const a = (i * tau) / o.n;
         motif(0, 0, a, s, () => {
@@ -1031,8 +1111,15 @@
         if (q < 0) continue;
         const k = grid * s * o.width * (1 - i * 0.14) * (1 - phase(Math.max(0, (u - 0.68) / 0.32)));
         motif(length * q, 0, 0, k, () => {
-          poly(o.path, i ? null : p.main, W, 5 / k);
-          poly(o.path, i ? null : p.main, K, 2 / k);
+          if (o.negative) {
+            poly(o.path, K, K, 8 / k);
+            poly(o.path, K, W, 4 / k);
+            poly([-1, 0, -2.7, -0.23, -2.2, 0.1, -3.4, 0.35], p.light, null);
+          } else {
+            poly(o.path, i ? null : p.main, W, 5 / k);
+            poly(o.path, i ? null : p.main, K, 2 / k);
+            poly([-1.9, 0, -0.4, -0.51, 0.3, 0, -0.4, 0.51], p.main, K, 1 / k);
+          }
         });
       }
     }
@@ -1068,9 +1155,27 @@
   {"label":"冰封","group":"冰 ICE","anchor":"self","life":"loop","color":0,"tracks":[
     ["Assemble",0,2400,"self",{"n":8}]]},
   {"label":"落雷","group":"雷 LIGHTNING","anchor":"point","life":"oneshot","color":5,"tracks":[
-    ["Shockwave",0,80,"end",{"charge":true}],["Impact",80,80],["GroundPatch",80,460,"end",{"rays":15}],["Column",80,270,"end",{"height":14,"bolt":2.2}]]},
+    ["Shockwave",0,80,"end",{"charge":true}],["Impact",80,80],["GroundPatch",80,460,"end",{"rays":15}],["Badge",80,135,"end",{"n":2}],["Column",80,270,"end",{"height":14,"bolt":2.2}]]},
   {"label":"电弧缠绕","group":"雷 LIGHTNING","anchor":"self","life":"loop","color":5,"tracks":[
-    ["Badge",0,2200,"self",{"n":4}]]}
+    ["Badge",0,2200,"self",{"n":4}]]},
+  {"label":"连斩","group":"近战 BLADE","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Slash",0,400,"end",{"angle":-1.07}],["Impact",76,40],["Slash",95,326,"end",{"angle":0.48}],["Impact",176,40],["Slash",190,286,"end",{"angle":0.04}],["Impact",270]]},
+  {"label":"横扫","group":"近战 BLADE","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Cone",0,430,"end",{"arc":3.14159,"edge":true,"angle":-1.57}],["Impact",80]]},
+  {"label":"突进","group":"近战 BLADE","anchor":"line","life":"oneshot","color":1,"tracks":[
+    ["Afterimage",0,360,"start:end",{"width":0.32,"path":[-1,-1,1,-1,1,1,-1,1]}],["Impact",245],["GroundPatch",245,235,"end",{"rays":9,"reach":0.86}]]},
+  {"label":"钝击","group":"近战 BLADE","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Shockwave",0,80,"end",{"charge":true}],["Impact",80,80],["GroundPatch",80,365,"end",{"rays":13,"reach":1.4}],["Shards",80,420,"end",{"n":14,"blocks":true}]]},
+  {"label":"咬击","group":"近战 BLADE","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Assemble",0,320,"end",{"n":6,"rows":true}],["Impact",87,70]]},
+  {"label":"治疗光柱","group":"神圣 SPLENDOR","anchor":"point","life":"oneshot","color":4,"tracks":[
+    ["Column",0,640,"end",{"height":6,"path":[-0.55,0,-0.55,-8,0.55,-8,0.55,0],"inlay":[-0.32,0,-0.32,-8,0.32,-8,0.32,0]}],["Impact",244],["Shards",212,520,"end",{"n":12,"cross":true}],["Shockwave",245,420,"end",{"thin":true}]]},
+  {"label":"审判","group":"神圣 SPLENDOR","anchor":"point","life":"oneshot","color":3,"tracks":[
+    ["Column",0,620,"end",{"height":6,"path":[0,0,-0.49,-1.16,-0.41,-3.65,-1.62,-3.52,-1.91,-3.87,-0.34,-4.26,-0.22,-5.19,-0.39,-5.44,0,-6,0.39,-5.44,0.22,-5.19,0.34,-4.26,1.91,-3.87,1.62,-3.52,0.41,-3.65,0.49,-1.16],"inlay":[0,-0.23,-0.3,-1.2,-0.18,-3.83,-1.53,-3.88,-0.12,-4.05,0,-5.48,0.12,-4.05,1.53,-3.88,0.18,-3.83,0.3,-1.2]}],["Impact",236,80],["GroundPatch",236,380,"end",{"rays":16}],["Shards",236,410,"end",{"n":12}]]},
+  {"label":"暗影箭","group":"暗影 SHADOW","anchor":"line","life":"oneshot","color":2,"tracks":[
+    ["Afterimage",0,460,"start:end",{"width":0.55,"negative":true,"path":[0,0,-3,-0.84,-2.5,-0.41,-5,-0.3,-3,0.17,-4,0.72,-2.41,0.49,-3,0.99]}],["Impact",313,60,"invert"],["GroundPatch",313,235,"end",{"rays":8}]]},
+  {"label":"暗影裂隙","group":"暗影 SHADOW","anchor":"point","life":"loop","color":2,"radius":3,"tracks":[
+    ["GroundPatch",0,3000,"end",{"tear":true}]]}
 ];
     const params = presets.map((p) => ({
       palette: derivePalette(colors[p.color]),
@@ -1130,7 +1235,7 @@
         preset.life === "oneshot"
           ? 1
           : Math.min(1, time / ENTER) * (exitAt === undefined ? 1 : 1 - phase((time - exitAt) / EXIT));
-      const s = (params.size * grid) / 50,
+      const s = ((params.size * grid) / 50) * (preset.group === "近战 BLADE" ? MELEE_SCALE : 1),
         radius = params.radius ? params.radius * grid : 120 * s;
       for (const [type, start, duration, key, o = {}] of preset.tracks) {
         if (type === "Impact" || time < start) continue;
@@ -1342,7 +1447,7 @@
       const button = document.createElement("button");
       button.innerHTML =
         '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="' +
-        icons[presets.findIndex((q) => q.group === p.group)] +
+        icons[p.group === "暗影 SHADOW" ? 3 : presets.findIndex((q) => q.group === p.group)] +
         '"/></svg>' +
         p.label +
         "<span></span>";
