@@ -1,16 +1,16 @@
 <!doctype html>
 <!--
-图元一览 Dashes / Field / Ribbon / Parabola / Link / Band / Bolt / Beam / Shockwave / Slash / Shards / Dome / Cone / Column / GroundPatch / Assemble / Badge / Afterimage / Impact / InvertFlash
+图元一览 Weather / Flames / Lattice / Dashes / Field / Ribbon / Parabola / Link / Band / Bolt / Beam / Shockwave / Slash / Shards / Dome / Cone / Column / GroundPatch / Assemble / Badge / Afterimage / Impact / InvertFlash
 预设一览
-fire / 火球术、火焰箭、火焰喷射、烈焰柱、燃烧地面
-ice / 冰刺、冰锥雨、冰封
-lightning / 闪电链、落雷、电弧缠绕
-toxic / 毒雾
-splendor / 治疗阵、治疗光柱、审判
+fire / 火球术、火焰箭、火焰喷射、烈焰柱、燃烧地面、灼烧、陨石坠落
+ice / 冰刺、冰锥雨、冰封、霜冻区域、冰墙、暴雪
+lightning / 闪电链、落雷、电弧缠绕、雷暴云、静电场
+toxic / 毒雾、酸液飞溅、腐蚀、孢子爆、毒刺
+splendor / 治疗阵、治疗光柱、审判、祝福光环、复活、净化、圣盾结界
 arcane / 震荡波、奥术飞弹、奥术爆破、传送、符文印记、魔法护罩、魔法镜像、驱散、召唤阵、力场墙、重力坍缩、持续射线
-blade / 刀光斩击、爪击、连斩、横扫、突进、钝击、咬击
+blade / 刀光斩击、爪击、连斩、横扫、突进、钝击、咬击、暴击标记、盾击、旋风斩、重击劈砍、格挡弹反
 ranged / 箭矢、弩弹、飞刀、多重射击、投掷物、箭雨、弹射飞刃
-shadow / 暗影箭、暗影裂隙
+shadow / 暗影箭、暗影裂隙、吸取生命、骸骨刺、恐惧、死亡标记、诅咒、暗影步、灵魂收割
 aura / 护甲护盾、护甲强化、迅捷、力量增幅、隐身、束缚、眩晕、目标标记、希望 / 恐惧点、嘲讽 / 决斗、流血、沉默
 nature / 荆棘缠绕、地裂、岩石投掷、治愈藤蔓、风刃、沙尘暴
 grace / 音波震荡、心灵尖刺、魅惑螺旋、激励、幻象干扰
@@ -349,6 +349,9 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       }
       const screenInk = ctx.createPattern(tile, "repeat");
       const primitives = {
+        Weather,
+        Flames,
+        Lattice,
         Dashes,
         Field,
         Ribbon,
@@ -522,6 +525,28 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
         thorn: ["M-16 2L-7 -5 -11 -17 0 -6 15 -3 16 2 4 1 8 13 -5 2 -16 7Z", "M-9 -1L-4 -3 6 -2Z"],
         crack: ["M-21 0L-5 -6 -6 -17 1 -5 6 2 21 -2 3 10 -3 1Z"],
         shell: ["M-16 -5H9L17 0 9 5H-16Z", "M-11 -3H6L9 -1H-11Z"],
+        guard: ["M-14 -9L0 -14 14 -9 12 5 0 15 -12 5Z", "M-10 -7L0 -10V10L-8 3Z"],
+        icicle: ["M-7 12L-10 -2 0 -24 10 -2 7 12Z", "M-6 -1L0 -18 0 9 -4 8Z"],
+        snow: [
+          "M-2 -12H2V-4L10 -8 12 -4 4 0 12 5 9 9 2 4 2 12 -2 12 -2 4 -10 9 -12 4 -4 0 -12 -5 -10 -9 -2 -4Z",
+        ],
+        storm: ["M-20 6L-18 -5 -11 -7 -6 -14 6 -13 11 -6 19 -4 21 6Z", "M-15 -1L-5 -11 3 -10 -8 -3Z"],
+        zap: ["M-1 -17L-10 3 0 2 -4 18 11 -5 2 -4 8 -17Z"],
+        orb: ["M0 -12L9 -9 12 0 9 9 0 12 -9 9 -12 0 -9 -9Z", "M-8 -1L-5 -6 2 -8 -4 -2Z"],
+        spore: [
+          "M0 -15L4 -9 12 -10 10 -3 15 3 9 6 8 13 0 9 -7 13 -8 6 -15 3 -9 -2 -12 -10 -4 -8Z",
+          "M-5 0L0 -6 5 0 0 6Z",
+        ],
+        bone: ["M-8 14L-10 2 -6 -9 -2 -14 3 -13 9 -3 8 14Z", "M-6 5L-3 -8 0 -9 -2 6Z"],
+        skull: [
+          "M-13 0L-12 -9 -6 -13 6 -13 12 -9 13 0 7 5 6 12 -6 12 -7 5Z",
+          "M-10 -5L-2 -2 -4 2 -8 1ZM10 -5L2 -2 4 2 8 1ZM-1 7H1V12H-1Z",
+        ],
+        ghost: ["M-10 14V-7L-5 -13H5L10 -7V14L4 8 0 13 -5 8Z", "M-7 -4H-2V1H-7ZM2 -4H7V1H2Z"],
+        splash: [
+          "M-18 2L-24 -6 -11 -5 -8 -11 6 -8 13 -11 16 -4 25 -2 18 5 21 8 9 7 5 12 -8 7 -16 9Z",
+          "M-16 -2L-7 -8 8 -6 -3 -5 -8 0Z",
+        ],
       };
       // Local coordinates, with solid paper cuts and an optional printed screen.
       function at(x, y, a, draw) {
@@ -1477,7 +1502,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
               inner.unshift(cos(a) * (d - w), sin(a) * (d - w) * aspect);
             }
             ctx.lineJoin = "bevel";
-            poly(outer.concat(inner), o.paper ? W : p.main, K, 2, o.dots);
+            poly(outer.concat(inner), o.black ? K : o.paper ? W : p.main, o.black ? W : K, 2, o.dots);
           }
         });
       }
@@ -1545,6 +1570,58 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           ctx.lineTo(length, 0);
           ctx.stroke();
         }
+      }
+      // A projected lattice clipped to the area. Cells flip on twos.
+      function Lattice({ p, s, o, radius, t }) {
+        const d = o.step * s,
+          r = radius;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, tau);
+        ctx.clip();
+        const n = Math.ceil(r / d);
+        for (let j = -n; j <= n; j++)
+          for (let i = -n; i <= n; i++) {
+            const x = i * d,
+              y = j * d;
+            if (x * x + y * y > r * r) continue;
+            const a = hash(i * 97 + j + floor(t * 0.006));
+            stamp(
+              o.cell,
+              p,
+              x,
+              y,
+              o.rotate ? hash(i * 97 + j) * tau : 0,
+              d / (o.rotate ? 36 : 20),
+              "outline",
+            );
+            if (a > 0.79) stamp(o.node, p, x, y, 0, d / 31, "light");
+          }
+      }
+
+      function Flames({ o, u, t, p, s }) {
+        const y = -(o.fall || 0) * s * (1 - Math.min(1, u * 1.55) ** 3);
+        for (let i = 0; i < o.n; i++) {
+          const x = i - (o.n - 1) / 2;
+          motif(
+            y * 0.38 + x * 24 * s,
+            y + (o.fall ? -25 : 29) * s,
+            Math.PI / 2 - (o.fall ? 0.36 : 0) + x * 0.21,
+            (o.fall ? 1.15 : 0.35) * s,
+            () => flame(p, floor(t * 0.03) + i),
+          );
+        }
+      }
+      function Weather({ u, t, p, s, o, radius }) {
+        const i = floor(u * o.n),
+          q = u * o.n - i,
+          x = (hash(i) - 0.5) * radius * 1.7,
+          y = (hash(i + 17) - 0.5) * radius;
+        const top = (o.source ?? -145) * s;
+        if (q < 0.45) at(x, y, 0, () => ring(24 * s, p.main, 4 * s));
+        else
+          at(0, top, Math.atan2(y - top, x), () =>
+            Beam({ p, t, s: s * 0.7, u: q - 0.45, length: Math.hypot(x, y - top) }),
+          );
       }
       return api;
     }
@@ -1860,7 +1937,119 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Ribbon",120,566,"end",{"r":126,"aspect":0.38,"y":-117,"taper":true,"turn":1.75,"angle":3,"arc":4.96,"width":23,"dots":true}]]},
   {"id":"sand","nameZh":"沙尘暴","category":"nature","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":4,"color":"#D9A400"},"tracks":[
     ["Field",0,2400,"end",{"n":23,"shape":"bar","scatter":true,"varied":true,"aspect":0.56,"jitter":22,"ink":"dark"}],
-    ["Field",0,2400,"end",{"n":27,"shape":"box","size":0.56,"scatter":true,"drift":-66,"stagger":true,"spin":2,"aspect":0.62,"fade":true}]]}
+    ["Field",0,2400,"end",{"n":27,"shape":"box","size":0.56,"scatter":true,"drift":-66,"stagger":true,"spin":2,"aspect":0.62,"fade":true}]]},
+  {"id":"crit","nameZh":"暴击标记","category":"blade","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Impact",82,80],
+    ["Field",82,359,"end",{"shape":"star","r":0,"size":5,"dots":true,"fade":true}],
+    ["Field",82,273,"end",{"shape":"mark","r":88,"n":4,"angle":0.785,"face":true,"tilt":-1.57,"out":true,"fade":true}]]},
+  {"id":"bash","nameZh":"盾击","category":"blade","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Field",0,219,"end",{"shape":"box","size":1.57,"r":0,"grow":true}],
+    ["Impact",86,60],
+    ["Ribbon",86,294,"end",{"expand":true,"width":16,"fade":true,"r":82}],
+    ["Field",86,287,"end",{"shape":"guard","size":1.54,"r":0,"ink":"light","fade":true}]]},
+  {"id":"spin","nameZh":"旋风斩","category":"blade","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Ribbon",0,514,"self",{"turn":1.5,"r":89,"n":2,"arc":2.91,"taper":true,"width":19}],
+    ["Ribbon",0,511,"self",{"r":64,"width":4,"arc":4.91,"turn":-2}],
+    ["Impact",85,60]]},
+  {"id":"cleave","nameZh":"重击劈砍","category":"blade","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Slash",0,346,"end",{"angle":1.57,"curvature":14,"span":66}],
+    ["Impact",102,80],
+    ["GroundPatch",102,349,"end",{"rays":7,"reach":1.2,"weight":0.45}]]},
+  {"id":"parry","nameZh":"格挡弹反","category":"blade","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Ribbon",0,296,"end",{"r":62,"angle":-0.94,"arc":1.92,"width":11,"dots":true}],
+    ["Impact",81,60],
+    ["Field",81,260,"end",{"shape":"star","r":0,"x":53,"size":1.6,"fade":true}],
+    ["Field",81,217,"end",{"shape":"bar","r":63,"n":7,"angle":-1.37,"arc":2.75,"x":54,"face":true,"spread":0.6,"out":true,"fade":true}]]},
+  {"id":"frost","nameZh":"霜冻区域","category":"ice","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
+    ["Lattice",0,2400,"end",{"cell":"crack","node":"snow","step":55,"rotate":true}],
+    ["Field",0,2400,"end",{"shape":"icicle","r":88,"aspect":0.74,"n":7,"stagger":true,"grow":true,"size":1.3}]]},
+  {"id":"icewall","nameZh":"冰墙","category":"ice","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
+    ["Link",0,2400,"start:end",{"shape":"icicle","size":2.1,"step":34,"alt":"light","wave":5}],
+    ["Link",0,2400,"start:end",{"shape":"snow","size":0.64,"step":57,"flow":1,"ink":"paper"}]]},
+  {"id":"blizzard","nameZh":"暴雪","category":"ice","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
+    ["Field",0,740,"end",{"shape":"bar","r":155,"tilt":1.17,"n":26,"stagger":true,"rain":274,"y":134,"ink":"paper","varied":true}],
+    ["Field",0,2130,"end",{"shape":"snow","n":14,"stagger":true,"rain":297,"y":145,"spin":1,"varied":true}]]},
+  {"id":"burn","nameZh":"灼烧","category":"fire","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Field",0,940,"self",{"shape":"star","r":39,"n":6,"aspect":0.4,"drift":-51,"stagger":true,"fade":true}],
+    ["Flames",0,1000,"self",{"n":3}]]},
+  {"id":"meteor","nameZh":"陨石坠落","category":"fire","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Field",0,475,"end",{"shape":"rock","r":0,"fall":362,"size":3.56,"dots":true,"spin":0.25}],
+    ["Flames",0,475,"end",{"n":2,"fall":362}],
+    ["Impact",307,80],
+    ["Shockwave",307,294,"end",{"spikes":14}],
+    ["Shards",307,386,"end",{"n":18,"blocks":true}]]},
+  {"id":"thunder","nameZh":"雷暴云","category":"lightning","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#7A3FD1"},"tracks":[
+    ["Field",0,2400,"end",{"shape":"storm","r":0,"y":-153,"size":3.75,"dots":true}],
+    ["Weather",0,3300,"end",{"n":6}]]},
+  {"id":"static","nameZh":"静电场","category":"lightning","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#7A3FD1"},"tracks":[
+    ["Lattice",0,2400,"end",{"cell":"box","node":"zap","step":39}],
+    ["Ribbon",0,695,"end",{"width":5,"jitter":3}],
+    ["Weather",0,1270,"end",{"n":3,"source":0}]]},
+  {"id":"acid","nameZh":"酸液飞溅","category":"toxic","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Parabola",0,311,"start:end",{"shape":"orb","size":1.6,"tail":5,"trail":"drop","lift":130}],
+    ["Impact",311,60],
+    ["Field",311,462,"end",{"shape":"splash","r":0,"size":3.41,"dots":true}],
+    ["Field",311,410,"end",{"shape":"drop","n":14,"r":113,"aspect":0.57,"out":true,"spread":0.72,"fade":true}]]},
+  {"id":"corrode","nameZh":"腐蚀","category":"toxic","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Field",0,2400,"self",{"shape":"crack","r":30,"n":4,"tilt":1.57,"face":true,"size":1.15}],
+    ["Field",0,1710,"self",{"shape":"box","n":7,"r":29,"aspect":0.5,"stagger":true,"y":6,"drift":63,"fade":true,"varied":true}]]},
+  {"id":"spores","nameZh":"孢子爆","category":"toxic","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Field",0,182,"end",{"shape":"spore","size":3.4,"r":0,"dots":true,"grow":true}],
+    ["Impact",182,60],
+    ["Field",182,536,"end",{"shape":"orb","n":38,"size":0.87,"r":155,"spread":0.92,"out":true,"drift":-66,"fade":true,"varied":true}]]},
+  {"id":"stinger","nameZh":"毒刺","category":"toxic","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
+    ["Parabola",0,291,"start:end",{"shape":"needle","tail":3,"trail":"drop","size":1.53}],
+    ["Impact",291,60],
+    ["Field",291,364,"end",{"shape":"crack","r":44,"n":7,"face":true,"out":true,"spread":0.72}],
+    ["Field",291,314,"end",{"shape":"orb","r":0,"size":1.23}]]},
+  {"id":"bless","nameZh":"祝福光环","category":"splendor","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Ribbon",0,2400,"self",{"r":46,"y":-56,"aspect":0.33,"width":8}],
+    ["Field",0,4500,"self",{"shape":"bar","r":47,"n":18,"y":-56,"aspect":0.34,"face":true,"size":0.29,"turn":1}],
+    ["Field",0,2400,"self",{"shape":"star","r":55,"n":6,"aspect":0.52,"y":-68,"stagger":true,"pulse":0.59,"size":0.59,"turn":-1}]]},
+  {"id":"revive","nameZh":"复活","category":"splendor","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Field",0,424,"end",{"shape":"body","tilt":1.57,"r":0,"size":1.83,"ink":"ink"}],
+    ["Column",191,639,"end",{"height":6,"path":[-0.64,0,-0.64,-8,0.64,-8,0.64,0],"inlay":[-0.48,0,-0.48,-8,0.48,-8,0.48,0]}],
+    ["Impact",434,80],
+    ["Field",434,531,"end",{"shape":"body","size":1.86,"r":0,"drift":-53}],
+    ["Field",434,510,"end",{"shape":"cross","r":0,"y":-112,"size":1.72,"pulse":0.34}],
+    ["Shockwave",434,283,"end",{"thin":true}]]},
+  {"id":"cleanse","nameZh":"净化","category":"splendor","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#D9A400"},"tracks":[
+    ["Field",0,385,"end",{"shape":"splash","ink":"ink","size":3,"r":0,"fade":true}],
+    ["Impact",76,60],
+    ["Ribbon",76,437,"end",{"expand":true,"width":14,"paper":true}],
+    ["Field",76,483,"end",{"shape":"shard","r":131,"n":19,"ink":"ink","out":true,"spread":0.63,"spin":1,"fade":true}],
+    ["Field",130,319,"end",{"shape":"star","r":0,"size":2.6}]]},
+  {"id":"sanctuary","nameZh":"圣盾结界","category":"splendor","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#D9A400"},"tracks":[
+    ["Ribbon",0,2400,"end",{"aspect":0.57,"width":13,"dots":true}],
+    ["Field",0,2400,"end",{"shape":"hex","n":10,"aspect":0.57,"size":2.8,"ink":"outline","y":-29}],
+    ["Field",0,2400,"end",{"shape":"cross","n":10,"aspect":0.57,"size":0.91,"ink":"light","y":-29,"stagger":true,"pulse":0.21}],
+    ["Ribbon",0,2400,"end",{"aspect":0.57,"y":-53,"width":5,"paper":true}]]},
+  {"id":"drain","nameZh":"吸取生命","category":"shadow","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Parabola",0,595,"end:start",{"shape":"shard","size":1.46,"fan":74,"n":3,"tail":6,"trail":"drop","ink":"ink"}],
+    ["Field",557,230,"start",{"shape":"star","r":0,"fade":true,"size":2}]]},
+  {"id":"bones","nameZh":"骸骨刺","category":"shadow","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Field",0,448,"end",{"shape":"splash","r":0,"size":4,"ink":"ink"}],
+    ["Impact",80,60],
+    ["Field",80,377,"end",{"shape":"bone","n":6,"r":83,"face":true,"tilt":1.57,"ink":"paper","out":true,"varied":true,"size":2.05}]]},
+  {"id":"fear","nameZh":"恐惧","category":"shadow","spatial":"self","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Impact",92,80,"invert"],
+    ["Field",92,270,"self",{"shape":"mark","r":76,"n":17,"ink":"ink","out":true,"tilt":1.57,"face":true,"size":1.6,"varied":true}],
+    ["Ribbon",92,311,"self",{"r":57,"expand":true,"fade":true,"width":11,"black":true}]]},
+  {"id":"death","nameZh":"死亡标记","category":"shadow","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Field",0,2400,"self",{"shape":"skull","r":0,"y":-68,"size":1.94,"ink":"ink"}],
+    ["Ribbon",0,1630,"self",{"n":5,"arc":0.95,"width":6,"r":44,"y":-68,"turn":0.2,"black":true}]]},
+  {"id":"curse","nameZh":"诅咒","category":"shadow","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
+    ["Field",0,2400,"self",{"shape":"chain","n":7,"r":52,"turn":1,"face":true,"tilt":1.57,"ink":"ink"}],
+    ["Field",0,2400,"self",{"shape":"gem","n":3,"r":51,"turn":-1,"pulse":0.48,"stagger":true}]]},
+  {"id":"step","nameZh":"暗影步","category":"shadow","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Field",0,440,"start",{"shape":"splash","size":3.39,"r":0,"ink":"ink","fade":true}],
+    ["Field",185,440,"end",{"shape":"splash","size":3.39,"r":0,"ink":"ink","fade":true}],
+    ["Impact",240,60,"invert"],
+    ["Ribbon",216,340,"end",{"angle":-2.5,"arc":3.4,"r":90,"taper":true,"width":25,"turn":0.61,"black":true}]]},
+  {"id":"reap","nameZh":"灵魂收割","category":"shadow","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#111111"},"tracks":[
+    ["Ribbon",0,518,"end",{"angle":0.54,"arc":3.54,"r":169,"taper":true,"width":48,"turn":0.41,"black":true}],
+    ["Impact",80,65,"invert"],
+    ["Field",93,526,"end",{"shape":"ghost","r":89,"n":7,"aspect":0.43,"drift":-174,"ink":"paper","varied":true,"fade":true}]]}
 ];
     // [5 Sandbox UI/harness]
     const $ = (s) => document.querySelector(s),
