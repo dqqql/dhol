@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import daggerheart from '../../../../packages/shared/src/__tests__/fixtures/daggerheart-sheet.json'
+import latestSrd from '../../../../packages/shared/src/__tests__/fixtures/latest-srd-sheet.json'
 import { routeCharacterIngest } from '../character-ingest'
 
 const endpoint = 'https://rooms.example/api/v2/rooms/ABC123/characters'
@@ -28,6 +29,15 @@ function post(body: string, headers: Record<string, string> = {}): Request {
 }
 
 describe('character ingestion endpoint', () => {
+  it('forwards a latest SRD v2 sheet without dropping new fields', async () => {
+    const forwarded: Request[] = []
+    const result = await routeCharacterIngest(post(JSON.stringify({ schemaVersion: 2, sheet: latestSrd })), envWith(async request => {
+      forwarded.push(request)
+      return Response.json({ ok: true, action: 'created', name: '阿岚', generation: 1, seq: 1 })
+    }))
+    expect(result?.status).toBe(200)
+    expect(await forwarded[0].json()).toEqual({ requestId: 'delivery-123', sheet: latestSrd })
+  })
   it('validates the complete delivery before forwarding one replacement', async () => {
     const forwarded: Request[] = []
     const result = await routeCharacterIngest(

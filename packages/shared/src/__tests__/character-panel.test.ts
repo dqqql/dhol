@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import daggerheart from './fixtures/daggerheart-sheet.json'
 import rhodes from './fixtures/rhodes-sheet.json'
+import latestSrd from './fixtures/latest-srd-sheet.json'
 import { characterNameKey, displayedResourceMax, professionFromSheet, resourcesFromSheet, summaryFromSheet, type CharacterSheetJson } from '../character-panel'
 import { parseCharacterDelivery } from '../room-v2-validation'
 
@@ -21,6 +22,16 @@ describe('character identity', () => {
 })
 
 describe('JSON delivery', () => {
+  it('accepts the latest SRD sheet and retains story, stance and optional-page fields', () => {
+    const received = parseCharacterDelivery(JSON.stringify({ schemaVersion: 2, sheet: latestSrd })).sheet
+    expect(received).toEqual(latestSrd)
+    const resources = resourcesFromSheet(received)
+    expect(resources.gold?.[20]).toBe(true)
+    expect(summaryFromSheet(received, resources, 1, 0)).toMatchObject({
+      profession: '战士', primaryWeaponTrait: '力量', primaryWeaponRange: '近战',
+      evasion: '11', minorThreshold: '7',
+    })
+  })
   it.each([dagger, island])('preserves a full %s sheet and its boolean resources', sheet => {
     const received = parseCharacterDelivery(deliver(sheet)).sheet
     expect(received).toEqual(sheet)

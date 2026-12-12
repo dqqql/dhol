@@ -132,6 +132,22 @@ const TYPE_CONFIG: Record<string, { label: string; cls: string }> = {
   variant:    { label: '野兽形态', cls: 'sheet-card-chip--variant' },
 }
 
+const MARTIAL_STANCE_NAMES: Record<string, string> = {
+  favored: '应手', invigorating: '振奋', quick: '迅捷', reliable: '可靠',
+  aggressive: '激进', anchored: '锚定', defensive: '防御', otherworldly: '异界',
+  grappling: '擒抱', scary: '可怕', stable: '稳固', vigilant: '警戒',
+  crushing: '碾碎', exacting: '严苛', honed: '淬炼', isolating: '孤立',
+}
+
+function storyEntries(value: unknown): { question: string; answer: string }[] {
+  return Array.isArray(value) ? value.flatMap(item => {
+    const entry = record(item)
+    const question = scalar(entry?.question) ?? ''
+    const answer = scalar(entry?.answer) ?? ''
+    return question || answer ? [{ question, answer }] : []
+  }) : []
+}
+
 function DomainCardMeta({ card }: { card: SheetRecord }) {
   if (card.type !== 'domain') return null
   const level = scalar(card.level ?? card['等级'])
@@ -374,6 +390,17 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
   const inventoryItems = list(sheet.inventory).filter(Boolean)
   const pbdhQuestions = pbdhMotivationQuestions(sheet)
   const motivation = pbdhQuestions?.motivation ?? scalar(sheet.characterMotivation)
+  const professionStory = record(sheet.professionStory)
+  const backgroundQuestions = professionStory?.backgroundMode === 'free' || (!professionStory?.backgroundMode && scalar(sheet.characterBackground))
+    ? [] : storyEntries(professionStory?.background)
+  const connectionQuestions = professionStory?.connectionsMode === 'profile' || (!professionStory?.connectionsMode && scalar(sheet.characterAppearance))
+    ? [] : storyEntries(professionStory?.connections)
+  const martialStances = record(sheet.martialStances)
+  const knownStances = Array.isArray(martialStances?.known)
+    ? martialStances.known.filter((id): id is string => typeof id === 'string').map(id => MARTIAL_STANCE_NAMES[id] ?? id)
+    : []
+  const activeStance = typeof martialStances?.active === 'string' ? MARTIAL_STANCE_NAMES[martialStances.active] ?? martialStances.active : null
+  const focus = typeof martialStances?.focus === 'number' ? martialStances.focus : null
 
   return (
     <article className="sheet-swiss-root">
@@ -539,8 +566,23 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
               <div className="sheet-backstory-body"><strong>{entry.question}</strong><p>{entry.answer || '（未填写）'}</p></div>
             </div>)}
           </div>}
+          {(backgroundQuestions.length > 0 || connectionQuestions.length > 0) && <div className="sheet-backstory-questions">
+            {([['背景问题', backgroundQuestions], ['关系问题', connectionQuestions]] as const).flatMap(([label, entries]) =>
+              entries.map((entry, index) => <div className="sheet-backstory-col" key={`${label}-${index}`}>
+                <header className="sheet-backstory-head"><span className="sheet-backstory-title">{label} {index + 1}</span></header>
+                <div className="sheet-backstory-body"><strong>{entry.question}</strong><p>{entry.answer || '（未填写）'}</p></div>
+              </div>))}
+          </div>}
         </div>
       </section>
+
+      {martialStances && <section className="sheet-block">
+        <header className="sheet-block__head"><h3 className="sheet-block__title">武术架势</h3></header>
+        <div className="sheet-block__body">
+          <p>专注点：{focus ?? '—'} / 6 当前架势：{activeStance ?? '无'}</p>
+          <p>已掌握：{knownStances.length ? knownStances.join('、') : '无'}</p>
+        </div>
+      </section>}
 
       {/* 希望特性 */}
       {hopeContent && (
