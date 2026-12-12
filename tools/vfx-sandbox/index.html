@@ -346,11 +346,135 @@
     const phase = (u) => floor(u * 5) / 5,
       ease = (u) => 1 - (1 - u) ** 3;
     const hash = (i) => (((sin(i * 41.39 + 9) * 3245) % 1) + 1) % 1;
-    function Bolt({ u, p, s, length, o }) {
+    // Shared silhouettes for the projectiles and their fragments.
+    function flame(p, beat) {
+      const tip = [-13, 0, 14, 5][beat % 4];
+      poly(
+        [
+          6,
+          0,
+          -8,
+          -18,
+          -36,
+          -31,
+          -27,
+          -17,
+          -70,
+          -27,
+          -99,
+          -45 + tip,
+          -86,
+          -18,
+          -64,
+          -9,
+          -108,
+          -11,
+          -143,
+          tip,
+          -99,
+          7,
+          -72,
+          5,
+          -87,
+          21,
+          -110,
+          33 - tip,
+          -75,
+          32,
+          -44,
+          21,
+          -57,
+          34,
+          -13,
+          21,
+        ],
+        p.main,
+        K,
+        2,
+        true,
+      );
+      poly(
+        [1, 1, -26, -13, -48, -10, -74, -18, -50, -1, -99, tip * 0.42, -61, 10, -75, 21, -27, 13],
+        p.light,
+        K,
+        2,
+      );
+      poly([-6, 1, -31, -6, -62, 3, -39, 4, -46, 10], W, null);
+    }
+    function crystal(p, l, h) {
+      poly([0, 0, -l * 0.72, -h, -l, -h * 0.46, -l, h * 0.46, -l * 0.72, h], p.main);
+      poly([-1, 0, -l * 0.72, -h, -l, -h * 0.46, -l * 0.7, -h * 0.28], p.light, null);
+      poly([-2, 0, -l * 0.7, h * 0.28, -l, h * 0.46, -l * 0.72, h], p.dark, null, 0, true);
+      poly(
+        [-l * 0.7, -h * 0.28, -l * 0.72, -h, -l, -h * 0.46, -l, h * 0.46, -l * 0.7, h * 0.28],
+        p.dark,
+        K,
+        1.5,
+      );
+      poly([-l * 0.14, -h * 0.1, -l * 0.69, -h * 0.24, -l * 0.69, -h * 0.5], W, null);
+      poly([-l * 0.94, -h * 0.3, -l * 0.76, -h * 0.74, -l * 0.78, -h * 0.37], p.light, null);
+    }
+    function elementalTrail(element, p, beat, reach, angle, v) {
+      for (let i = 0; i < 10; i++) {
+        const q = i / 10,
+          d = 85 + q * 270 + v * q * 50;
+        if (d > reach) break;
+        const k = 1 - q * 0.75,
+          side = i % 2 ? 1 : -1;
+        if (element === "fire") {
+          at(-d, side * (12 + hash(i) * 23 + q * v * 25), 0.19 * sin(beat + i), () => {
+            const b = 15 * k,
+              y = sin(beat + i) * b;
+            poly(
+              [
+                0,
+                0,
+                -b,
+                -b,
+                -2 * b,
+                -0.75 * b,
+                -4 * b,
+                y - 1.5 * b,
+                -3 * b,
+                0,
+                -5 * b,
+                b + y,
+                -2 * b,
+                b,
+                -b,
+                b * 0.67,
+              ],
+              i % 3 ? p.main : p.light,
+            );
+          });
+          const rise = (26 + hash(i + 12) * 67) * q * v;
+          at(-d - sin(angle) * rise, side * 32 - cos(angle) * rise, -angle, () =>
+            diamond(0, 0, 6 * k, 11 * k, p.main),
+          );
+        } else {
+          at(-d, side * (17 + hash(i) * 17), 0, () => {
+            poly([0, 0, -60 * k, -3 * k, -85 * k, 0, -45 * k, 2 * k], i % 2 ? p.main : W, K, 1);
+            at(-24, side * 13, (hash(i) - 0.5) * 1.3, () => crystal(p, 35 * k, 10 * k));
+          });
+        }
+      }
+    }
+    function Bolt({ u, t, p, s, length, o, angle }) {
       const v = Math.max(0, (u - 0.19) / 0.81),
         x = length * v ** 1.32;
-      const span = (o.ice ? 130 : o.width ? 84 : 76) * s,
-        h = (o.width || 13) * s * (v ? 1 : 0.4 + phase(u / 0.19));
+      if (o.element) {
+        const beat = floor(t * 0.03),
+          scale = s * (v ? 1 : 0.4 + 0.75 * phase(u / 0.19));
+        at(x, 0, 0, () => {
+          ctx.scale(scale, scale);
+          elementalTrail(o.element, p, beat, x / scale, angle, v);
+          if (o.element === "fire") flame(p, beat);
+          else crystal(p, 204, 26);
+        });
+        return;
+      }
+      const span = 84 * s,
+        h = o.width * s * (v ? 1 : 0.4 + phase(u / 0.19));
       at(x, 0, 0, () => {
         for (let i = 0; i < 8; i++) {
           const t = (i + 1) / 9,
@@ -368,37 +492,32 @@
             );
         }
         const back = -span * (v ? 1 : 0.2 + u * 3);
-        if (o.ice) {
-          poly([24, 0, back * 0.32, -h * 1.3, back, 0, back * 0.32, h * 1.3], p.light, K, 3);
-          poly([20, 0, back * 0.32, 0, back, 0, back * 0.32, h * 1.22], p.main, null);
-        } else {
-          poly(
-            [
-              10,
-              0,
-              back * 0.33,
-              -h,
-              back,
-              -h * 1.16,
-              back * 0.67,
-              -h * 0.44,
-              back * 1.45,
-              0,
-              back * 0.74,
-              h * 0.55,
-              back,
-              h,
-              back * 0.36,
-              h,
-            ],
-            p.main,
-            K,
-            3,
-          );
-        }
+        poly(
+          [
+            10,
+            0,
+            back * 0.33,
+            -h,
+            back,
+            -h * 1.16,
+            back * 0.67,
+            -h * 0.44,
+            back * 1.45,
+            0,
+            back * 0.74,
+            h * 0.55,
+            back,
+            h,
+            back * 0.36,
+            h,
+          ],
+          p.main,
+          K,
+          3,
+        );
         poly([6, 0, back * 0.48, h, back * 0.75, 0], p.dark, null, 0, true);
         poly([4, 0, back * 0.48, -h * 0.7, back * 0.74, 0, back * 0.42, -h * 0.2], W, null);
-        if (o.width) diamond(back * 0.39, 0, h * 0.57, h * 0.57, W);
+        diamond(back * 0.39, 0, h * 0.57, h * 0.57, W);
       });
     }
     function Beam({ u, length, p, s, t }) {
@@ -438,13 +557,19 @@
         return;
       }
       if (o.heal) {
-        at(0, 0, 0.78 + u * 0.55, () => {
-          for (const k of [1, 0.7]) {
-            const a = r * 0.7 * k;
-            poly([-a, -a, a, -a, a, a, -a, a], null, K, 11 * w);
-            poly([-a, -a, a, -a, a, a, -a, a], null, p.main, 6 * w);
-          }
-        });
+        ring(r * 0.62, K, 8 * w);
+        ring(r * 0.62, p.main, 4 * w);
+        for (let i = 0; i < 36; i++)
+          at(0, 0, (i * tau) / 36 + u * 0.4, () => {
+            const x = r * 0.73;
+            if (i % 6 === 0) diamond(x, 0, r * 0.14, r * 0.065, W);
+            else
+              poly(
+                [x - 4 * w, -2 * w, x + 5 * w, -2 * w, x + 5 * w, 2 * w, x - 4 * w, 2 * w],
+                i % 2 ? p.main : K,
+                null,
+              );
+          });
       }
       if (o.burst) {
         for (const [scale, color] of [
@@ -477,33 +602,113 @@
       if (!o.thin) ring(r * 0.85, K, 2 * w);
     }
     function Slash({ u, p, s, o }) {
-      const k = 1 - phase(u),
-        a = s * (0.3 + 0.7 * ease(u * 2 > 1 ? 1 : u * 2));
-      at((u - 0.5) * 95, 0, o.angle, () => {
-        const edge = [],
-          inside = [];
-        for (let i = -12; i <= 12; i++) {
-          const t = i / 12,
-            x = 204 * t * a,
-            y = (t * t - 0.5) * 82 * a;
-          edge.push(x, y);
-          inside.unshift(x, y + (1 - t * t) * 42 * k * s);
-        }
-        const blade = edge.concat(inside);
-        poly(blade, p.main, W, 9);
-        poly(blade, p.main, K, 3, true);
-        poly([-120 * a, -9 * a, 0, -40 * a, 126 * a, -9 * a, 0, -31 * a], W, null);
-        for (let i = 0; i < 4; i++) {
-          const y = (i * 9 + 32) * s;
-          poly(
-            [(-230 + i * 33) * a, y, 110 * a, y - 8, (-90 + i * 34) * a, y - 5 * k],
-            i % 2 ? K : p.main,
-            null,
-          );
-        }
-      });
+      const { angle, curvature = 24, count = 1, span = 36 } = o;
+      const end = Math.min(1, u * 3.6),
+        start = Math.max(0, (u - 0.54) / 0.46);
+      for (let j = 0; j < count; j++)
+        at(0, 0, angle + j * (o.spread || 0), () => {
+          const edge = [],
+            inside = [];
+          for (let i = 0; i <= 20; i++) {
+            const q = i / 20,
+              t = (start + (end - start) * q) * 2 - 1;
+            const x = span * t * s,
+              y = curvature * (t * t - 0.5) * s;
+            edge.push(x, y);
+            inside.unshift(x, y + sin(q * Math.PI) * span * 0.32 * s * (1 - phase(u) * 0.85));
+          }
+          const blade = edge.concat(inside);
+          ctx.lineJoin = "bevel";
+          poly(blade, p.main, W, 5);
+          poly(blade, p.main, K, 2, span > 60);
+          for (let i = 0; i < 2; i++) {
+            const d = span * s,
+              y = (0.16 + i * 0.14) * d;
+            poly(
+              [d * (2 * start - 1), y, d * (2 * end - 1), y - 0.22 * d, d * (start + end - 1), y - 0.15 * d],
+              i ? K : p.main,
+              null,
+            );
+          }
+          if (u > 0.24 && u < 0.58) {
+            const b = (0.58 - u) * Math.min(span * 1.45, 92) * s;
+            poly(
+              [
+                -b,
+                0,
+                -b * 0.2,
+                -b * 0.2,
+                0,
+                -b * 1.4,
+                b * 0.2,
+                -b * 0.2,
+                b,
+                0,
+                b * 0.2,
+                b * 0.2,
+                0,
+                b * 1.4,
+                -b * 0.2,
+                b * 0.2,
+              ],
+              W,
+              K,
+              1.5,
+            );
+          }
+        });
     }
-    function Shards({ u, p, s, o, radius }) {
+    function fireBurst(u, t, p, s) {
+      const beat = floor(t * 0.03),
+        k = (1 - phase(u)) ** 0.6;
+      for (let i = -1; i <= 1; i++) {
+        at(i * 19 * s, -u * 68 * s, Math.PI / 2 + i * 0.46, () => {
+          const scale = s * (i ? 0.65 : 1.12) * k;
+          ctx.scale(scale, scale * (0.4 + 0.78 * ease(Math.min(1, u * 4))));
+          flame(p, beat + i + 1);
+        });
+      }
+      for (let i = 0; i < 10; i++) {
+        const b = s * (4 + hash(i) * 6) * k;
+        diamond(
+          (hash(i + 4) - 0.5) * 180 * s * ease(u),
+          -(25 + u * (100 + hash(i + 13) * 130)) * s,
+          b,
+          b * 1.65,
+          i % 3 ? p.main : p.light,
+        );
+      }
+    }
+    function frostBurst(u, p, s) {
+      const k = 1 - phase(u),
+        spread = ease(Math.min(1, u * 3));
+      // Cracks grow along the ground before the crystals fall back.
+      at(0, 0, 0, () => {
+        ctx.scale(s, s * 0.43);
+        for (let i = 0; i < 7; i++)
+          at(0, 0, (i * tau) / 7, () => {
+            const d = (95 + hash(i) * 64) * spread;
+            poly(
+              [0, 0, d * 0.44, -16, d * 0.62, 2, d, 6, d * 0.57, 13 * k + 2, d * 0.4, 10 * k - 16],
+              p.light,
+              K,
+              2 * k,
+            );
+            poly([d * 0.56, 5, d * 0.72, 29, d * 0.65, 5], p.main, null);
+          });
+      });
+      for (let i = 0; i < 13; i++) {
+        const a = (i * tau) / 13,
+          d = (80 + hash(i) * 65) * spread * s;
+        const y = d * sin(a) * 0.82 + s * (310 * u * u - 158 * u);
+        const ground = s * (19 + hash(i) * 36);
+        const size = (0.68 + hash(i + 7) * 0.43) * s * (y > ground ? k * 0.5 : k);
+        at(d * cos(a), Math.min(y, ground), a + u * u * 3, () => crystal(p, 88 * size, 14 * size));
+      }
+    }
+    function Shards({ u, t, p, s, o, radius }) {
+      if (o.element === "fire") return fireBurst(u, t, p, s);
+      if (o.element === "ice") return frostBurst(u, p, s);
       for (let i = 0; i < o.n; i++) {
         const a = i * 2.4,
           v = hash(i),
@@ -535,18 +740,42 @@
         }
       }
     }
-    function Orbit({ t, p, s }) {
-      for (let i = 0; i < 6; i++)
-        at(0, 0, (t * tau) / 4000 + (i * tau) / 6, () => {
-          at(62 * s, 0, Math.PI / 2, () => {
-            ctx.scale(s, s);
-            poly([-21, -13, 0, -19, 21, -13, 17, 8, 0, 23, -17, 8], p.main, K, 2 / s);
-            poly([0, -16, 18, -11, 14, 6, 0, 19], p.dark, null, 0, true);
-            diamond(0, 0, 8, 13, W);
-            diamond(0, 0, 3, 7, p.main, null);
-            diamond(33, 6, 4, 7, p.light);
-          });
-        });
+    function Dome({ u, p, s }) {
+      const r = grid * 1.2 * s;
+      function glass(fill) {
+        ctx.globalAlpha = 0.38;
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        paint(null, K, 2);
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, r - 1, 0, tau);
+      glass(p.main);
+      ctx.save();
+      ctx.clip();
+      ring(r - 4, p.main, 4);
+      ring(r - 7, W, 2);
+      const x = ((floor(u * 120) / 120) * 3 - 1.5) * r;
+      for (const [offset, w] of [
+        [0, 8],
+        [13, 3],
+      ]) {
+        const a = x + offset * s;
+        poly([a - r * 0.55, r, a + r * 0.55, -r, a + r * 0.55 + w * s, -r, a - r * 0.55 + w * s, r], W, null);
+      }
+      ctx.restore();
+      ctx.scale(s, s);
+      ctx.beginPath();
+      ctx.moveTo(0, -32);
+      ctx.lineTo(30, -21);
+      ctx.lineTo(25, 11);
+      ctx.lineTo(0, 35);
+      ctx.lineTo(-25, 11);
+      ctx.lineTo(-30, -21);
+      ctx.closePath();
+      glass(p.light);
+      poly([-24, -17, 0, -26, 24, -17, 21, 8, 0, 28, -21, 8], null, W, 2 / s);
     }
     // The area outline stays at exactly the selected radius. Each bank drifts
     // continuously while its cut paper silhouette changes on twos.
@@ -633,14 +862,16 @@
   {"label":"震荡波","anchor":"point","life":"oneshot","color":0,"radius":6,"tracks":[
     ["Shockwave",0,80,"end",{"charge":true}],["Impact",80],["Shockwave",80,390,"end",{"spikes":36}],["Shockwave",139,390,"end",{"thin":true}],["Shockwave",206,390,"end",{"thin":true}]]},
   {"label":"火焰箭","anchor":"line","life":"oneshot","color":1,"tracks":[
-    ["Bolt",0,330,"start:end"],["Impact",330],["Shards",330,240,"end",{"n":9}]]},
+    ["Bolt",0,330,"start:end",{"element":"fire"}],["Impact",330],["Shards",330,370,"end",{"element":"fire"}]]},
   {"label":"冰刺","anchor":"line","life":"oneshot","color":0,"tracks":[
-    ["Bolt",0,355,"start:end",{"ice":true}],["Impact",355],["Shards",355,390,"end",{"n":24}]]},
+    ["Bolt",0,355,"start:end",{"element":"ice"}],["Impact",355],["Shards",355,450,"end",{"element":"ice"}]]},
   {"label":"闪电链","anchor":"line","life":"oneshot","color":5,"tracks":[
     ["Beam",0,360,"start:end"],["Impact",80],["Beam",100,340,"end:B"],["Impact",180],["Beam",200,320,"B:A"],["Impact",280]]},
   {"label":"刀光斩击","anchor":"point","life":"oneshot","color":1,"tracks":[
-    ["Slash",0,302,"end",{"angle":-0.65}],["Impact",80],["Slash",95,265,"end",{"angle":0.46}]]},
-  {"label":"护甲护盾","anchor":"self","life":"loop","color":0,"tracks":[["Orbit",0,4000,"self"]]},
+    ["Slash",0,300,"end",{"angle":-0.77,"curvature":24,"count":1}],["Impact",80]]},
+  {"label":"爪击","anchor":"point","life":"oneshot","color":1,"tracks":[
+    ["Slash",0,302,"end",{"angle":-0.65,"span":204,"curvature":82}],["Impact",80],["Slash",95,265,"end",{"angle":0.46,"span":204,"curvature":82}]]},
+  {"label":"护甲护盾","anchor":"self","life":"loop","color":0,"tracks":[["Dome",0,4000,"self"]]},
   {"label":"治疗阵","anchor":"self","life":"oneshot","color":4,"tracks":[
     ["Shockwave",0,80,"self",{"charge":true}],["Impact",80],["Shockwave",80,510,"self",{"heal":true}],["Shards",100,620,"self",{"cross":true,"n":8}]]},
   {"label":"毒雾","anchor":"point","life":"loop","color":4,"radius":3,"tracks":[["Shockwave",0,4000,"end",{"cloud":true}]]}
@@ -651,7 +882,7 @@
       speed: 1,
       radius: p.radius,
     }));
-    const primitives = { Bolt, Beam, Shockwave, Slash, Shards, Orbit };
+    const primitives = { Bolt, Beam, Shockwave, Slash, Shards, Dome };
     let scheduled = false,
       active = [],
       last = 0,
@@ -686,13 +917,15 @@
         const [a, b] = key.split(":").map((k) => anchors[k]);
         const dx = b ? b.x - a.x : 0,
           dy = b ? b.y - a.y : 0;
-        at(a.x, a.y, Math.atan2(dy, dx), () =>
+        const angle = Math.atan2(dy, dx);
+        at(a.x, a.y, angle, () =>
           primitives[type]({
             u: t / duration,
             t,
             p: params.palette,
             s,
             radius,
+            angle,
             length: Math.hypot(dx, dy),
             o,
           }),
@@ -813,6 +1046,7 @@
       "M1 23 9 6l14-5-5 14zm5-5L19 5l-8 3Z",
       "M14 1 3 14h8l-3 9 14-14h-9l5-8Z",
       "M1 19Q12 16 23 1 17 17 1 19M5 23 21 12Q16 21 5 23",
+      "M1 2Q14 5 23 22Q12 11 1 2M1 22Q9 6 23 2Q11 12 1 22",
       "M2 4 12 1l10 3-2 12-8 7-8-7zm10 0v15l6-5 1-8Z",
       "M8 2h8v6h6v8h-6v6H8v-6H2V8h6Z",
       "M1 16 4 9l4 1 4-7 7 4 1 5 3 2-2 6H4ZM2 2h4v4H2Z",
