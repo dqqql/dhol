@@ -493,7 +493,8 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             dy = b ? b.y - a.y : 0;
           const angle = Math.atan2(dy, dx);
           at(a.x, a.y, angle, () => {
-            ctx.scale(life, life);
+            const envelope = o.ground || o.sites ? Math.ceil(life * 5) / 5 : life;
+            ctx.scale(envelope, envelope);
             primitives[type]({
               age: time,
               life,
@@ -555,7 +556,29 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       }
 
       // [3 Primitives]
+      // Six identical branched arms meet at a solid hexagonal centre.
+      const snowArms = new Path2D();
+      for (let i = 0; i < 6; i++) {
+        const a = (tau * i) / 6;
+        const arm = [-1, -4, -1, -7, -5, -11, -5, -13, -1, -10, 0, -17, 1, -10, 5, -13, 5, -11, 1, -7, 1, -4];
+        for (let j = 0; j < arm.length; j += 2) {
+          const x = arm[j] * cos(a) - arm[j + 1] * sin(a),
+            y = arm[j] * sin(a) + arm[j + 1] * cos(a);
+          if (!j) snowArms.moveTo(x, y);
+          else snowArms.lineTo(x, y);
+        }
+        snowArms.closePath();
+      }
       const shapes = {
+        frostStar: ["M0 -5L4.33 -2.5V2.5L0 5 -4.33 2.5V-2.5Z", "M0 -3L2 0 0 3 -2 0Z"],
+        windStroke: ["M-23 -3Q-3 4 14 -1L23 -6Q11 9 -23 -3Z"],
+        boot: [
+          "M-13 -18H5V-6L10 1Q23 2 22 12L20 15H4L-3 12V16H-14V8L-12 2Z",
+          "M-11 -15H3V-11H-11ZM-12 8H1L7 11H20L19 13H5L0 10H-12Z",
+        ],
+        wing: ["M4 -3L-23 -12 -17 -4 -5 0 -20 -1 -13 6 -3 6Z", "M-18 -7L-2 -2 -15 -4Z"],
+        seal: ["M0 -15L13 7.5H-13ZM0 -13L11.3 6.5H-11.3Z"],
+        tileRune: ["M-11 -11H11V11H-11Z", "M-6 1L2 -9 0 -2H7L-2 9 0 1Z"],
         gem: ["M0 -14L11 0 0 14 -11 0Z", "M0 -10L0 7 -7 0Z"],
         box: ["M-10 -10H10V10H-10Z", "M-7 -7H7L2 -2H-7Z"],
         hex: ["M-12 0L-6 -11H6L12 0 6 11H-6Z", "M-7 0L0 -7 7 0 0 7Z"],
@@ -766,65 +789,81 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           }
         }
       }
+      // Sweep the flame tips downstream while their roots rotate with the core.
+      function corona(p, beat, v, r, scale) {
+        const w = 2 / scale;
+        ctx.lineJoin = "bevel";
+        for (let i = 0; i < 13; i++) {
+          const a = (tau * i) / 13 + 0.42 * v;
+          const curl = sin(a),
+            back = (1 - cos(a)) / 2;
+          const flicker = hash(i + (beat % 4) * 13);
+          const reach = (0.12 + back * 1.42) * (0.7 + flicker * 0.65);
+          const x = r * cos(a),
+            y = r * curl;
+          const tipX = x * (1.4 + flicker * 0.17) - reach * r,
+            tipY = y * (1.32 + flicker * 0.57);
+          const tx = -curl * r * 0.38,
+            ty = cos(a) * r * 0.38;
+          poly(
+            [
+              x * 0.76 - tx,
+              y * 0.76 - ty,
+              (x + tipX) * 0.5 - tx * 0.72,
+              (y + tipY) * 0.5 - ty * 0.72,
+              tipX,
+              tipY,
+              x * 1.17 + tx * 0.13 - 16 * back,
+              y * 1.18 + ty * 0.24,
+              x * 1.25 + tx * 0.55 - 24 * back,
+              y * 1.25 + ty * 0.82,
+              x * 0.82 + tx,
+              y * 0.82 + ty,
+            ],
+            i % 3 ? p.main : p.light,
+            K,
+            w,
+          );
+        }
+        for (const [x, y, k, c] of [
+          [0, 0, 1, p.dark],
+          [0.04, -0.1, 0.85, p.main],
+          [0.11, -0.14, 0.63, p.light],
+          [0.1, -0.06, 0.36, W],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(x * r, y * r, k * r, 0, tau);
+          paint(c, k === 1 ? K : null, w, k === 1);
+        }
+        at(0, 0, v * 0.81, () =>
+          poly(
+            [
+              -r * 0.73,
+              -r * 0.17,
+              -r * 0.59,
+              -r * 0.51,
+              -r * 0.27,
+              -r * 0.74,
+              -r * 0.1,
+              -r * 0.74,
+              -r * 0.44,
+              -r * 0.47,
+            ],
+            W,
+            null,
+          ),
+        );
+      }
       function Bolt({ u, t, p, s, length, o, angle }) {
         const v = Math.max(0, (u - 0.19) / 0.81),
           x = length * v ** 1.32;
-        if (o.element) {
-          const beat = floor(t * 0.03),
-            scale = s * (v ? 1 : 0.4 + 0.75 * phase(u / 0.19));
-          at(x, 0, 0, () => {
-            ctx.scale(scale, scale);
-            elementalTrail(o.element, p, beat, x / scale, angle, v);
-            if (o.element === "fire") flame(p, beat);
-            else crystal(p, 204, 26);
-          });
-          return;
-        }
-        const span = 84 * s,
-          h = o.width * s * (v ? 1 : 0.4 + phase(u / 0.19));
-        at(x, 0, 0, () => {
-          for (let i = 0; i < 8; i++) {
-            const t = (i + 1) / 9,
-              y = (i % 2 ? 1 : -1) * h * (0.28 + phase(v) * 0.5),
-              a = Math.min(x, 350 * s);
-            const start = -a * t,
-              end = start + a * 0.115;
-            if (a > 15)
-              poly(
-                [start, y, end, y - h * (1 - t), end + 7, y, end, y + h * (1 - t)],
-                i % 3 ? p.main : p.light,
-                K,
-                2,
-                i % 3 === 0,
-              );
-          }
-          const back = -span * (v ? 1 : 0.2 + u * 3);
-          poly(
-            [
-              10,
-              0,
-              back * 0.33,
-              -h,
-              back,
-              -h * 1.16,
-              back * 0.67,
-              -h * 0.44,
-              back * 1.45,
-              0,
-              back * 0.74,
-              h * 0.55,
-              back,
-              h,
-              back * 0.36,
-              h,
-            ],
-            p.main,
-            K,
-            3,
-          );
-          poly([6, 0, back * 0.48, h, back * 0.75, 0], p.dark, null, 0, true);
-          poly([4, 0, back * 0.48, -h * 0.7, back * 0.74, 0, back * 0.42, -h * 0.2], W, null);
-          diamond(back * 0.39, 0, h * 0.57, h * 0.57, W);
+        const beat = floor(t * 0.03),
+          scale = s * (v ? 1 : 0.4 + 0.75 * phase(u / 0.19));
+        motif(x, 0, 0, scale, () => {
+          elementalTrail(o.element, p, beat, x / scale, angle, v);
+          if (o.orb) corona(p, beat, v, o.orb, scale);
+          else if (o.element === "fire") flame(p, beat);
+          else crystal(p, 204, 26);
         });
       }
       function Beam({ u, length, p, s, t }) {
@@ -1255,12 +1294,12 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           at(tx, ty, 0, () => {
             if (o.path)
               motif(0, y, 0, k, () => {
-                ctx.scale(fade, 1);
+                ctx.scale(fade, o.rise ? travel : 1);
                 poly(o.path, p.main, K, 3 / k, true);
                 poly(o.inlay, W, K, 2 / k);
                 if (o.stripes)
                   for (const x of [-0.41, 0.29]) poly([x, 0, x, -9, x + 0.1, -9, x + 0.1, 0], p.light, null);
-                poly([0, 0, -0.08, -3.8, 0, -4.8, 0.08, -3.8], p.light, null);
+                if (!o.rise) poly([0, 0, -0.08, -3.8, 0, -4.8, 0.08, -3.8], p.light, null);
               });
             if (o.bolt) {
               const altitude = Math.max(api.height, o.height * k);
@@ -1363,8 +1402,8 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           diamond(x + 10 * sin(tau * v), y - v * radius * 0.89, 5 * k * s, 9 * k * s, p.light);
         }
       }
-      // Arrange repeated facets around a centre, with an opening for the Token.
-      function Assemble({ u, p, s, o, age, life }) {
+      // Assemble opposing rows or a faceted surface with timed cracks.
+      function Assemble({ u, p, s, o, age, radius }) {
         if (o.rows) {
           const k = 1 - phase(Math.max(0, (u - 0.54) / 0.46));
           for (const side of [-1, 1])
@@ -1389,38 +1428,19 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             });
           return;
         }
-        for (let i = 0; i < o.n; i++) {
-          const a = (i * tau) / o.n;
-          motif(0, 0, a, s, () => {
-            const d = 24 + hash(i) * 9 + (1 - life) * 42;
-            ctx.scale(1, i === 3 ? 0.55 : 0.8 + hash(i + 4) * 0.4);
-            const tip = d + 21 + hash(i + 8) * 36;
-            poly([d, -9, tip, -13 + hash(i) * 22, d + 8, 17], p.main);
-            poly([d + 8, -6, tip - 2, -13 + hash(i) * 22, d + 13, 6], W, null);
-            poly(
-              [
-                d,
-                -13,
-                d + 17,
-                -22,
-                d + 18 + hash(i) * 16,
-                -12,
-                d + 20 + hash(i + 7) * 11,
-                18,
-                d + 15,
-                22,
-                d,
-                13,
-              ],
-              p.light,
-              K,
-              2,
-            );
-            poly([d + 3, 13, d + 16, 18, d + 31, 0, d + 15, -5], p.main, null, 0, true);
-            poly([d, -12, d + 14, -6, d + 27, -1, d + 16, -14], floor(u * 8) === i ? p.light : W, null);
-            if (age > i * 400 + 160)
-              poly([d, -8, d + 12, 1, d + 14, -4, d + 30, 9, d + 14, 1, d + 12, 6], K, W, 1);
-          });
+        // Facet coordinates use a common local plane for ice sheets and shells.
+        const scale = o.ground ? radius / 100 : s;
+        ctx.scale(scale, scale);
+        if (o.glass) ctx.globalAlpha = GLASS_ALPHA;
+        poly(o.hull, p.light, null);
+        ctx.globalAlpha = 1;
+        for (const [tone, points] of o.faces) poly(points, tone === "paper" ? W : p[tone], null);
+        poly(o.hull, null, K, 2 / scale);
+        for (const [delay, points] of o.cracks) {
+          if (age < delay) continue;
+          ctx.beginPath();
+          for (let i = 0; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+          paint(null, p.dark, 1.6 / scale);
         }
       }
       // A badge can mount a repeated stroke at any angle around a tracked anchor.
@@ -1463,11 +1483,12 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
       const stamps = Object.fromEntries(
         Object.entries(shapes).map(([id, paths]) => [id, paths.map((path) => new Path2D(path))]),
       );
+      stamps.frostStar[0].addPath(snowArms);
       function stamp(key, p, x, y, a, k, ink = "main", dots = false, glass = false) {
         if (k <= 0) return;
         motif(x, y, a, k, () => {
           const [outer, cut] = stamps[key];
-          ctx.lineWidth = 2 / k;
+          ctx.lineWidth = (key === "frostStar" ? 1.18 : 2) / k;
           ctx.lineJoin = "bevel";
           ctx.strokeStyle = ink === "ink" ? W : K;
           if (ink !== "outline") {
@@ -1516,11 +1537,17 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             px = (hash(i) * 2 - 1) * r;
             py = (hash(i + 12) * 2 - 1) * r * aspect;
           }
-          if (o.rain) {
-            px = (hash(i) * 2 - 1) * r;
-            py = (q - 1) * o.rain * s;
-            px += py * 0.24;
+          if (o.snowfall) {
+            const seed = i + o.snowfall * 19;
+            const fall = (u + (i + 0.42 * hash(seed)) / n + o.snowfall * 0.17) % 1;
+            px =
+              r *
+              ((((i * 0.618 + o.snowfall * 0.29) % 1) - 0.5) * 1.68 +
+                0.12 * sin((tau * floor(u * 120)) / 60 + seed));
+            py = r * (fall * 1.86 - 0.93);
           }
+          if (o.bob) py += s * o.bob * sin(tau * u);
+          if (o.slide) px += q * s * o.slide;
           if (o.fall) {
             px = (hash(i + (o.seed || 0)) * 2 - 1) * r;
             py = (hash(i + 11) - 0.5) * r * 0.77 - o.fall * s * (1 - Math.min(1, q * 1.55) ** 3);
@@ -1550,7 +1577,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
             (y + drift * q) * s + py,
             tilt + spin * tau * q + (o.face ? a : 0) + (o.shake ? 0.08 * sin(beat * 39) : 0),
             k,
-            o.ink,
+            o.sequence ? (i <= floor(u * n * 1.4) ? "main" : "paper") : o.ink,
             o.dots,
             o.glass,
           );
@@ -1649,33 +1676,58 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
           ctx.stroke();
         }
       }
-      // A projected lattice clipped to the area. Cells flip on twos.
+      // An irregular set of sites, optionally connected in brief discharges.
       function Lattice({ p, s, o, radius, t }) {
-        const d = o.step * s,
-          r = radius;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, tau);
-        ctx.clip();
-        const n = Math.ceil(r / d);
-        for (let j = -n; j <= n; j++)
-          for (let i = -n; i <= n; i++) {
-            const x = i * d,
-              y = j * d;
-            if (x * x + y * y > r * r) continue;
-            const a = hash(i * 97 + j + floor(t * 0.006));
-            stamp(
-              o.cell,
-              p,
-              x,
-              y,
-              o.rotate ? hash(i * 97 + j) * tau : 0,
-              d / (o.rotate ? 36 : 20),
-              "outline",
-            );
-            if (a > 0.79) stamp(o.node, p, x, y, 0, d / 31, "light");
+        const sites = o.sites.map(([x, y]) => [x * radius, y * radius]);
+        const pulse = floor(t / 160),
+          on = t % 160 < 31;
+        const lit = new Set();
+        if (o.links && on) {
+          for (let j = 0; j < o.links; j++) {
+            const a = (floor(hash(pulse * 3) * sites.length) + j * 5) % sites.length;
+            const b = (a + 1) % sites.length;
+            lit.add(a);
+            lit.add(b);
+            const [x, y] = sites[a],
+              dx = sites[b][0] - x,
+              dy = sites[b][1] - y;
+            at(x, y, Math.atan2(dy, dx), () => {
+              const d = Math.hypot(dx, dy),
+                h = 8 * s;
+              const arc = [
+                0,
+                0,
+                d * 0.47,
+                -h,
+                d * 0.41,
+                h * 0.52,
+                d,
+                0,
+                d * 0.31,
+                1.32 * h,
+                d * 0.39,
+                -h * 0.31,
+              ];
+              ctx.lineJoin = "bevel";
+              poly(arc, p.main, K, 3);
+              poly(arc, W, p.main, 1);
+            });
           }
+        }
+        sites.forEach(([x, y], i) => {
+          const hot = lit.has(i) || (o.links && hash(pulse + i * 13) > 0.79);
+          if (o.links) at(x, y, 0, () => ring(12 * s, p.light, 2));
+          stamp(
+            o.shapes[i % o.shapes.length],
+            p,
+            x,
+            y,
+            0,
+            o.size * s * (hot ? 1.27 : 1),
+            hot ? "paper" : "main",
+          );
+        });
       }
-
       function Flames({ o, u, t, p, s }) {
         const y = -(o.fall || 0) * s * (1 - Math.min(1, u * 1.55) ** 3);
         for (let i = 0; i < o.n; i++) {
@@ -1719,7 +1771,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     // prettier-ignore
     const presets=[
   {"id":"fireball","nameZh":"火球术","category":"fire","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":4,"color":"#E6332A"},"tracks":[
-    ["Bolt",0,365,"start:end",{"width":23}],
+    ["Bolt",0,365,"start:end",{"element":"fire","orb":36}],
     ["Impact",365],
     ["Shockwave",365,350,"end",{"burst":true}],
     ["Shards",365,490,"end",{"n":20}]]},
@@ -1774,7 +1826,10 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Column",0,800,"end",{"height":5,"n":6,"delay":0.1,"spacing":0.96,"ice":true}],
     ["Impact",152]]},
   {"id":"freeze","nameZh":"冰封","category":"ice","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
-    ["Assemble",0,2400,"self",{"n":8}]]},
+    ["Assemble",0,2400,"self",{"glass":true,"hull":[-49,-32,-21,-56,30,-50,50,-25,44,34,17,50,-36,43,-53,9],"faces":[["light",[-49,-32,-21,-56,30,-50,19,-36,-28,-29]],["main",[30,-50,50,-25,44,34,31,22,30,-17,19,-36]],["dark",[31,22,44,34,17,50,-36,43,-27,29,15,31]],["main",[-53,9,-49,-32,-30,-28,-27,29,-36,43]],["paper",[-44,-31,-20,-51,14,-47,-20,-43]],["paper",[-41,-26,-34,-25,-32,17,-37,10]],["paper",[9,-35,19,-36,-11,-6,-15,-6]],["paper",[33,4,39,-27,42,-20]],["paper",[-27,29,15,31,26,26,14,36]]],"cracks":[[0,[-22,-54,-12,-37,-17,-29,-8,-19]],[0,[43,32,23,20,26,14,16,10]],[820,[-49,19,-30,9,-27,-1,-18,1]],[1580,[46,-30,28,-24,24,-13,17,-14]]]}],
+    ["Field",0,2400,"self",{"r":0,"x":-25,"y":44,"shape":"icicle","tilt":-0.43,"size":0.94,"ink":"main"}],
+    ["Field",0,2400,"self",{"r":0,"x":-6,"y":44,"shape":"icicle","tilt":0,"size":0.69,"ink":"light"}],
+    ["Field",0,2400,"self",{"r":0,"x":13,"y":44,"shape":"icicle","tilt":0.43,"size":0.69,"ink":"main"}]]},
   {"id":"strike","nameZh":"落雷","category":"lightning","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
     ["Shockwave",0,80,"end",{"charge":true}],
     ["Impact",80,80],
@@ -1853,11 +1908,15 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Impact",185,60],
     ["Shards",330,240,"end",{"n":12}]]},
   {"id":"summon","nameZh":"召唤阵","category":"arcane","spatial":"point","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
-    ["Ribbon",0,780,"end",{"aspect":0.45,"n":4,"arc":1.36,"turn":0.5,"expand":true}],
-    ["Field",0,755,"end",{"shape":"rune","n":7,"r":93,"aspect":0.45,"turn":0.5}],
-    ["Column",135,530,"end",{"height":7,"path":[-1,0,-1,-9,1,-9,1,0],"inlay":[-0.77,0,-0.77,-9,0.77,-9,0.77,0]}],
-    ["Impact",336,60],
-    ["Field",408,300,"end",{"shape":"star","size":4,"r":0,"fade":true}]]},
+    ["Ribbon",0,845,"end",{"r":126,"width":6,"turn":0.25}],
+    ["Ribbon",0,845,"end",{"r":86,"width":4,"turn":-0.33}],
+    ["Field",0,845,"end",{"shape":"bar","r":115,"n":48,"turn":0.17,"face":true,"size":0.26}],
+    ["Field",0,845,"end",{"shape":"tileRune","r":102,"n":8,"turn":0.17,"face":true,"sequence":true}],
+    ["Field",0,845,"end",{"shape":"seal","r":0,"size":5.28,"turn":-0.33,"tilt":-1.5707963267948966}],
+    ["Field",0,845,"end",{"shape":"seal","r":0,"size":5.28,"turn":-0.33,"tilt":1.5707963267948966}],
+    ["Impact",554],
+    ["Column",558,259,"end",{"height":2.45,"rise":true,"path":[-0.14,0,-0.14,2.45,0.14,2.45,0.14,0],"inlay":[-0.05,0,-0.05,2.45,0.05,2.45,0.05,0]}],
+    ["Shockwave",642,358,"end",{"thin":true}]]},
   {"id":"wall","nameZh":"力场墙","category":"arcane","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#7A3FD1"},"tracks":[
     ["Band",0,2400,"start:end",{"width":26,"dots":true}],
     ["Link",0,2400,"start:end",{"shape":"box","ink":"outline","size":1.58,"step":32}],
@@ -1926,11 +1985,12 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Field",166,524,"self",{"shape":"plate","angle":3.14,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":false,"snap":48}],
     ["Field",249,441,"self",{"shape":"plate","angle":4.71,"r":38,"face":true,"tilt":-1.57,"size":1.35,"dots":true,"snap":48}]]},
   {"id":"swift","nameZh":"迅捷","category":"aura","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
-    ["Field",0,415,"self",{"shape":"bar","r":0,"x":-47,"y":-17,"size":1.2,"jitter":8,"ink":"light"}],
-    ["Field",0,415,"self",{"shape":"bar","r":0,"x":-53,"y":-6,"size":1.96,"jitter":8,"ink":"main"}],
-    ["Field",0,415,"self",{"shape":"bar","r":0,"x":-59,"y":5,"size":1.2,"jitter":8,"ink":"light"}],
-    ["Field",0,415,"self",{"shape":"bar","r":0,"x":-65,"y":16,"size":1.96,"jitter":8,"ink":"main"}],
-    ["Field",0,624,"self",{"shape":"box","r":0,"x":-77,"size":1.78,"ink":"outline","jitter":4}]]},
+    ["Field",0,780,"self",{"shape":"box","r":0,"x":-9,"y":51,"n":4,"stagger":true,"slide":-62,"size":0.67,"fade":true,"ink":"light"}],
+    ["Field",0,670,"self",{"r":0,"shape":"bar","x":-14,"y":32,"size":0.63,"pulse":0.2}],
+    ["Field",0,670,"self",{"r":0,"shape":"bar","x":-12,"y":41,"size":1.03,"pulse":0.2}],
+    ["Field",0,670,"self",{"r":0,"shape":"bar","x":-14,"y":50,"size":0.63,"pulse":0.2}],
+    ["Field",0,1050,"self",{"shape":"boot","x":23,"y":43,"r":0,"size":0.94,"bob":3}],
+    ["Field",0,1050,"self",{"shape":"wing","x":20,"y":39,"r":0,"size":0.91,"bob":3,"ink":"paper"}]]},
   {"id":"might","nameZh":"力量增幅","category":"aura","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
     ["Field",0,1280,"self",{"shape":"chevron","n":3,"stagger":true,"r":0,"y":-38,"drift":-76,"fade":true,"size":1.69}],
     ["Ribbon",0,830,"self",{"r":66,"expand":true,"aspect":0.44,"y":19,"fade":true}]]},
@@ -2051,14 +2111,15 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Field",81,260,"self",{"shape":"star","r":0,"x":53,"size":1.6,"fade":true}],
     ["Field",81,217,"self",{"shape":"bar","r":63,"n":7,"angle":-1.37,"arc":2.75,"x":54,"face":true,"spread":0.6,"out":true,"fade":true}]]},
   {"id":"frost","nameZh":"霜冻区域","category":"ice","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
-    ["Lattice",0,2400,"end",{"cell":"crack","node":"snow","step":55,"rotate":true}],
-    ["Field",0,2400,"end",{"shape":"icicle","r":88,"aspect":0.74,"n":7,"stagger":true,"grow":true,"size":1.3}]]},
+    ["Assemble",0,3100,"end",{"ground":true,"hull":[-98,-11,-78,-58,-24,-89,20,-83,72,-61,95,-14,86,38,42,79,-12,90,-61,68,-91,37],"faces":[["paper",[-82,9,-26,-63,-12,-65,-74,6]],["paper",[-63,1,-29,-37,-31,-30]],["paper",[22,60,76,-7,74,7,31,59]],["light",[-25,78,-1,46,6,46]]],"cracks":[[0,[-83,48,-42,24,-32,26,-8,8]],[0,[26,-81,17,-52,24,-42,13,-23]],[0,[86,32,57,25,43,29,32,24]]]}],
+    ["Lattice",0,3100,"end",{"sites":[[-0.53,-0.23],[0.04,-0.04],[0.52,-0.3],[-0.26,0.52],[0.28,0.46]],"shapes":["frostStar"],"size":1.39}]]},
   {"id":"icewall","nameZh":"冰墙","category":"ice","spatial":"line","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#004BD6"},"tracks":[
     ["Link",0,2400,"start:end",{"shape":"icicle","size":2.1,"step":34,"alt":"light","wave":5,"break":true,"rise":1}],
     ["Link",0,2400,"start:end",{"shape":"snow","size":0.64,"step":57,"flow":1,"ink":"paper"}]]},
   {"id":"blizzard","nameZh":"暴雪","category":"ice","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#004BD6"},"tracks":[
-    ["Field",0,740,"end",{"shape":"bar","r":155,"tilt":1.17,"n":26,"stagger":true,"rain":274,"y":134,"ink":"paper","varied":true}],
-    ["Field",0,2130,"end",{"shape":"snow","n":14,"stagger":true,"rain":297,"y":145,"spin":1,"varied":true}]]},
+    ["Field",0,4500,"end",{"shape":"frostStar","n":10,"snowfall":1,"size":0.87,"spin":1}],
+    ["Field",0,3600,"end",{"shape":"gem","n":15,"snowfall":2,"size":0.51,"ink":"light"}],
+    ["Field",0,2700,"end",{"shape":"windStroke","n":3,"snowfall":3,"size":0.73,"tilt":0.17,"ink":"paper"}]]},
   {"id":"burn","nameZh":"灼烧","category":"fire","spatial":"self","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#E6332A"},"tracks":[
     ["Field",0,940,"self",{"shape":"star","r":39,"n":6,"aspect":0.4,"drift":-51,"stagger":true,"fade":true}],
     ["Flames",0,1000,"self",{"n":3}]]},
@@ -2072,9 +2133,7 @@ water / 高压水弹、浪潮冲击、漩涡、水泡囚笼
     ["Field",0,2400,"end",{"shape":"storm","r":0,"y":-153,"size":3.75,"dots":true,"jitter":3}],
     ["Weather",0,3300,"end",{"n":6}]]},
   {"id":"static","nameZh":"静电场","category":"lightning","spatial":"point","persistent":true,"defaults":{"size":1,"speed":1,"radiusCells":3,"color":"#7A3FD1"},"tracks":[
-    ["Lattice",0,2400,"end",{"cell":"box","node":"zap","step":39}],
-    ["Ribbon",0,695,"end",{"width":5,"jitter":3}],
-    ["Weather",0,1270,"end",{"n":3,"source":0}]]},
+    ["Lattice",0,3200,"end",{"sites":[[-0.74,-0.19],[-0.48,-0.54],[-0.08,-0.39],[0.26,-0.81],[0.59,-0.55],[0.78,-0.06],[0.35,0.07],[0.12,0.49],[0.57,0.59],[-0.24,0.79],[-0.61,0.42],[-0.86,0.19],[-0.34,0.08]],"shapes":["gem","cross","gem"],"size":0.78,"links":2}]]},
   {"id":"acid","nameZh":"酸液飞溅","category":"toxic","spatial":"line","persistent":false,"defaults":{"size":1,"speed":1,"radiusCells":0,"color":"#0E9F6E"},"tracks":[
     ["Parabola",0,311,"start:end",{"shape":"orb","size":1.6,"tail":5,"trail":"drop","lift":130}],
     ["Impact",311,60],
