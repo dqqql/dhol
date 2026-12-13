@@ -1,0 +1,132 @@
+/* Base palette is defined in desktop.css so the classic theme keeps its original appearance. */
+:root {
+  --theme-page: var(--bg);
+  --theme-panel: var(--surface-subtle);
+  --theme-card: var(--surface);
+  --theme-line: var(--border);
+  --theme-text: var(--ink);
+  --theme-muted: var(--ink-secondary);
+  --theme-accent: var(--blue);
+  --theme-topbarBg: var(--theme-card);
+  --theme-topbarBorder: var(--theme-line);
+  --theme-topbarText: var(--theme-text);
+  --theme-sidebarBg: var(--theme-card);
+  --theme-sidebarCard: var(--theme-card);
+  --theme-sidebarBorder: var(--theme-line);
+  --theme-sidebarText: var(--theme-text);
+  --theme-mapBg: #F9F9F6;
+  --theme-mapGrid: #DCDCD4;
+  --theme-mapGridMajor: #B8B8AE;
+  --theme-mapHighlight: var(--theme-accent);
+  --theme-diceBg: var(--theme-card);
+  --theme-diceCard: var(--theme-card);
+  --theme-diceAccent: var(--theme-accent);
+  --theme-buttonBg: var(--theme-text);
+  --theme-buttonText: var(--theme-card);
+  --theme-dialogBg: var(--theme-card);
+  --theme-dialogText: var(--theme-text);
+  --theme-dialogBorder: var(--theme-line);
+  --semantic-hope: #004BD6;
+  --semantic-fear: #C5241C;
+  --semantic-hp: #C5241C;
+  --semantic-stress: #805900;
+  --semantic-armor: #475569;
+  --semantic-ally: #136C34;
+  --semantic-enemy: #C5241C;
+  --hope-subtle: #EDF3FD;
+  --fear-subtle: #FDEEEC;
+}
+
+:root[data-theme='obsidian'] {
+  --surface-branch: #3B3328; --surface-combat-muted: #3A3E46; --surface-combat-active: #343025; --surface-map-hover: #263246;
+  color-scheme: dark;
+  --combat-on-strong: #E8E6E1;
+  --surface-canvas-shell: #1B1D22; --surface-info: #263246; --surface-alert: #422927; --surface-ok: #20382D; --surface-cream: #3B3328; --surface-pale: #263246; --surface-feedback: #1B1D22; --surface-note: #3B3328; --surface-card-soft: #23262C;
+  --combat-surface: #23262C; --combat-head: #1B1D22; --combat-ink: #E8E6E1; --combat-ink-secondary: #9A9DA5; --combat-border: #3A3E46; --combat-accent: #E0B04A; --combat-accent-hover: #E8BD69; --combat-accent-bright: #E8BD69; --combat-stress: #E8BD69;
+  --surface-warm: #23262C; --surface-map: #121316; --surface-muted: #1B1D22;
+  --ink-strong: #E8E6E1; --ink-tertiary: #9A9DA5; --slate: #B4C7DE; --neutral: #B4C7DE; --gold-text: #E8BD69; --ally: #8AD7A7; --on-color: #121316;
+  --bg: #121316; --surface: #23262C; --surface-subtle: #1B1D22; --surface-active: #3A3E46;
+  --ink: #E8E6E1; --ink-secondary: #9A9DA5; --ink-muted: #9A9DA5;
+  --border: #3A3E46; --border-subtle: #3A3E46;
+  --blue: #E0B04A; --blue-subtle: #343025; --red: #FF857B; --red-hover: #FF6B5E;
+  --red-subtle: #422927; --yellow: #E8BD69; --yellow-hover: #D6A84E; --yellow-dark: #E8BD69; --yellow-subtle: #3B3328;
+  --theme-mapBg: #121316; --theme-mapGrid: #3A3E46; --theme-mapGridMajor: #5B606A;
+  --hope-subtle: #233247; --fear-subtle: #422927;
+  --semantic-hope: #8AB4FF; --semantic-fear: #FF857B; --semantic-hp: #FF857B;
+  --semantic-stress: #E8BD69; --semantic-armor: #B4C7DE; --semantic-ally: #8AD7A7; --semantic-enemy: #FF857B;
+}
+:root[data-theme='parchment'] {
+  --surface-branch: #EAD9B2; --surface-combat-muted: #D8C49E; --surface-combat-active: #EAD4B7; --surface-map-hover: #EAD4B7;
+  --combat-on-strong: #F6ECD5;
+  --surface-canvas-shell: #E6D6B2; --surface-info: #EAD4B7; --surface-alert: #EED1BE; --surface-ok: #D7E4C7; --surface-cream: #EAD9B2; --surface-pale: #E6D6B2; --surface-feedback: #E6D6B2; --surface-note: #EAD9B2; --surface-card-soft: #F6ECD5;
+  --combat-surface: #F6ECD5; --combat-head: #E6D6B2; --combat-ink: #2B1D10; --combat-ink-secondary: #5A4635; --combat-border: #3B2A1A; --combat-accent: #8C3B1E; --combat-accent-hover: #963322; --combat-accent-bright: #8C3B1E; --combat-stress: #76520B;
+  --surface-warm: #F6ECD5; --surface-map: #EFE3C8; --surface-muted: #E6D6B2;
+  --ink-strong: #2B1D10; --ink-tertiary: #5A4635; --slate: #435064; --neutral: #435064; --gold-text: #76520B; --ally: #235436; --on-color: #F6ECD5;
+  --bg: #EFE3C8; --surface: #F6ECD5; --surface-subtle: #E6D6B2; --surface-active: #D8C49E;
+  --ink: #2B1D10; --ink-secondary: #5A4635; --ink-muted: #5A4635;
+  --border: #3B2A1A; --border-subtle: #8F795D;
+  --blue: #8C3B1E; --blue-subtle: #EAD4B7; --red: #963322; --red-hover: #7D281B;
+  --red-subtle: #EED1BE; --yellow: #76520B; --yellow-hover: #634609; --yellow-dark: #76520B; --yellow-subtle: #EAD9B2;
+  --theme-mapBg: #EFE3C8; --theme-mapGrid: #8F795D; --theme-mapGridMajor: #3B2A1A;
+  --hope-subtle: #DCE4EA; --fear-subtle: #EED1BE;
+  --semantic-hope: #244D89; --semantic-fear: #963322; --semantic-hp: #963322;
+  --semantic-stress: #76520B; --semantic-armor: #435064; --semantic-ally: #235436; --semantic-enemy: #963322;
+}
+:root[data-theme='tactical'] {
+  --surface-branch: #ECE4CB; --surface-combat-muted: #BECAD6; --surface-combat-active: #DCE8F8; --surface-map-hover: #DCE8F8;
+  --combat-on-strong: #F1F4F8;
+  --surface-canvas-shell: #D3DBE4; --surface-info: #DCE8F8; --surface-alert: #F4DDDD; --surface-ok: #D8EBDD; --surface-cream: #ECE4CB; --surface-pale: #DCE8F8; --surface-feedback: #D3DBE4; --surface-note: #ECE4CB; --surface-card-soft: #F1F4F8;
+  --combat-surface: #F1F4F8; --combat-head: #D3DBE4; --combat-ink: #14202C; --combat-ink-secondary: #475569; --combat-border: #1F2A37; --combat-accent: #1756AE; --combat-accent-hover: #1F6FEB; --combat-accent-bright: #1F6FEB; --combat-stress: #76520B;
+  --theme-accent: #1F6FEB;
+  --theme-mapHighlight: #1756AE;
+  --surface-warm: #F1F4F8; --surface-map: #E3E8EE; --surface-muted: #D3DBE4;
+  --ink-strong: #14202C; --ink-tertiary: #475569; --slate: #435064; --neutral: #435064; --gold-text: #76520B; --ally: #235436; --on-color: #F1F4F8;
+  --bg: #E3E8EE; --surface: #F1F4F8; --surface-subtle: #D3DBE4; --surface-active: #BECAD6;
+  --ink: #14202C; --ink-secondary: #475569; --ink-muted: #475569;
+  --border: #1F2A37; --border-subtle: #8C9BAB;
+  --blue: #1756AE; --blue-subtle: #DCE8F8; --red: #A32E2E; --red-hover: #842626;
+  --red-subtle: #F4DDDD; --yellow: #76520B; --yellow-hover: #634609; --yellow-dark: #76520B; --yellow-subtle: #ECE4CB;
+  --theme-mapBg: #E3E8EE; --theme-mapGrid: #8C9BAB; --theme-mapGridMajor: #1F2A37;
+  --hope-subtle: #DCE8F8; --fear-subtle: #F4DDDD;
+  --semantic-hope: #1756AE; --semantic-fear: #A32E2E; --semantic-hp: #A32E2E;
+  --semantic-stress: #76520B; --semantic-armor: #435064; --semantic-ally: #235436; --semantic-enemy: #A32E2E;
+}
+
+:root[data-theme='obsidian'], :root[data-theme='parchment'], :root[data-theme='tactical'] {
+  --theme-page: var(--bg); --theme-panel: var(--surface-subtle); --theme-card: var(--surface);
+  --theme-line: var(--border); --theme-text: var(--ink); --theme-muted: var(--ink-secondary); --theme-accent: var(--blue);
+  --theme-topbarBg: var(--theme-card); --theme-topbarBorder: var(--theme-line); --theme-topbarText: var(--theme-text);
+  --theme-sidebarBg: var(--theme-card); --theme-sidebarCard: var(--theme-card); --theme-sidebarBorder: var(--theme-line); --theme-sidebarText: var(--theme-text);
+  --theme-diceBg: var(--theme-card); --theme-diceCard: var(--theme-card); --theme-diceAccent: var(--theme-accent);
+  --theme-buttonBg: var(--theme-text); --theme-buttonText: var(--theme-card);
+  --theme-dialogBg: var(--theme-card); --theme-dialogText: var(--theme-text); --theme-dialogBorder: var(--theme-line);
+}
+:root[data-theme='tactical'] { --theme-accent: #1F6FEB; }
+
+.room-toolbar { background: var(--theme-topbarBg); border-color: var(--theme-topbarBorder); color: var(--theme-topbarText); }
+.room-toolbar__brand, .room-toolbar__actions { border-color: var(--theme-topbarBorder); }
+.room-toolbar button:not(.button--danger), .room-toolbar .room-members-popover { color: var(--theme-topbarText); border-color: var(--theme-topbarBorder); }
+.status-grid > *, .character-grid, .character-card { background-color: var(--theme-sidebarBg); color: var(--theme-sidebarText); border-color: var(--theme-sidebarBorder); }
+.character-card__weapons, .character-card__resources, .character-card__combat, .character-card__attributes { background-color: var(--theme-sidebarCard); }
+.character-card__identity, .character-card__weapons, .character-card__resources, .character-card__combat, .character-card__attributes { border-color: var(--theme-sidebarBorder); }
+.room-map-board, .room-map-mini-content { background-color: var(--theme-mapBg); }
+.dice-box, .history-card { background-color: var(--theme-diceBg); }
+.history-item { background-color: var(--theme-diceCard); }
+.dice-box, .history-card, .history-item { border-color: var(--theme-diceAccent); }
+.duality-card--hope { background: var(--hope-subtle); border-color: var(--semantic-hope); }
+.duality-card--hope .duality-card-name, .duality-card--hope .duality-card-num, .result-verdict.hope { color: var(--semantic-hope); }
+.duality-card--fear { background: var(--fear-subtle); border-color: var(--semantic-fear); }
+.duality-card--fear .duality-card-name, .duality-card--fear .duality-card-num, .result-verdict.fear { color: var(--semantic-fear); }
+.hist-tag--hope { background: var(--semantic-hope); }
+.hist-tag--fear { background: var(--semantic-fear); }
+.room-map-avatar-upload { background: var(--surface-muted); border-color: var(--border-subtle); }
+.room-map-avatar-empty { color: var(--ink-secondary); }
+.btn-combat-entry { color: var(--combat-on-strong, #FFFFFF); }
+.button--primary { background: var(--theme-buttonBg) !important; color: var(--theme-buttonText) !important; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: var(--theme-accent); }
+dialog, .modal-box, .ae-json-overlay > *, .room-members-popover { color: var(--theme-dialogText); }
+
+:root[data-theme='obsidian'] body, :root[data-theme='parchment'] body, :root[data-theme='tactical'] body { background: var(--theme-page); color: var(--theme-text); }
+:root[data-theme='obsidian'] dialog, :root[data-theme='obsidian'] .modal-box,
+:root[data-theme='parchment'] dialog, :root[data-theme='parchment'] .modal-box,
+:root[data-theme='tactical'] dialog, :root[data-theme='tactical'] .modal-box { background: var(--theme-dialogBg); color: var(--theme-dialogText); border-color: var(--theme-dialogBorder); }

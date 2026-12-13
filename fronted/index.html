@@ -3,6 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try {
+        const saved = JSON.parse(localStorage.getItem('dhol:theme:v1') || 'null');
+        const colors = { classic: ['#F4F4F0', '#0A0A0A'], obsidian: ['#121316', '#E8E6E1'], parchment: ['#EFE3C8', '#2B1D10'], tactical: ['#E3E8EE', '#14202C'] };
+        const preset = colors[saved?.preset] ? saved.preset : 'classic';
+        document.documentElement.dataset.theme = preset;
+        document.documentElement.style.backgroundColor = colors[preset][0];
+        document.documentElement.style.color = colors[preset][1];
+      } catch { document.documentElement.style.backgroundColor = '#F4F4F0'; }
+    </script>
     <meta name="description" content="匕首港，支持创建、加入、恢复房间与实时同步角色卡。" />
     <title>匕首港</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>匕</text></svg>" />
