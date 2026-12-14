@@ -6,7 +6,16 @@
     <script>
       try {
         const saved = JSON.parse(localStorage.getItem('dhol:theme:v1') || 'null');
-        const colors = { classic: ['#F4F4F0', '#0A0A0A'], obsidian: ['#121316', '#E8E6E1'], parchment: ['#EFE3C8', '#2B1D10'], tactical: ['#E3E8EE', '#14202C'] };
+        const colors = {
+          classic: ['#F4F4F0', '#0A0A0A'],
+          parchment: ['#EFE3C8', '#2B1D10'],
+          tactical: ['#E3E8EE', '#14202C'],
+          everforest: ['#EFEBD4', '#26332B'],
+          obsidian: ['#121316', '#E8E6E1'],
+          tokyonight: ['#1A1B26', '#C8D3F5'],
+          gruvbox: ['#1D2021', '#EBDBB2'],
+          rosepine: ['#191724', '#E0DEF4'],
+        };
         const preset = colors[saved?.preset] ? saved.preset : 'classic';
         document.documentElement.dataset.theme = preset;
         document.documentElement.style.backgroundColor = colors[preset][0];

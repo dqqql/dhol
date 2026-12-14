@@ -1,10 +1,46 @@
 export const THEME_STORAGE_KEY = 'dhol:theme:v1'
 
 export const presets = {
-  classic: { name: '经典瑞士纸面', bg: '#F4F4F0', panel: '#ECECE7', card: '#FFFFFF', line: '#111111', text: '#0A0A0A', muted: '#4A4A45', accent: '#004BD6', hope: '#004BD6', fear: '#C5241C', hp: '#C5241C', stress: '#805900', armor: '#475569', ally: '#136C34', enemy: '#C5241C' },
-  obsidian: { name: '黑曜石暗夜', bg: '#121316', panel: '#1B1D22', card: '#23262C', line: '#3A3E46', text: '#E8E6E1', muted: '#9A9DA5', accent: '#E0B04A', hope: '#8AB4FF', fear: '#FF857B', hp: '#FF857B', stress: '#E8BD69', armor: '#B4C7DE', ally: '#8AD7A7', enemy: '#FF857B' },
-  parchment: { name: '羊皮卷暖调', bg: '#EFE3C8', panel: '#E6D6B2', card: '#F6ECD5', line: '#3B2A1A', text: '#2B1D10', muted: '#5A4635', accent: '#8C3B1E', hope: '#244D89', fear: '#963322', hp: '#963322', stress: '#76520B', armor: '#435064', ally: '#235436', enemy: '#963322' },
-  tactical: { name: '战术冷灰蓝', bg: '#E3E8EE', panel: '#D3DBE4', card: '#F1F4F8', line: '#1F2A37', text: '#14202C', muted: '#475569', accent: '#1F6FEB', hope: '#1756AE', fear: '#A32E2E', hp: '#A32E2E', stress: '#76520B', armor: '#435064', ally: '#235436', enemy: '#A32E2E' },
+  classic: {
+    name: '经典瑞士纸面', desc: '原版白纸黑墨 · 钴蓝朱红', mode: 'light',
+    bg: '#F4F4F0', panel: '#ECECE7', card: '#FFFFFF', line: '#111111', text: '#0A0A0A', muted: '#4A4A45',
+    accent: '#004BD6', hope: '#004BD6', fear: '#C5241C', hp: '#C5241C', stress: '#805900', armor: '#475569', ally: '#136C34', enemy: '#C5241C',
+  },
+  parchment: {
+    name: '羊皮卷暖调', desc: '古卷米纸 · 赭石陶红', mode: 'light',
+    bg: '#EFE3C8', panel: '#E6D6B2', card: '#F6ECD5', line: '#3B2A1A', text: '#2B1D10', muted: '#5A4635',
+    accent: '#8C3B1E', hope: '#244D89', fear: '#963322', hp: '#963322', stress: '#76520B', armor: '#435064', ally: '#235436', enemy: '#963322',
+  },
+  tactical: {
+    name: '战术冷灰蓝', desc: '蓝图冷灰 · 钢铁战术蓝', mode: 'light',
+    bg: '#E3E8EE', panel: '#D3DBE4', card: '#F1F4F8', line: '#1F2A37', text: '#14202C', muted: '#475569',
+    accent: '#1F6FEB', hope: '#1756AE', fear: '#A32E2E', hp: '#A32E2E', stress: '#76520B', armor: '#435064', ally: '#235436', enemy: '#A32E2E',
+  },
+  everforest: {
+    name: '森屿抹茶纸', desc: 'Everforest 护眼暖绿 · 松墨', mode: 'light',
+    bg: '#EFEBD4', panel: '#E6E2CC', card: '#FAF5E4', line: '#3A4B40', text: '#26332B', muted: '#4B5B51',
+    accent: '#23684E', hope: '#1F5F8B', fear: '#B5332E', hp: '#B5332E', stress: '#7A5400', armor: '#42525E', ally: '#23684E', enemy: '#B5332E',
+  },
+  obsidian: {
+    name: '黑曜石暗夜', desc: '炭黑暗面 · 鎏金点缀', mode: 'dark',
+    bg: '#121316', panel: '#1B1D22', card: '#23262C', line: '#3A3E46', text: '#E8E6E1', muted: '#9A9DA5',
+    accent: '#E0B04A', hope: '#8AB4FF', fear: '#FF857B', hp: '#FF857B', stress: '#E8BD69', armor: '#B4C7DE', ally: '#8AD7A7', enemy: '#FF857B',
+  },
+  tokyonight: {
+    name: '东京靛夜', desc: 'Tokyo Night 靛蓝夜色 · 樱红', mode: 'dark',
+    bg: '#1A1B26', panel: '#1F2335', card: '#24283B', line: '#565F89', text: '#C8D3F5', muted: '#9AA5CE',
+    accent: '#7AA2F7', hope: '#7DCFFF', fear: '#FF7A93', hp: '#FF7A93', stress: '#E0AF68', armor: '#A9B8E8', ally: '#9ECE6A', enemy: '#FF7A93',
+  },
+  gruvbox: {
+    name: '胡桃木书房', desc: 'Gruvbox 复古暖棕 · 琥珀金', mode: 'dark',
+    bg: '#1D2021', panel: '#282828', card: '#32302F', line: '#665C54', text: '#EBDBB2', muted: '#BDAE93',
+    accent: '#FABD2F', hope: '#83C0B3', fear: '#FB715C', hp: '#FB715C', stress: '#FABD2F', armor: '#C2B8A3', ally: '#B8BB26', enemy: '#FB715C',
+  },
+  rosepine: {
+    name: '绯松暮夜', desc: 'Rosé Pine 紫暮 · 鸢尾绯红', mode: 'dark',
+    bg: '#191724', panel: '#1F1D2E', card: '#26233A', line: '#524F67', text: '#E0DEF4', muted: '#A6A2C0',
+    accent: '#C4A7E7', hope: '#9CCFD8', fear: '#F27C9E', hp: '#F27C9E', stress: '#F6C177', armor: '#B8B4D4', ally: '#88C9A1', enemy: '#F27C9E',
+  },
 } as const
 
 export type PresetId = keyof typeof presets
@@ -57,6 +93,8 @@ export function defaultColor(preset: PresetId, key: CustomKey): string {
 
 export function applyTheme(settings: ThemeSettings): void {
   document.documentElement.dataset.theme = settings.preset
+  document.documentElement.style.removeProperty('background-color')
+  document.documentElement.style.removeProperty('color')
   for (const field of customFields) {
     const value = settings.custom[field.key]
     if (isHex(value)) document.documentElement.style.setProperty(`--theme-${field.key}`, value)

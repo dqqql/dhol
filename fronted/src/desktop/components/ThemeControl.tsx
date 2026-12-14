@@ -64,10 +64,11 @@ export default function ThemeControl() {
       <div className="theme-dialog__head"><div><small>APPEARANCE / 本地设置</small><h2 id="theme-dialog-title">界面主题</h2></div><button type="button" onClick={() => setOpen(false)} aria-label="关闭主题设置">✕</button></div>
       <div className="theme-dialog__body">
         <p className="theme-dialog__intro">你的配色只保存在本机浏览器，不会同步给房间成员。</p>
-        <fieldset className="theme-presets"><legend>预设</legend><div className="theme-presets__grid">
+        <fieldset className="theme-presets"><legend>预设（8 套）</legend><div className="theme-presets__grid">
           {(Object.entries(presets) as [PresetId, typeof presets[PresetId]][]).map(([id, preset]) => <button key={id} type="button" className={settings.preset === id ? 'is-active' : ''} onClick={() => update({ preset: id, custom: {} })} aria-pressed={settings.preset === id}>
-            <span className="theme-preset-swatch" style={{ background: preset.bg, borderColor: preset.line }}><i style={{ background: preset.panel }} /><i style={{ background: preset.card }} /><i style={{ background: preset.accent }} /></span>
+            <span className="theme-preset-swatch" style={{ background: preset.bg, borderColor: preset.line, color: preset.line }}><i style={{ background: preset.panel }} /><i style={{ background: preset.card }} /><i style={{ background: preset.accent }} /><i style={{ background: preset.fear }} /></span>
             <strong>{preset.name}</strong>
+            <small className="theme-preset-desc">{preset.desc}</small>
           </button>)}
         </div></fieldset>
         {Array.from(new Set(customFields.map(field => field.group))).map(group => <fieldset className="theme-group" key={group}><legend>{group}</legend><div className="theme-group__grid">

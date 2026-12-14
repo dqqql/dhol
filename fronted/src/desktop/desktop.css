@@ -830,7 +830,7 @@ input, select, textarea {
 .hist-val { font-size: 18px; font-weight: 900; white-space: nowrap; }
 
 .hist-tag { font-size: 11px; font-weight: 800; padding: 1px 5px; }
-.hist-tag--crit { background: var(--yellow); color: var(--ink); }
+.hist-tag--crit { background: var(--yellow); color: var(--badge-on-yellow, var(--ink)); }
 .hist-tag--hope { background: var(--blue); color: var(--surface); }
 .hist-tag--fear { background: var(--red); color: var(--surface); }
 
