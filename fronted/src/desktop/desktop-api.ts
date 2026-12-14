@@ -7,9 +7,9 @@ export interface DesktopSession {
   websocketUrl: string
 }
 
-export function resolveApiBase(configured: unknown, dev: boolean, origin: string): string {
+export function resolveApiBase(configured: unknown, _dev: boolean, origin: string): string {
   if (typeof configured === 'string' && configured.trim()) return configured.replace(/\/$/, '')
-  return dev ? 'http://127.0.0.1:8787' : origin.replace(/\/$/, '')
+  return origin.replace(/\/$/, '')
 }
 
 export function resolveWebsocketUrl(base: string, session: Pick<DesktopSession, 'inviteCode' | 'token'>): string {
