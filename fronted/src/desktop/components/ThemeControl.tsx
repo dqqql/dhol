@@ -26,7 +26,7 @@ export default function ThemeControl() {
     if (!fileToRead) return
     void fileToRead.text().then(text => {
       const parsed = JSON.parse(text) as ThemeSettings
-      if (!(parsed.preset in presets) || !parsed.custom || typeof parsed.custom !== 'object') throw new Error('无效主题')
+      if (!parsed || !Object.hasOwn(presets, parsed.preset) || !parsed.custom || typeof parsed.custom !== 'object' || Array.isArray(parsed.custom)) throw new Error('无效主题')
       const custom: ThemeSettings['custom'] = {}
       for (const field of customFields) {
         const value = parsed.custom[field.key]
@@ -49,16 +49,17 @@ export default function ThemeControl() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const color = (key: CustomKey) => settings.custom[key] ?? defaultColor(settings.preset, key)
+  const color = (key: CustomKey) => settings.custom[key] ?? (key === 'topbarStatus' || (key === 'mapHighlight' && settings.preset !== 'tactical') ? settings.custom.accent : undefined) ?? defaultColor(settings.preset, key)
   const warnings = [
     ['顶部栏文字', color('topbarText'), color('topbarBg')],
     ['侧边栏文字', color('sidebarText'), color('sidebarBg')],
     ['Token 高亮', color('mapHighlight'), color('mapBg')],
     ['主按钮文字', presets[settings.preset].card, color('buttonBg')],
+    ...(settings.custom.accent ? [['全局强调色', color('accent'), presets[settings.preset].card]] : []),
   ].filter(([, foreground, background]) => contrastRatio(foreground, background) < 4.5)
 
   return <>
-    <button type="button" className="button button--ghost theme-entry" onClick={() => { applyTheme(settings); setOpen(true) }}>主题</button>
+    <button type="button" className="button button--ghost theme-entry" onClick={() => { const current = readTheme(); setSettings(current); applyTheme(current); setOpen(true) }}>主题</button>
     {open && <dialog ref={dialog} className="theme-dialog" aria-labelledby="theme-dialog-title" onCancel={() => setOpen(false)}>
       <div className="theme-dialog__head"><div><small>APPEARANCE / 本地设置</small><h2 id="theme-dialog-title">界面主题</h2></div><button type="button" onClick={() => setOpen(false)} aria-label="关闭主题设置">✕</button></div>
       <div className="theme-dialog__body">

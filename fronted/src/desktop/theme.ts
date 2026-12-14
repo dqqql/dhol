@@ -13,6 +13,7 @@ export const customFields = [
   { key: 'topbarBg', label: '背景', group: '顶部栏' },
   { key: 'topbarBorder', label: '边框线', group: '顶部栏' },
   { key: 'topbarText', label: '文字', group: '顶部栏' },
+  { key: 'topbarStatus', label: '状态角标', group: '顶部栏' },
   { key: 'sidebarBg', label: '面板底色', group: '侧边栏 / 角色卡' },
   { key: 'sidebarCard', label: '卡片底色', group: '侧边栏 / 角色卡' },
   { key: 'sidebarBorder', label: '分割线', group: '侧边栏 / 角色卡' },
@@ -34,7 +35,7 @@ const isHex = (value: unknown): value is string => typeof value === 'string' && 
 export function readTheme(): ThemeSettings {
   try {
     const parsed = JSON.parse(localStorage.getItem(THEME_STORAGE_KEY) ?? 'null') as Partial<ThemeSettings> | null
-    const preset = parsed?.preset && parsed.preset in presets ? parsed.preset : 'classic'
+    const preset = parsed?.preset && Object.hasOwn(presets, parsed.preset) ? parsed.preset : 'classic'
     const custom = Object.fromEntries(customFields.filter(field => isHex(parsed?.custom?.[field.key])).map(field => [field.key, parsed!.custom![field.key]])) as ThemeSettings['custom']
     return { preset, custom }
   } catch { return { preset: 'classic', custom: {} } }
@@ -43,12 +44,12 @@ export function readTheme(): ThemeSettings {
 export function defaultColor(preset: PresetId, key: CustomKey): string {
   const p = presets[preset]
   const defaults: Record<CustomKey, string> = {
-    topbarBg: p.card, topbarBorder: p.line, topbarText: p.text,
+    topbarBg: p.card, topbarBorder: p.line, topbarText: p.text, topbarStatus: p.accent,
     sidebarBg: p.card, sidebarCard: p.card, sidebarBorder: p.line, sidebarText: p.text,
     mapBg: preset === 'classic' ? '#F9F9F6' : p.bg,
     mapGrid: preset === 'classic' ? '#DCDCD4' : p.line,
     mapHighlight: preset === 'tactical' ? '#1756AE' : p.accent,
-    diceBg: p.card, diceCard: p.card, diceAccent: p.accent,
+    diceBg: p.card, diceCard: p.card, diceAccent: preset === 'classic' ? p.line : p.accent,
     buttonBg: p.text, accent: p.accent,
   }
   return defaults[key]
@@ -61,6 +62,15 @@ export function applyTheme(settings: ThemeSettings): void {
     if (isHex(value)) document.documentElement.style.setProperty(`--theme-${field.key}`, value)
     else document.documentElement.style.removeProperty(`--theme-${field.key}`)
   }
+  const accent = settings.custom.accent
+  if (isHex(accent)) document.documentElement.style.setProperty('--blue', accent)
+  else document.documentElement.style.removeProperty('--blue')
+  const grid = settings.custom.mapGrid
+  if (isHex(grid)) document.documentElement.style.setProperty('--theme-mapGridMajor', `color-mix(in srgb, ${grid} 70%, var(--theme-line))`)
+  else document.documentElement.style.removeProperty('--theme-mapGridMajor')
+  const topbarBorder = settings.custom.topbarBorder
+  if (isHex(topbarBorder)) document.documentElement.style.setProperty('--theme-topbarDivider', topbarBorder)
+  else document.documentElement.style.removeProperty('--theme-topbarDivider')
 }
 
 export function saveTheme(settings: ThemeSettings): void {

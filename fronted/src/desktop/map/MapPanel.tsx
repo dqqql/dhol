@@ -124,7 +124,7 @@ const Stroke = memo(function Stroke({
   const [x, y] = stroke.points[0]
   const dot = stroke.points.length === 1
   const path = stroke.points.map(([px, py]) => `${px},${py}`).join(' ')
-  const color = status === 'failed' || isHovered ? '#E6332A' : stroke.color
+  const color = status === 'failed' || isHovered ? 'var(--semantic-enemy)' : stroke.color
   return (
     <g
       data-stroke-id={stroke.id}
@@ -149,8 +149,8 @@ const Stroke = memo(function Stroke({
       )}
       {status === 'failed' && (
         <g className="room-map-failed-marker">
-          <circle cx={x} cy={y} r={0.32} fill="#E6332A" />
-          <text x={x} y={y} dy=".12" fontSize=".36" fill="#fff" textAnchor="middle">
+          <circle cx={x} cy={y} r={0.32} fill="var(--semantic-enemy)" />
+          <text x={x} y={y} dy=".12" fontSize=".36" fill="var(--on-color)" textAnchor="middle">
             !
           </text>
         </g>
@@ -805,27 +805,27 @@ export default function MapPanel({
           }}
         >
           <defs>
-            <marker id="room-map-attack-arrow" markerWidth="0.34" markerHeight="0.26" refX="0.28" refY="0.13" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.34 0.13 L 0 0.26 L 0.08 0.13 Z" fill="#E6332A" /></marker>
+            <marker id="room-map-attack-arrow" markerWidth="0.34" markerHeight="0.26" refX="0.28" refY="0.13" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 0.34 0.13 L 0 0.26 L 0.08 0.13 Z" fill="var(--semantic-enemy)" /></marker>
             <pattern id="room-map-grid-minor" width="1" height="1" patternUnits="userSpaceOnUse">
-              <path d="M 1 0 H 0 V 1" fill="none" stroke="#DCDCD4" strokeWidth=".04" />
+              <path d="M 1 0 H 0 V 1" fill="none" stroke="var(--theme-mapGrid)" strokeWidth=".04" />
             </pattern>
             <pattern id="room-map-grid-major" width="5" height="5" patternUnits="userSpaceOnUse">
-              <path d="M 5 0 H 0 V 5" fill="none" stroke="#B8B8AE" strokeWidth=".08" />
+              <path d="M 5 0 H 0 V 5" fill="none" stroke="var(--theme-mapGridMajor)" strokeWidth=".08" />
             </pattern>
           </defs>
 
           {/* 地图背景与多级网格 */}
-          <rect width={MAP_SIZE} height={MAP_SIZE} fill="#F9F9F6" />
+          <rect width={MAP_SIZE} height={MAP_SIZE} fill="var(--theme-mapBg)" />
           {!minimized && projected.overlay && (
             <image className="room-map-overlay-image" href={projected.overlay} width={MAP_SIZE} height={MAP_SIZE} pointerEvents="none" />
           )}
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
-          <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="#111111" strokeWidth=".1" />
+          <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="var(--theme-line)" strokeWidth=".1" />
 
           {/* 地图中心十字标记 (20, 20) */}
-          <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
-          <line x1="20" y1="19.4" x2="20" y2="20.6" stroke="#888882" strokeWidth=".06" strokeLinecap="round" />
+          <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="var(--theme-mapGridMajor)" strokeWidth=".06" strokeLinecap="round" />
+          <line x1="20" y1="19.4" x2="20" y2="20.6" stroke="var(--theme-mapGridMajor)" strokeWidth=".06" strokeLinecap="round" />
 
           {!minimized && rangeCenter && rangeToken && activeRange && (
             <RangeRings key={rangeToken.id} center={rangeCenter} footprint={mapTokenSize(rangeToken)} activeRange={activeRange} />
@@ -866,7 +866,7 @@ export default function MapPanel({
                 width={mapTokenSize(projected.tokens.get(dragged.id) ?? {})}
                 height={mapTokenSize(projected.tokens.get(dragged.id) ?? {})}
                 fill="rgba(0, 75, 214, 0.12)"
-                stroke="#004BD6"
+                stroke="var(--theme-mapHighlight)"
                 strokeWidth="0.06"
                 strokeDasharray="0.16 0.1"
                 rx="0.05"
@@ -883,7 +883,7 @@ export default function MapPanel({
                 width="0.9"
                 height="0.9"
                 fill="rgba(0, 75, 214, 0.14)"
-                stroke="#004BD6"
+                stroke="var(--theme-mapHighlight)"
                 strokeWidth="0.05"
                 strokeDasharray="0.12 0.08"
                 rx="0.05"
@@ -891,8 +891,8 @@ export default function MapPanel({
               <g opacity="0.8">
                 <TokenIcon image={image} x={0.06} y={0.06} size={0.88} />
               </g>
-              <rect x="0.18" y="0.77" width="0.64" height="0.22" rx="0.04" fill="#004BD6" />
-              <text x="0.5" y="0.93" fill="#ffffff" textAnchor="middle" fontSize="0.15" fontWeight="800">
+              <rect x="0.18" y="0.77" width="0.64" height="0.22" rx="0.04" fill="var(--semantic-hope)" />
+              <text x="0.5" y="0.93" fill="var(--on-color)" textAnchor="middle" fontSize="0.15" fontWeight="800">
                 放置
               </text>
             </g>
@@ -956,7 +956,7 @@ export default function MapPanel({
                           cy={centerY}
                           r={size / 2 + 0.08}
                           fill="rgba(0, 75, 214, 0.18)"
-                          stroke="#004BD6"
+                          stroke="var(--theme-mapHighlight)"
                           strokeWidth="0.06"
                         />
                       </g>
@@ -967,7 +967,7 @@ export default function MapPanel({
                     {!minimized && automation.enabled && automation.actionEditor && tokenStatuses.length > 0 && (
                       <TokenStatusBadges token={token} statuses={tokenStatuses} />
                     )}
-                    {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id || isActionSelected ? '#E6332A' : '#004BD6'} strokeWidth={aiming?.targetId === token.id || isActionSelected ? '0.085' : '0.065'} pointerEvents="none" />}
+                    {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id || isActionSelected ? 'var(--semantic-enemy)' : 'var(--theme-mapHighlight)'} strokeWidth={aiming?.targetId === token.id || isActionSelected ? '0.085' : '0.065'} pointerEvents="none" />}
                     {inRange && activeRange && (
                       <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035}
                         fill="none" stroke={activeRange.color} strokeWidth="0.065" pointerEvents="none" />
@@ -982,7 +982,7 @@ export default function MapPanel({
                           height=".31"
                           rx=".04"
                           fill={token.labelColor}
-                          stroke="#111111"
+                          stroke="var(--theme-line)"
                           strokeWidth="0.02"
                         />
                         <text
@@ -1003,7 +1003,7 @@ export default function MapPanel({
               })
             )}
           </g>
-          {aimingStart && aimingTip && <line x1={aimingStart[0]} y1={aimingStart[1]} x2={aimingTip[0]} y2={aimingTip[1]} stroke="#E6332A" strokeWidth="0.065" strokeLinecap="round" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
+          {aimingStart && aimingTip && <line x1={aimingStart[0]} y1={aimingStart[1]} x2={aimingTip[0]} y2={aimingTip[1]} stroke="var(--semantic-enemy)" strokeWidth="0.065" strokeLinecap="round" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
         </svg>
   )
 

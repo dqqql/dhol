@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { apiBase } from '../desktop-api'
 import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUS_LABELS, type FeedbackItem } from '../actions/feedback-types'
 import './admin.css'
+import '../desktop.css'
+import '../theme.css'
 
 type Overview = { totalRooms: number; activeRooms: number; totalOnlineUsers: number; totalMembers: number; totalFeedback: number; pendingFeedback: number; inProgressFeedback: number; doneFeedback: number; rejectedFeedback: number }
 type AdminRoom = { inviteCode: string; name: string; onlineCount: number; memberCount: number; characterCount: number; createdAt: string; lastActiveAt: string; deletedAt: string | null }

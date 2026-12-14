@@ -155,17 +155,17 @@ export default function RoomEntryTransition({ status, code, onCovered, onFinish 
         <div className="page" id="entry-right"></div>
         <svg id="entry-blade" className="center" viewBox="-150 -150 300 300">
           <path
-            fill="#111"
-            stroke="#111"
+            fill="var(--entry-blade)"
+            stroke="var(--entry-blade)"
             strokeWidth="12"
             d="M0-130L13-117 7-104V-58L60-44L21-30L16 58L0 134L-16 58L-21-30L-60-44L-7-58V-104L-13-117Z"
           />
           <path
-            fill="#faf9f6"
+            fill="var(--entry-blade-surface)"
             d="M0-136L15-119 7-106H-7L-15-119ZM-7-101H7V-64H-7ZM0-63L69-45L0-25L-69-45ZM-20-26L0-19L20-26L15 61L0 138L-15 61Z"
           />
-          <path fill="#111" d="M0-55L20-45L0-35L-20-45ZM0-14L15-20L10 60L0 118Z" />
-          <path fill="#e6332a" d="M0-51L11-45L0-39L-11-45Z" />
+          <path fill="var(--entry-blade)" d="M0-55L20-45L0-35L-20-45ZM0-14L15-20L10 60L0 118Z" />
+          <path fill="var(--red)" d="M0-51L11-45L0-39L-11-45Z" />
         </svg>
         <div id="entry-slash" className="center"></div>
       </div>
@@ -177,7 +177,7 @@ export default function RoomEntryTransition({ status, code, onCovered, onFinish 
               points="0,-96 56,-78 91,-30 91,30 56,78 0,96 -56,78 -91,30 -91,-30 -56,-78"
             />
             <g id="entry-solid" strokeWidth="4" strokeLinejoin="bevel">
-              <use href="#entry-outline" fill="currentColor" stroke="#111" />
+              <use href="#entry-outline" fill="currentColor" stroke="var(--entry-blade)" />
               <polygon
                 points="0,-52 0,-96 56,-78 91,-30 49,-16"
                 fill="white"
@@ -210,32 +210,32 @@ export default function RoomEntryTransition({ status, code, onCovered, onFinish 
               />
               <polygon points="0,-52 49,-16 31,42 -31,42 -49,-16" fill="currentColor" stroke="white" />
               <path d="M0-29L20 4L0 26L-20 4ZM0-12L-8 3L0 13L8 3Z" fillRule="evenodd" fill="white" />
-              <use href="#entry-outline" fill="none" stroke="#faf9f6" strokeWidth="5" />
+              <use href="#entry-outline" fill="none" stroke="var(--entry-blade-surface)" strokeWidth="5" />
             </g>
           </defs>
         </svg>
-        <svg className="center die" id="entry-d03" viewBox="-100 -100 200 200" style={{ color: '#cfdef8' }}>
+        <svg className="center die" id="entry-d03" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d03)' }}>
           <use href="#entry-outline" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d13" viewBox="-100 -100 200 200" style={{ color: '#fbd4c7' }}>
+        <svg className="center die" id="entry-d13" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d13)' }}>
           <use href="#entry-outline" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d02" viewBox="-100 -100 200 200" style={{ color: '#99baf5' }}>
+        <svg className="center die" id="entry-d02" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d02)' }}>
           <use href="#entry-outline" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d12" viewBox="-100 -100 200 200" style={{ color: '#ffa690' }}>
+        <svg className="center die" id="entry-d12" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d12)' }}>
           <use href="#entry-outline" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d01" viewBox="-100 -100 200 200" style={{ color: '#6293eb' }}>
+        <svg className="center die" id="entry-d01" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d01)' }}>
           <use href="#entry-outline" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d11" viewBox="-100 -100 200 200" style={{ color: '#f57663' }}>
+        <svg className="center die" id="entry-d11" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d11)' }}>
           <use href="#entry-outline" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d00" viewBox="-100 -100 200 200" style={{ color: '#004bd6' }}>
+        <svg className="center die" id="entry-d00" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d00)' }}>
           <use href="#entry-solid" fill="currentColor" />
         </svg>
-        <svg className="center die" id="entry-d10" viewBox="-100 -100 200 200" style={{ color: '#e6332a' }}>
+        <svg className="center die" id="entry-d10" viewBox="-100 -100 200 200" style={{ color: 'var(--entry-d10)' }}>
           <use href="#entry-solid" fill="currentColor" />
         </svg>
       </div>

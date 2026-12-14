@@ -132,7 +132,7 @@ export default function CountdownTracker({
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
               <button type="button" onClick={() => setIsAddOpen(false)}>取消</button>
-              <button type="button" disabled={!ready} style={{ background: 'var(--ink)', color: '#fff' }} onClick={handleCreate}>创建</button>
+              <button type="button" disabled={!ready} style={{ background: 'var(--ink)', color: 'var(--surface)' }} onClick={handleCreate}>创建</button>
             </div>
           </div>
         </div>

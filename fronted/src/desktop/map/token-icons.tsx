@@ -27,7 +27,7 @@ export default function TokenIcon({ image, x = 0, y = 0, size = 32 }: { image: s
       <svg x={x} y={y} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
         <defs><clipPath id={clipId}>{square ? <rect width="100" height="100" /> : <circle cx="50" cy="50" r="50" />}</clipPath></defs>
         <image href={image.slice(image.indexOf(':') + 1)} width="100" height="100" clipPath={`url(#${clipId})`} />
-        {square ? <rect x="1" y="1" width="98" height="98" fill="none" stroke="#263950" strokeWidth="2" /> : <circle cx="50" cy="50" r="49" fill="none" stroke="#263950" strokeWidth="2" />}
+        {square ? <rect x="1" y="1" width="98" height="98" fill="none" stroke="var(--token-outline)" strokeWidth="2" /> : <circle cx="50" cy="50" r="49" fill="none" stroke="var(--token-outline)" strokeWidth="2" />}
       </svg>
     )
   }
@@ -42,7 +42,7 @@ export default function TokenIcon({ image, x = 0, y = 0, size = 32 }: { image: s
           <image href={region.source} width={region.width} height={region.height} />
         </svg>
       </g>
-      <circle cx="50" cy="50" r="49" fill="none" stroke="#263950" strokeWidth="2" />
+      <circle cx="50" cy="50" r="49" fill="none" stroke="var(--token-outline)" strokeWidth="2" />
     </svg>
   )
 }

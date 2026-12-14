@@ -237,7 +237,7 @@ export default function MapOverlayEditor({ overlay, onApply, onOpen }: {
             >
               <defs>
                 <pattern id={grid} width="1" height="1" patternUnits="userSpaceOnUse">
-                  <path d="M 1 0 H 0 V 1" fill="none" stroke="#B8B8AE" strokeWidth=".04" />
+                  <path d="M 1 0 H 0 V 1" fill="none" stroke="var(--theme-mapGridMajor)" strokeWidth=".04" />
                 </pattern>
               </defs>
               {image && frame

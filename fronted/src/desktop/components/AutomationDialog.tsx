@@ -13,11 +13,11 @@ function StatusPreview({ kind, automation }: { kind: 'playerTokenStatus' | 'enem
   const token = isEnemy ? enemyPreviewToken : playerPreviewToken
   return <div className={`automation-preview-box ${isEnemy ? 'automation-preview-box--enemy' : ''}`}>
     <svg viewBox="-0.95 -0.95 2.9 3.05" role="img" aria-label={`${isEnemy ? '敌人' : '玩家'} Token 状态栏预览`}>
-      <rect x="-0.95" y="-0.95" width="2.9" height="3.05" fill="#FFFFFF" />
-      {[-1, 0, 1, 2].map(position => <g key={position} stroke="#E5E5DF" strokeWidth="0.012"><line x1={position} y1="-0.95" x2={position} y2="2.1" /><line x1="-0.95" y1={position} x2="1.95" y2={position} /></g>)}
+      <rect x="-0.95" y="-0.95" width="2.9" height="3.05" fill="var(--theme-mapBg)" />
+      {[-1, 0, 1, 2].map(position => <g key={position} stroke="var(--theme-mapGrid)" strokeWidth="0.012"><line x1={position} y1="-0.95" x2={position} y2="2.1" /><line x1="-0.95" y1={position} x2="1.95" y2={position} /></g>)}
       <TokenIcon image={token.image} x={0.06} y={0.06} size={0.88} />
       <TokenStatusBars token={token} automation={{ ...automation, enabled: true }} isGm characters={isEnemy ? [] : [previewCharacter]} enemyHand={[]} geometry={{ centerX: 0.5, centerY: 0.5, size: 0.88, labelY: 0.76 }} />
-      <rect x="0.02" y="0.76" width="0.96" height="0.31" fill={token.labelColor} stroke="#111111" strokeWidth="0.02" />
+      <rect x="0.02" y="0.76" width="0.96" height="0.31" fill={token.labelColor} stroke="var(--theme-line)" strokeWidth="0.02" />
       <text x="0.5" y="0.98" fill="#FFFFFF" textAnchor="middle" fontSize="0.23" fontWeight="800">{token.name}</text>
     </svg>
   </div>
@@ -37,9 +37,9 @@ const MAP_OPTIONS: Array<{ key: 'mapCombatBinding' | 'damagePromptOnHit'; title:
   { key: 'damagePromptOnHit', title: '命中受伤弹窗提醒', description: '主持人攻击命中并结算伤害后，自动向对应角色卡的绑定玩家弹出扣血/扣甲确认窗（20 秒未操作自动忽略）。' },
 ]
 const PRESETS: Array<{ label: string; color: string }> = [
-  { label: '完全手动', color: '#64748B' },
-  { label: '自定义', color: '#004BD6' },
-  { label: '全自动', color: '#0A0A0A' },
+  { label: '完全手动', color: 'var(--preset-manual)' },
+  { label: '自定义', color: 'var(--blue)' },
+  { label: '全自动', color: 'var(--ink)' },
 ]
 
 export default function AutomationDialog({ automation, ready, onChange, onClose }: {
@@ -70,7 +70,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const resourceRows = (kind: 'playerTokenStatus' | 'enemyTokenStatus') => {
     const keys = kind === 'playerTokenStatus' ? ['hope', 'armor', 'stress', 'hp'] as const : ['hp', 'stress'] as const
     const names = { hope: '希望', armor: '护甲', stress: '压力', hp: '血量' }
-    const colors = { hope: '#004BD6', armor: '#94A3B8', stress: '#E5A000', hp: '#E6332A' }
+    const colors = { hope: 'var(--semantic-hope)', armor: 'var(--status-armor)', stress: 'var(--semantic-stress)', hp: 'var(--semantic-hp)' }
     return <div className="automation-subpanel">
       <div className="automation-subpanel__controls">
       {keys.map(resource => {
@@ -99,7 +99,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <div className="automation-slider__track" aria-hidden="true">
             <span className="automation-slider__rail" />
             <span className="automation-slider__fill" style={{ width: `calc((100% - 16px) * ${presetIndex / 2})`, backgroundColor: selectedPreset.color }} />
-            {PRESETS.map((preset, index) => <span key={preset.label} className={`automation-slider__node ${index === presetIndex ? 'is-active' : ''}`} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, borderColor: preset.color, backgroundColor: index === presetIndex ? preset.color : '#fff' }} />)}
+            {PRESETS.map((preset, index) => <span key={preset.label} className={`automation-slider__node ${index === presetIndex ? 'is-active' : ''}`} style={{ left: `calc(8px + (100% - 16px) * ${index / 2})`, borderColor: preset.color, backgroundColor: index === presetIndex ? preset.color : 'var(--surface)' }} />)}
             <input type="range" min="0" max="2" step="1" value={presetIndex} disabled={!ready} aria-label="自动化预设" aria-valuetext={selectedPreset.label} onChange={event => selectPreset(Number(event.target.value))} />
           </div>
           <div className="automation-slider__labels">{PRESETS.map((preset, index) => index === 1

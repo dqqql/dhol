@@ -11,9 +11,9 @@ export interface BadgeVisual {
 }
 
 const PRESET_VISUALS: Record<string, { glyph: string; fill: string; textColor: string }> = {
-  vulnerable: { glyph: '脆', fill: '#E6332A', textColor: '#FFFFFF' },
-  restrained: { glyph: '束', fill: '#E5A000', textColor: '#111111' },
-  hidden: { glyph: '隐', fill: '#334155', textColor: '#FFFFFF' },
+  vulnerable: { glyph: '脆', fill: 'var(--red)', textColor: 'var(--on-color)' },
+  restrained: { glyph: '束', fill: 'var(--yellow)', textColor: 'var(--badge-on-yellow)' },
+  hidden: { glyph: '隐', fill: 'var(--slate)', textColor: 'var(--on-color)' },
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -24,8 +24,8 @@ export function statusBadgeVisual(status: ActorStatus): BadgeVisual {
     return {
       id: status.id,
       glyph: preset?.glyph ?? firstChar,
-      fill: '#4A4A45',
-      textColor: '#FFFFFF',
+      fill: 'var(--ink-secondary)',
+      textColor: 'var(--on-color)',
       gmOnly: true,
       stacks: status.stacks,
       title: `${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（仅 GM）`,
@@ -42,12 +42,12 @@ export function statusBadgeVisual(status: ActorStatus): BadgeVisual {
       title: `${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}`,
     }
   }
-  const fill = status.polarity === 'debuff' ? '#E6332A' : status.polarity === 'buff' ? '#004BD6' : '#334155'
+  const fill = status.polarity === 'debuff' ? 'var(--red)' : status.polarity === 'buff' ? 'var(--semantic-hope)' : 'var(--slate)'
   return {
     id: status.id,
     glyph: firstChar,
     fill,
-    textColor: '#FFFFFF',
+    textColor: 'var(--on-color)',
     gmOnly: false,
     stacks: status.stacks,
     title: `${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}`,
@@ -82,7 +82,7 @@ export default function TokenStatusBadges({
               width={stampSize}
               height={stampSize}
               fill={badge.fill}
-              stroke="#111111"
+              stroke="var(--theme-line)"
               strokeWidth="0.02"
               strokeDasharray={badge.gmOnly ? '0.045 0.03' : undefined}
             />
@@ -103,12 +103,12 @@ export default function TokenStatusBadges({
                   y={y + stampSize - 0.1}
                   width={0.12}
                   height={0.11}
-                  fill="#111111"
+                  fill="var(--ink-strong)"
                 />
                 <text
                   x={rightX - 0.02}
                   y={y + stampSize - 0.015}
-                  fill="#FFFFFF"
+                  fill="var(--surface)"
                   textAnchor="middle"
                   fontSize="0.085"
                   fontWeight="900"
@@ -127,14 +127,14 @@ export default function TokenStatusBadges({
             y={0.02}
             width={stampSize}
             height={stampSize}
-            fill="#111111"
-            stroke="#FFFFFF"
+            fill="var(--ink-strong)"
+            stroke="var(--surface)"
             strokeWidth="0.015"
           />
           <text
             x={rightX - stampSize / 2 - gap}
             y={0.02 + stampSize * 0.72}
-            fill="#FFFFFF"
+            fill="var(--surface)"
             textAnchor="middle"
             fontSize="0.12"
             fontWeight="900"

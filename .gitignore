@@ -26,3 +26,4 @@ docs/角色码修改路径-dhol.md
 docs/code-review.md
 output/playwright/dice-panel-dual-final.png
 output/playwright/dice-panel-standard-final.png
+output/playwright/*.png

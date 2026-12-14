@@ -29,7 +29,7 @@ const DryRunGridCells = memo(function DryRunGridCells() {
           width={1}
           height={1}
           fill="transparent"
-          stroke="#D0D0C8"
+          stroke="var(--theme-mapGrid)"
           strokeWidth={0.03}
           data-grid-cell={`${cell.cx},${cell.cy}`}
         />
@@ -248,7 +248,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
               <rect x="0" y="0" width={DRY_RUN_GRID_SIZE} height={DRY_RUN_GRID_SIZE} />
             </clipPath>
           </defs>
-          <rect width={DRY_RUN_GRID_SIZE} height={DRY_RUN_GRID_SIZE} fill="#FAF9F6" />
+          <rect width={DRY_RUN_GRID_SIZE} height={DRY_RUN_GRID_SIZE} fill="var(--theme-mapBg)" />
 
           <DryRunGridCells />
 
@@ -259,7 +259,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
               width={0.92}
               height={0.92}
               fill={dragTargetOccupied ? 'rgba(230, 51, 42, 0.12)' : 'rgba(0, 75, 214, 0.1)'}
-              stroke={dragTargetOccupied ? '#E6332A' : '#004BD6'}
+              stroke={dragTargetOccupied ? 'var(--semantic-enemy)' : 'var(--theme-mapHighlight)'}
               strokeWidth={0.05}
               strokeDasharray="0.12 0.08"
               pointerEvents="none"
@@ -326,7 +326,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
                     height={0.9}
                     rx={0.16}
                     fill="none"
-                    stroke="#E6332A"
+                    stroke="var(--semantic-enemy)"
                     strokeWidth={0.08}
                   />
                 )}
@@ -341,7 +341,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
                 <text
                   x={0.5}
                   y={0.61}
-                  fill="#FFFFFF"
+                  fill="var(--theme-card)"
                   textAnchor="middle"
                   fontSize={token.shortLabel.length > 1 ? 0.28 : 0.36}
                   fontWeight="900"
@@ -359,7 +359,7 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
                         width={0.24}
                         height={0.24}
                         fill={badge.fill}
-                        stroke="#111111"
+                        stroke="var(--theme-line)"
                         strokeWidth={0.025}
                       />
                       <text
@@ -379,13 +379,13 @@ const ActionDryRunMap = memo(function ActionDryRunMap({
             )
           })}
 
-          <rect width={DRY_RUN_GRID_SIZE} height={DRY_RUN_GRID_SIZE} fill="none" stroke="#111111" strokeWidth={0.08} pointerEvents="none" />
+          <rect width={DRY_RUN_GRID_SIZE} height={DRY_RUN_GRID_SIZE} fill="none" stroke="var(--theme-line)" strokeWidth={0.08} pointerEvents="none" />
         </svg>
       </div>
       <div className="ae-minimap__legend">
-        <span><i style={{ background: '#004BD6' }} />施法者</span>
-        <span><i style={{ background: '#E6332A' }} />敌人</span>
-        <span><i style={{ background: '#15803D' }} />友方</span>
+        <span><i style={{ background: 'var(--semantic-hope)' }} />施法者</span>
+        <span><i style={{ background: 'var(--semantic-enemy)' }} />敌人</span>
+        <span><i style={{ background: 'var(--semantic-ally)' }} />友方</span>
         <span className="ae-minimap__hint">切换行动保留沙盘；点击选中，拖动移位，右键移除</span>
       </div>
     </div>

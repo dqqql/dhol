@@ -6,9 +6,6 @@ import { apiBase, resolveWebsocketUrl, type DesktopSession } from './desktop-api
 import { roomCodeFromSearch } from './room-links'
 import './desktop.css'
 import './theme.css'
-import { reportPresetContrast } from './theme'
-
-reportPresetContrast()
 
 const SESSION_KEY = 'dhol:desktop:v2:session'
 
