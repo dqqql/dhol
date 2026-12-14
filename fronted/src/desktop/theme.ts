@@ -344,3 +344,241 @@ export function computePopoverPosition(
     Math.max(0, Math.min(position.top + popH, bottom) - Math.max(position.top, anchor.top))
   return corners.reduce((best, candidate) => overlap(candidate) < overlap(best) ? candidate : best)
 }
+
+export interface ThemeZoneSlot {
+  key: CustomKey
+  label: string
+}
+
+export type PillPlacement =
+  | 'inside-tl'
+  | 'inside-tr'
+  | 'inside-bl'
+  | 'inside-br'
+  | 'bar-left'
+  | 'bar-right'
+  | 'border-top-left'
+  | 'border-top-right'
+  | 'outside-top-left'
+  | 'outside-top-center'
+  | 'outside-top-right'
+  | 'outside-bottom-left'
+  | 'outside-bottom-center'
+  | 'outside-bottom-right'
+  | 'outside-right-center'
+  | 'outside-left-center'
+
+export interface ThemeZoneSpec {
+  id: string
+  label: string
+  selectors: string[]
+  slots: ThemeZoneSlot[]
+  isPage?: boolean
+  placements?: PillPlacement[]
+  compactPlacements?: PillPlacement[]
+  priority?: number
+}
+
+export const THEME_ZONES: ThemeZoneSpec[] = [
+  { id: 'topbar', label: '顶部导航底色', selectors: ['.room-toolbar', '.landing-window__head'], slots: [{ key: 'topbarBg', label: '顶部导航底色' }], placements: ['outside-bottom-right', 'outside-top-right', 'border-top-right', 'outside-bottom-left', 'inside-tr'], priority: 2 },
+  { id: 'topbarText', label: '导航文字', selectors: ['.room-toolbar__brand', '.landing-window__head h1'], slots: [{ key: 'topbarText', label: '导航文字' }], placements: ['outside-top-left', 'outside-right-center', 'outside-bottom-left', 'border-top-left'], priority: 1 },
+  { id: 'topbarBorder', label: '导航分隔线', selectors: ['.room-toolbar__actions', '.landing-window__head'], slots: [{ key: 'topbarBorder', label: '导航分隔线' }], placements: ['outside-bottom-center', 'outside-top-center', 'outside-bottom-left', 'border-top-left', 'inside-tr'], priority: 2 },
+  { id: 'topbarStatus', label: '连接状态', selectors: ['.connection-badge'], slots: [{ key: 'topbarStatus', label: '连接状态' }], compactPlacements: ['outside-bottom-center', 'outside-right-center', 'outside-left-center', 'outside-top-center'], priority: 1 },
+  { id: 'panelBg', label: '次级底色与表头', selectors: ['.section-head', '.landing-window__body'], slots: [{ key: 'panelBg', label: '次级底色' }], placements: ['bar-right', 'outside-bottom-right', 'inside-br', 'inside-tr'], priority: 2 },
+  { id: 'status', label: '状态面板底色', selectors: ['.status-grid > :first-child', '.landing-identity-bar'], slots: [{ key: 'sidebarBg', label: '状态面板底色' }], placements: ['border-top-left', 'outside-top-right', 'outside-top-left', 'inside-tl'], priority: 2 },
+  { id: 'sidebarText', label: '面板文字', selectors: ['.character-card__identity', '.status-grid h3', '.landing-action-cell'], slots: [{ key: 'sidebarText', label: '面板文字' }], placements: ['border-top-right', 'outside-top-right', 'inside-tr'], priority: 1 },
+  { id: 'characters', label: '角色卡底色', selectors: ['.character-card', '.landing-action-cell'], slots: [{ key: 'sidebarCard', label: '角色卡底色' }], placements: ['border-top-left', 'outside-top-left', 'inside-tl'], priority: 2 },
+  { id: 'sidebarBorder', label: '角色卡分隔线', selectors: ['.character-card__attributes', '.landing-action-cell'], slots: [{ key: 'sidebarBorder', label: '卡片分隔线' }], placements: ['outside-bottom-left', 'border-top-right', 'outside-top-right', 'inside-tr'], priority: 2 },
+  { id: 'map', label: '地图画布', selectors: ['.room-map-board'], slots: [{ key: 'mapBg', label: '地图画布底色' }], placements: ['border-top-left', 'inside-tl'], priority: 2 },
+  { id: 'mapGrid', label: '地图网格线', selectors: ['.room-map-board svg'], slots: [{ key: 'mapGrid', label: '网格线' }], placements: ['border-top-right', 'inside-tr'], priority: 2 },
+  { id: 'mapHighlight', label: '地图 Token 高亮', selectors: ['.room-map-tokens'], slots: [{ key: 'mapHighlight', label: 'Token 高亮' }], placements: ['inside-bl', 'inside-br'], priority: 2 },
+  { id: 'dice', label: '骰子面板底色', selectors: ['.dice-box', '.landing-announcements'], slots: [{ key: 'diceBg', label: '骰子面板底色' }], placements: ['border-top-left', 'outside-top-left', 'inside-tl'], priority: 2 },
+  { id: 'diceCard', label: '日志卡片底色', selectors: ['.history-item'], slots: [{ key: 'diceCard', label: '日志卡片底色' }], compactPlacements: ['outside-top-right', 'outside-top-center', 'inside-br', 'outside-bottom-center'], placements: ['outside-top-right', 'inside-br'], priority: 1 },
+  { id: 'diceAccent', label: '日志边线', selectors: ['.history-card'], slots: [{ key: 'diceAccent', label: '日志边线' }], placements: ['border-top-left', 'outside-top-left', 'outside-top-right', 'inside-tr'], priority: 2 },
+  { id: 'hope', label: '希望强调色', selectors: ['.duality-card--hope', '.hope-control'], slots: [{ key: 'hope', label: '希望强调色' }], compactPlacements: ['outside-top-center', 'outside-top-right', 'outside-bottom-center', 'outside-right-center'], placements: ['border-top-left', 'inside-tl', 'outside-top-left'], priority: 1 },
+  { id: 'fear', label: '恐惧警示色', selectors: ['.duality-card--fear', '.fear-val-row'], slots: [{ key: 'fear', label: '恐惧警示色' }], compactPlacements: ['outside-right-center', 'outside-bottom-center', 'outside-top-center', 'outside-left-center'], placements: ['border-top-left', 'inside-tl', 'outside-top-left'], priority: 1 },
+  { id: 'primaryBtn', label: '主按钮底色', selectors: ['.button--primary', '.landing-btn-submit:not(.landing-btn-submit--outline)', '.btn-roll-main', '.btn-combat-entry'], slots: [{ key: 'buttonBg', label: '主按钮底色' }], compactPlacements: ['outside-top-center', 'outside-bottom-center', 'outside-right-center', 'outside-left-center'], placements: ['outside-top-center', 'outside-bottom-center'], priority: 1 },
+  { id: 'accent', label: '全局强调色', selectors: ['.theme-entry', '.section-title'], slots: [{ key: 'accent', label: '全局强调色' }], compactPlacements: ['outside-bottom-center', 'outside-top-center', 'outside-right-center', 'outside-left-center'], placements: ['outside-top-center', 'outside-bottom-center'], priority: 1 },
+  { id: 'text', label: '正文文字', selectors: ['.section-title', '.landing-window__body'], slots: [{ key: 'text', label: '正文文字' }], compactPlacements: ['outside-right-center', 'outside-bottom-left', 'outside-top-left'], placements: ['outside-bottom-left', 'inside-bl', 'outside-top-left'], priority: 1 },
+  { id: 'line', label: '全局边框', selectors: ['.character-card__weapons', '.landing-window'], slots: [{ key: 'line', label: '全局边框' }], compactPlacements: ['outside-bottom-left', 'outside-top-left', 'outside-right-center'], placements: ['outside-bottom-right', 'outside-top-right', 'border-top-left'], priority: 2 },
+  { id: 'page', label: '页面画布底色', selectors: [], isPage: true, slots: [{ key: 'pageBg', label: '页面底色' }] },
+]
+
+export interface RectBox {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export interface MeasuredZone {
+  spec: ThemeZoneSpec
+  rect: RectBox
+  clippedTop?: boolean
+}
+
+const DEFAULT_FALLBACK_PLACEMENTS: PillPlacement[] = [
+  'outside-top-left',
+  'outside-top-right',
+  'outside-bottom-left',
+  'outside-bottom-right',
+  'outside-right-center',
+  'outside-left-center',
+  'border-top-left',
+  'border-top-right',
+  'inside-tl',
+  'inside-tr',
+  'inside-bl',
+  'inside-br',
+]
+
+function placementPoint(
+  placement: PillPlacement,
+  rect: RectBox,
+  pw: number,
+  ph: number,
+): { left: number; top: number } {
+  switch (placement) {
+    case 'inside-tl':
+      return { left: rect.left + 6, top: rect.top + 6 }
+    case 'inside-tr':
+      return { left: rect.left + rect.width - pw - 6, top: rect.top + 6 }
+    case 'inside-bl':
+      return { left: rect.left + 6, top: rect.top + rect.height - ph - 6 }
+    case 'inside-br':
+      return { left: rect.left + rect.width - pw - 6, top: rect.top + rect.height - ph - 6 }
+    case 'bar-left':
+      return { left: rect.left + 8, top: rect.top + (rect.height - ph) / 2 }
+    case 'bar-right':
+      return { left: rect.left + rect.width - pw - 8, top: rect.top + (rect.height - ph) / 2 }
+    case 'border-top-left':
+      return { left: rect.left + 8, top: rect.top - ph / 2 }
+    case 'border-top-right':
+      return { left: rect.left + rect.width - pw - 8, top: rect.top - ph / 2 }
+    case 'outside-top-left':
+      return { left: rect.left, top: rect.top - ph - 5 }
+    case 'outside-top-center':
+      return { left: rect.left + (rect.width - pw) / 2, top: rect.top - ph - 5 }
+    case 'outside-top-right':
+      return { left: rect.left + rect.width - pw, top: rect.top - ph - 5 }
+    case 'outside-bottom-left':
+      return { left: rect.left, top: rect.top + rect.height + 9 }
+    case 'outside-bottom-center':
+      return { left: rect.left + (rect.width - pw) / 2, top: rect.top + rect.height + 9 }
+    case 'outside-bottom-right':
+      return { left: rect.left + rect.width - pw, top: rect.top + rect.height + 9 }
+    case 'outside-right-center':
+      return { left: rect.left + rect.width + 6, top: rect.top + (rect.height - ph) / 2 }
+    case 'outside-left-center':
+      return { left: rect.left - pw - 6, top: rect.top + (rect.height - ph) / 2 }
+  }
+}
+
+function boxesOverlap(a: RectBox, b: RectBox, gap = 4): boolean {
+  return (
+    a.left < b.left + b.width + gap &&
+    a.left + a.width + gap > b.left &&
+    a.top < b.top + b.height + gap &&
+    a.top + a.height + gap > b.top
+  )
+}
+
+export function computePillPositions(
+  zones: MeasuredZone[],
+  pillSizes: Record<string, { width: number; height: number }>,
+  obstacles: RectBox[],
+  viewport: { width: number; height: number },
+): Record<string, { left: number; top: number }> {
+  const vw = viewport.width || 1280
+  const vh = viewport.height || 800
+  const margin = 6
+  const placed: RectBox[] = obstacles.map(box => ({ ...box }))
+  const result: Record<string, { left: number; top: number }> = {}
+
+  const ordered = [...zones].sort((a, b) => (a.spec.priority ?? 2) - (b.spec.priority ?? 2))
+
+  for (const { spec, rect, clippedTop } of ordered) {
+    const size = pillSizes[spec.id] ?? {
+      width: Math.max(72, spec.label.length * 11 + 26),
+      height: 22,
+    }
+    const pw = size.width
+    const ph = size.height
+    const isCompact = rect.width < 160 || rect.height < 52
+    const preferred = isCompact && spec.compactPlacements
+      ? spec.compactPlacements
+      : (spec.placements ?? [])
+    const candidates = Array.from(new Set<PillPlacement>([...preferred, ...DEFAULT_FALLBACK_PLACEMENTS]))
+      .filter(p => !(rect.height > 80 && (p === 'bar-left' || p === 'bar-right')))
+      .filter(p => !(clippedTop && (p.startsWith('outside-top') || p.startsWith('border-top'))))
+
+    const clampBox = (x: number, y: number): RectBox => ({
+      left: Math.max(margin, Math.min(x, vw - pw - margin)),
+      top: Math.max(margin, Math.min(y, vh - ph - margin)),
+      width: pw,
+      height: ph,
+    })
+
+    const isFree = (box: RectBox) => placed.every(other => !boxesOverlap(box, other, 4))
+
+    let chosen: RectBox | null = null
+
+    for (const placement of candidates) {
+      const pt = placementPoint(placement, rect, pw, ph)
+      if (placement.startsWith('outside-bottom')) {
+        for (const obs of obstacles) {
+          if (obs.top <= 20 && pt.left < obs.left + obs.width + 4 && pt.left + pw + 4 > obs.left && pt.top < obs.top + obs.height + 4) {
+            pt.top = obs.top + obs.height + 5
+          }
+        }
+      }
+      if (pt.left < margin || pt.top < margin || pt.left + pw > vw - margin || pt.top + ph > vh - margin) continue
+      const box: RectBox = { left: pt.left, top: pt.top, width: pw, height: ph }
+      if (isFree(box)) {
+        chosen = box
+        break
+      }
+    }
+
+    if (!chosen) {
+      for (const placement of candidates) {
+        const pt = placementPoint(placement, rect, pw, ph)
+        const box = clampBox(pt.left, pt.top)
+        if (isFree(box)) {
+          chosen = box
+          break
+        }
+      }
+    }
+
+    if (!chosen) {
+      const anchor = placementPoint(candidates[0], rect, pw, ph)
+      const stepY = 6
+      const stepX = 20
+      outer: for (let ring = 1; ring <= 14; ring++) {
+        for (const dy of [ring * stepY, -ring * stepY, 0]) {
+          for (const dx of [0, ring * stepX, -ring * stepX]) {
+            const box = clampBox(anchor.left + dx, anchor.top + dy)
+            if (isFree(box)) {
+              chosen = box
+              break outer
+            }
+          }
+        }
+      }
+    }
+
+    if (!chosen) {
+      const anchor = placementPoint(candidates[0], rect, pw, ph)
+      chosen = clampBox(anchor.left, anchor.top)
+    }
+
+    placed.push(chosen)
+    result[spec.id] = {
+      left: Math.round(chosen.left - rect.left),
+      top: Math.round(chosen.top - rect.top),
+    }
+  }
+
+  return result
+}

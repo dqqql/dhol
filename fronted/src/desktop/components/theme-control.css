@@ -166,13 +166,13 @@
   inset: 0;
   z-index: 1;
   pointer-events: auto;
-  background: rgb(0 0 0 / 8%);
+  background: rgb(15 23 42 / 2%);
   cursor: crosshair;
   animation: theme-backdrop-in 200ms ease-out both;
 }
 .theme-edit-layer.is-exiting .theme-edit-backdrop { animation: theme-backdrop-out 200ms ease-in both; }
 
-/* 顶部瑞士硬黑悬浮控制条 */
+/* 顶部轻盈悬浮控制条 */
 .theme-edit-bar {
   position: fixed;
   top: 10px;
@@ -183,21 +183,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  width: min(920px, calc(100vw - 24px));
-  padding: 9px 14px;
-  background: #111111;
-  color: #FFFFFF;
-  border: 2px solid #FFFFFF;
-  outline: 2px solid #111111;
-  box-shadow: 6px 6px 0 rgb(0 0 0 / 42%);
+  gap: 14px;
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  background: rgb(255 255 255 / 94%);
+  backdrop-filter: blur(10px);
+  color: #0F172A;
+  border: 2px solid #0284C7;
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgb(15 23 42 / 14%), 0 0 0 1px rgb(255 255 255 / 85%);
   animation: theme-bar-in 240ms cubic-bezier(.2,.8,.2,1) both;
 }
 .theme-edit-layer.is-exiting .theme-edit-bar { animation: theme-bar-out 200ms ease-in both; }
 .theme-edit-bar__status {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   font-size: 13px;
 }
@@ -205,16 +207,18 @@
   width: 9px;
   height: 9px;
   flex: none;
-  background: #38BDF8;
-  border: 1px solid #FFFFFF;
+  background: #0EA5E9;
+  border: 1.5px solid #0369A1;
+  border-radius: 999px;
 }
 .theme-edit-bar__status strong {
   flex: none;
   font-weight: 900;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  color: #0F172A;
 }
 .theme-edit-bar__hint {
-  color: #D4D4D8;
+  color: #475569;
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
@@ -223,57 +227,65 @@
 .theme-edit-bar__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex: none;
 }
 .theme-edit-bar__btn {
-  padding: 6px 11px;
+  padding: 5px 11px;
   font-size: 12px;
   font-weight: 800;
-  background: #1F1F23;
-  color: #FFFFFF;
-  border: 1.5px solid #FFFFFF;
+  background: #F1F5F9;
+  color: #0F172A;
+  border: 1.5px solid #94A3B8;
+  border-radius: 999px;
 }
 .theme-edit-bar__btn:hover {
-  background: #33333A;
+  background: #E2E8F0;
+  border-color: #0284C7;
 }
 .theme-edit-bar__btn--primary {
-  background: #FFFFFF;
-  color: #111111;
-  border-color: #FFFFFF;
+  background: #0284C7;
+  color: #FFFFFF;
+  border-color: #0284C7;
 }
 .theme-edit-bar__btn--primary:hover {
-  background: #E4E4E7;
+  background: #0369A1;
+  border-color: #0369A1;
 }
 
-/* 实时高亮虚线框 + 角落模块名胶囊 */
+/* 实时高亮异色虚线框 + 轻盈描边模块胶囊 */
 .theme-edit-zone {
   position: fixed;
   z-index: 10;
+  overflow: visible;
   pointer-events: none;
   padding: 0;
   margin: 0;
   background: transparent;
-  border: 2.5px dashed #111111;
-  outline: 1.5px solid rgb(255 255 255 / 88%);
-  outline-offset: -1px;
+  border: 1.5px dashed #0EA5E9;
+  outline: 1px solid rgb(255 255 255 / 72%);
+  outline-offset: 0;
+  box-shadow: inset 0 0 0 1px rgb(15 23 42 / 18%);
   cursor: pointer;
-  animation: theme-zone-in 220ms ease-out both;
-  animation-delay: calc(var(--zone-index, 0) * 26ms);
-  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.16s ease;
+  animation: theme-zone-in 150ms ease-out both;
+  animation-delay: calc(var(--zone-index, 0) * 8ms);
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.16s ease;
 }
-.theme-edit-layer.has-selection .theme-edit-zone:not(.is-active) { opacity: .12; }
+.theme-edit-layer.has-selection .theme-edit-zone:not(.is-active) { opacity: .14; }
 .theme-edit-layer.has-selection .theme-edit-zone:not(.is-active) .theme-edit-zone__pill { visibility: hidden; }
 .theme-edit-layer.is-exiting .theme-edit-zone { animation: theme-zone-out 180ms ease-in both; animation-delay: 0ms; pointer-events: none; }
 .theme-edit-zone:hover {
-  background: rgb(0 75 214 / 10%);
-  border-color: #004BD6;
+  background: rgb(14 165 233 / 6%);
+  border: 2px solid #0284C7;
+  outline: 1.5px solid rgb(255 255 255 / 92%);
+  box-shadow: 0 0 0 3px rgb(14 165 233 / 18%);
   z-index: 14;
 }
 .theme-edit-zone.is-active {
-  background: rgb(0 75 214 / 14%);
-  border-style: solid;
-  border-color: #004BD6;
+  background: rgb(234 88 12 / 7%);
+  border: 2px solid #EA580C;
+  outline: 1.5px solid rgb(255 255 255 / 94%);
+  box-shadow: 0 0 0 4px rgb(249 115 22 / 20%);
   z-index: 18;
 }
 .theme-edit-zone__pill {
@@ -283,32 +295,38 @@
   left: 4px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  background: #111111;
-  color: #FFFFFF;
-  border: 1.5px solid #FFFFFF;
+  gap: 5px;
+  padding: 2px 8px 2px 5px;
+  background: rgb(255 255 255 / 93%);
+  backdrop-filter: blur(6px);
+  color: #0F172A;
+  border: 2px solid #0284C7;
+  border-radius: 999px;
   font-size: 11px;
-  font-weight: 900;
-  line-height: 1.2;
+  font-weight: 800;
+  line-height: 1.25;
   white-space: nowrap;
-  box-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 16%), 0 0 0 1px rgb(255 255 255 / 78%);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
-.theme-edit-zone[data-theme-zone='topbarText'] .theme-edit-zone__pill,
-.theme-edit-zone[data-theme-zone='text'] .theme-edit-zone__pill { top: 27px; }
-.theme-edit-zone[data-theme-zone='topbarBorder'] .theme-edit-zone__pill,
-.theme-edit-zone[data-theme-zone='sidebarText'] .theme-edit-zone__pill { left: auto; right: 4px; }
-.theme-edit-zone[data-theme-zone='hope'] .theme-edit-zone__pill { left: 110px; }
-.theme-edit-zone.is-active .theme-edit-zone__pill,
 .theme-edit-zone:hover .theme-edit-zone__pill {
-  background: #004BD6;
-  color: #FFFFFF;
+  background: #EFF6FF;
+  color: #0369A1;
+  border-color: #0057FF;
+  box-shadow: 0 3px 10px rgb(0 87 255 / 22%), 0 0 0 1px rgb(255 255 255 / 90%);
+}
+.theme-edit-zone.is-active .theme-edit-zone__pill {
+  background: #FFF7ED;
+  color: #9A3412;
+  border-color: #EA580C;
+  box-shadow: 0 3px 10px rgb(234 88 12 / 24%), 0 0 0 1px rgb(255 255 255 / 90%);
 }
 .theme-edit-zone__swatch {
   width: 10px;
   height: 10px;
   flex: none;
-  border: 1px solid #FFFFFF;
+  border-radius: 999px;
+  border: 1px solid rgb(15 23 42 / 35%);
   display: inline-block;
 }
 
@@ -322,21 +340,30 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 12px;
-  background: #111111;
-  color: #FFFFFF;
-  border: 2px solid #FFFFFF;
-  outline: 2px solid #111111;
+  padding: 6px 12px 6px 9px;
+  background: rgb(255 255 255 / 93%);
+  backdrop-filter: blur(6px);
+  color: #0F172A;
+  border: 2px solid #0284C7;
+  border-radius: 999px;
   font-size: 12px;
-  font-weight: 900;
-  box-shadow: 4px 4px 0 rgb(0 0 0 / 38%);
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgb(15 23 42 / 16%), 0 0 0 1px rgb(255 255 255 / 80%);
   animation: theme-zone-in 220ms 80ms ease-out both;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
 .theme-edit-layer.has-selection .theme-edit-page-pill:not(.is-active) { opacity: .18; }
 .theme-edit-layer.is-exiting .theme-edit-page-pill { animation: theme-zone-out 180ms ease-in both; pointer-events: none; }
-.theme-edit-page-pill.is-active,
 .theme-edit-page-pill:hover {
-  background: #004BD6;
+  background: #EFF6FF;
+  color: #0369A1;
+  border-color: #0057FF;
+}
+.theme-edit-page-pill.is-active {
+  background: #FFF7ED;
+  color: #9A3412;
+  border-color: #EA580C;
+  box-shadow: 0 4px 14px rgb(234 88 12 / 24%), 0 0 0 1px rgb(255 255 255 / 90%);
 }
 
 /* 紧贴区域的调色浮窗 */
@@ -349,9 +376,9 @@
   overflow-y: auto;
   background: var(--theme-dialogBg);
   color: var(--theme-dialogText);
-  border: 2px solid #111111;
-  outline: 1.5px solid #FFFFFF;
-  box-shadow: 8px 8px 0 rgb(0 0 0 / 40%);
+  border: 2px solid #0284C7;
+  outline: 1.5px solid rgb(255 255 255 / 88%);
+  box-shadow: 0 10px 28px rgb(15 23 42 / 28%);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -507,6 +534,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
+    border-radius: 14px;
   }
   .theme-edit-bar__actions {
     justify-content: flex-end;

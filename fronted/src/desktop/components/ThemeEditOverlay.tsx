@@ -6,54 +6,16 @@ import {
   isHexColor,
   presets,
   resolveColor,
-  type CustomKey,
-  type PresetId,
-  type ThemeSettings,
+  THEME_ZONES,
+  computePillPositions,
   computePopoverPosition,
+  type CustomKey,
+  type MeasuredZone,
+  type PresetId,
+  type RectBox,
+  type ThemeSettings,
+  type ThemeZoneSpec,
 } from '../theme'
-
-interface ThemeZoneSlot {
-  key: CustomKey
-  label: string
-}
-
-interface ThemeZoneSpec {
-  id: string
-  label: string
-  selectors: string[]
-  slots: ThemeZoneSlot[]
-  isPage?: boolean
-}
-
-const THEME_ZONES: ThemeZoneSpec[] = [
-  { id: 'topbar', label: '顶部导航底色', selectors: ['.room-toolbar', '.landing-window__head'], slots: [{ key: 'topbarBg', label: '顶部导航底色' }] },
-  { id: 'topbarText', label: '导航文字', selectors: ['.room-toolbar__brand', '.landing-window__head h1'], slots: [{ key: 'topbarText', label: '导航文字' }] },
-  { id: 'topbarBorder', label: '导航分隔线', selectors: ['.room-toolbar__actions', '.landing-window__head'], slots: [{ key: 'topbarBorder', label: '导航分隔线' }] },
-  { id: 'topbarStatus', label: '连接状态', selectors: ['.connection-badge'], slots: [{ key: 'topbarStatus', label: '连接状态' }] },
-  { id: 'panelBg', label: '次级底色与表头', selectors: ['.section-head', '.landing-window__body'], slots: [{ key: 'panelBg', label: '次级底色' }] },
-  { id: 'status', label: '状态面板底色', selectors: ['.status-grid > :first-child', '.landing-identity-bar'], slots: [{ key: 'sidebarBg', label: '状态面板底色' }] },
-  { id: 'sidebarText', label: '面板文字', selectors: ['.character-card__identity', '.status-grid h3', '.landing-action-cell'], slots: [{ key: 'sidebarText', label: '面板文字' }] },
-  { id: 'characters', label: '角色卡底色', selectors: ['.character-card', '.landing-action-cell'], slots: [{ key: 'sidebarCard', label: '角色卡底色' }] },
-  { id: 'sidebarBorder', label: '角色卡分隔线', selectors: ['.character-card__attributes', '.landing-action-cell'], slots: [{ key: 'sidebarBorder', label: '卡片分隔线' }] },
-  { id: 'map', label: '地图画布', selectors: ['.room-map-board'], slots: [{ key: 'mapBg', label: '地图画布底色' }] },
-  { id: 'mapGrid', label: '地图网格线', selectors: ['.room-map-board svg'], slots: [{ key: 'mapGrid', label: '网格线' }] },
-  { id: 'mapHighlight', label: '地图 Token 高亮', selectors: ['.room-map-tokens'], slots: [{ key: 'mapHighlight', label: 'Token 高亮' }] },
-  { id: 'dice', label: '骰子面板底色', selectors: ['.dice-box', '.landing-announcements'], slots: [{ key: 'diceBg', label: '骰子面板底色' }] },
-  { id: 'diceCard', label: '日志卡片底色', selectors: ['.history-item'], slots: [{ key: 'diceCard', label: '日志卡片底色' }] },
-  { id: 'diceAccent', label: '日志边线', selectors: ['.history-card'], slots: [{ key: 'diceAccent', label: '日志边线' }] },
-  { id: 'hope', label: '希望强调色', selectors: ['.duality-card--hope', '.hope-control'], slots: [{ key: 'hope', label: '希望强调色' }] },
-  { id: 'fear', label: '恐惧警示色', selectors: ['.duality-card--fear', '.fear-val-row'], slots: [{ key: 'fear', label: '恐惧警示色' }] },
-  { id: 'primaryBtn', label: '主按钮底色', selectors: ['.button--primary', '.landing-btn-submit:not(.landing-btn-submit--outline)', '.btn-roll-main', '.btn-combat-entry'], slots: [{ key: 'buttonBg', label: '主按钮底色' }] },
-  { id: 'accent', label: '全局强调色', selectors: ['.theme-entry', '.section-title'], slots: [{ key: 'accent', label: '全局强调色' }] },
-  { id: 'text', label: '正文文字', selectors: ['.section-title', '.landing-window__body'], slots: [{ key: 'text', label: '正文文字' }] },
-  { id: 'line', label: '全局边框', selectors: ['.character-card__weapons', '.landing-window'], slots: [{ key: 'line', label: '全局边框' }] },
-  { id: 'page', label: '页面画布底色', selectors: [], isPage: true, slots: [{ key: 'pageBg', label: '页面底色' }] },
-]
-
-interface MeasuredZone {
-  spec: ThemeZoneSpec
-  rect: { left: number; top: number; width: number; height: number }
-}
 
 function quickSwatches(presetId: PresetId): string[] {
   const p = presets[presetId]
@@ -72,7 +34,7 @@ function quickSwatches(presetId: PresetId): string[] {
   return Array.from(new Set(raw.map(c => c.toUpperCase()))).slice(0, 8)
 }
 
-function findVisibleRect(selectors: string[]): MeasuredZone['rect'] | null {
+function findVisibleRect(selectors: string[], stickyTop = 4): { rect: MeasuredZone['rect']; clippedTop: boolean } | null {
   const vw = window.innerWidth || 1280
   const vh = window.innerHeight || 800
   for (const selector of selectors) {
@@ -83,24 +45,32 @@ function findVisibleRect(selectors: string[]): MeasuredZone['rect'] | null {
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
       const rect = node.getBoundingClientRect()
       if (rect.width < 16 || rect.height < 16) continue
-      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) continue
+      const inTopbar = Boolean(node.closest('.room-topbar'))
+      const minTop = inTopbar ? 4 : stickyTop
+      if (rect.bottom <= minTop || rect.top >= vh || rect.right <= 0 || rect.left >= vw) continue
       const left = Math.max(4, rect.left)
-      const top = Math.max(4, rect.top)
+      const top = Math.max(minTop, rect.top)
       const right = Math.min(vw - 4, rect.right)
       const bottom = Math.min(vh - 4, rect.bottom)
       if (right - left < 16 || bottom - top < 16) continue
-      return { left, top, width: right - left, height: bottom - top }
+      return {
+        rect: { left, top, width: right - left, height: bottom - top },
+        clippedTop: !inTopbar && rect.top < minTop,
+      }
     }
   }
   return null
 }
 
 function measureVisibleZones(): MeasuredZone[] {
+  const toolbar = document.querySelector('.room-topbar')
+  const toolbarRect = toolbar?.getBoundingClientRect()
+  const stickyTop = toolbarRect && toolbarRect.height > 0 && toolbarRect.top <= 4 ? Math.max(4, toolbarRect.bottom + 4) : 4
   const measured: MeasuredZone[] = []
   for (const spec of THEME_ZONES) {
     if (spec.isPage) continue
-    const rect = findVisibleRect(spec.selectors)
-    if (rect) measured.push({ spec, rect })
+    const found = findVisibleRect(spec.selectors, stickyTop)
+    if (found) measured.push({ spec, rect: found.rect, clippedTop: found.clippedTop })
   }
   return measured
 }
@@ -153,6 +123,8 @@ export default function ThemeEditOverlay({
   const rafRef = useRef<number | null>(null)
   const exitTimer = useRef<number | null>(null)
   const barRef = useRef<HTMLDivElement>(null)
+  const pagePillRef = useRef<HTMLButtonElement>(null)
+  const pillRefs = useRef<Record<string, HTMLSpanElement | null>>({})
   const popoverRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => () => { if (exitTimer.current !== null) window.clearTimeout(exitTimer.current) }, [])
@@ -200,6 +172,50 @@ export default function ThemeEditOverlay({
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current)
     }
   }, [refreshZones])
+
+  useLayoutEffect(() => {
+    const pillSizes: Record<string, { width: number; height: number }> = {}
+    for (const { spec } of zones) {
+      const el = pillRefs.current[spec.id]
+      if (el) {
+        const r = el.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0) {
+          pillSizes[spec.id] = { width: Math.ceil(r.width), height: Math.ceil(r.height) }
+        }
+      }
+    }
+    const vw = window.innerWidth || 1280
+    const vh = window.innerHeight || 800
+    const obstacles: RectBox[] = []
+    if (barRef.current) {
+      const bw = barRef.current.offsetWidth
+      const bh = barRef.current.offsetHeight
+      if (bw > 0 && bh > 0) {
+        obstacles.push({ left: Math.max(12, (vw - bw) / 2), top: 10, width: bw, height: bh })
+      }
+    }
+    if (pagePillRef.current) {
+      const pw = pagePillRef.current.offsetWidth
+      const ph = pagePillRef.current.offsetHeight
+      if (pw > 0 && ph > 0) {
+        obstacles.push({ left: 14, top: Math.max(12, vh - 14 - ph), width: pw, height: ph })
+      }
+    }
+    const next = computePillPositions(
+      zones,
+      pillSizes,
+      obstacles,
+      { width: vw, height: vh },
+    )
+    for (const { spec } of zones) {
+      const el = pillRefs.current[spec.id]
+      const pos = next[spec.id]
+      if (el && pos) {
+        el.style.left = `${pos.left}px`
+        el.style.top = `${pos.top}px`
+      }
+    }
+  }, [zones, barBottom])
 
   const activeZone = useMemo(
     () => THEME_ZONES.find(z => z.id === activeZoneId) ?? null,
@@ -347,7 +363,10 @@ export default function ThemeEditOverlay({
               selectZone(spec)
             }}
           >
-            <span className="theme-edit-zone__pill">
+            <span
+              ref={el => { pillRefs.current[spec.id] = el }}
+              className="theme-edit-zone__pill"
+            >
               <i className="theme-edit-zone__swatch" style={{ background: previewColor }} aria-hidden="true" />
               <span>{spec.label}</span>
             </span>
@@ -356,6 +375,7 @@ export default function ThemeEditOverlay({
       })}
 
       <button
+        ref={pagePillRef}
         type="button"
         data-theme-zone="page"
         className={`theme-edit-page-pill${activeZoneId === 'page' ? ' is-active' : ''}`}

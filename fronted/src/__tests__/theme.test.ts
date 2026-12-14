@@ -6,6 +6,7 @@ import ThemeControl from '../desktop/components/ThemeControl'
 import {
   applyTheme,
   contrastRatio,
+  computePillPositions,
   computePopoverPosition,
   customFields,
   DARK_PRESET_IDS,
@@ -15,6 +16,7 @@ import {
   readTheme,
   saveTheme,
   THEME_STORAGE_KEY,
+  THEME_ZONES,
   type PresetId,
 } from '../desktop/theme'
 
@@ -273,5 +275,68 @@ describe('WYSIWYG visual theme editor', () => {
     }
     const page = computePopoverPosition({ left: 0, top: 0, width: 900, height: 700 }, viewport, popover, 75)
     expect(page).toEqual({ left: 588, top: 468 })
+  })
+
+  it('places horizontal-bar pills on opposite sides, compact pills outside targets, and avoids overlaps across 1280px–1920px', () => {
+    const specById = Object.fromEntries(THEME_ZONES.map(spec => [spec.id, spec]))
+    for (const width of [1280, 1440, 1920]) {
+      const height = width === 1280 ? 800 : width === 1440 ? 900 : 1080
+      const zones = [
+        { spec: specById.topbar, rect: { left: 4, top: 4, width: width - 20, height: 60 } },
+        { spec: specById.topbarText, rect: { left: 16, top: 4, width: 171, height: 58 } },
+        { spec: specById.topbarBorder, rect: { left: width - 416, top: 4, width: 397, height: 58 } },
+        { spec: specById.topbarStatus, rect: { left: Math.round(width / 2) - 30, top: 21, width: 61, height: 20 } },
+        { spec: specById.accent, rect: { left: width - 395, top: 19, width: 60, height: 36 } },
+        { spec: specById.panelBg, rect: { left: 23, top: 88, width: width - 60, height: 48 } },
+        { spec: specById.text, rect: { left: 23, top: 94, width: 51, height: 36 } },
+        { spec: specById.status, rect: { left: 23, top: 153, width: 380, height: 281 } },
+        { spec: specById.primaryBtn, rect: { left: 194, top: 180, width: 90, height: 44 } },
+        { spec: specById.fear, rect: { left: 44, top: 221, width: 93, height: 62 } },
+        { spec: specById.characters, rect: { left: 23, top: 555, width: 333, height: 343 } },
+        { spec: specById.sidebarText, rect: { left: 24, top: 556, width: 331, height: 71 } },
+        { spec: specById.hope, rect: { left: 40, top: 642, width: 299, height: 35 } },
+      ]
+      const pillSizes = Object.fromEntries(zones.map(z => [z.spec.id, { width: 96, height: 22 }]))
+      const barObstacle = { left: Math.round((width - 560) / 2), top: 10, width: 560, height: 46 }
+      const pageObstacle = { left: 14, top: height - 46, width: 120, height: 32 }
+      const offsets = computePillPositions(zones, pillSizes, [barObstacle, pageObstacle], { width, height })
+
+      const boxes = zones.map(z => ({
+        id: z.spec.id,
+        left: z.rect.left + offsets[z.spec.id].left,
+        top: z.rect.top + offsets[z.spec.id].top,
+        width: 96,
+        height: 22,
+        zone: z.rect,
+      }))
+
+      // Zero overlaps between any two pills or obstacles
+      const allBoxes = [...boxes, { id: '__bar__', ...barObstacle }, { id: '__page__', ...pageObstacle }]
+      for (let i = 0; i < allBoxes.length; i++) {
+        for (let j = i + 1; j < allBoxes.length; j++) {
+          const a = allBoxes[i], b = allBoxes[j]
+          const ix = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left))
+          const iy = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top))
+          expect(ix * iy, `${width}px overlap ${a.id} vs ${b.id}`).toBe(0)
+        }
+      }
+
+      // Horizontal bar labels separated left vs right
+      const panelPill = boxes.find(b => b.id === 'panelBg')!
+      const textPill = boxes.find(b => b.id === 'text')!
+      expect(panelPill.left - (textPill.left + textPill.width)).toBeGreaterThan(width / 2)
+
+      const topbarPill = boxes.find(b => b.id === 'topbar')!
+      const topbarTextPill = boxes.find(b => b.id === 'topbarText')!
+      expect(topbarPill.left - (topbarTextPill.left + topbarTextPill.width)).toBeGreaterThan(width / 2)
+
+      // Compact elements never covered inside by their pill
+      for (const compactId of ['primaryBtn', 'fear', 'hope', 'topbarStatus', 'accent']) {
+        const box = boxes.find(b => b.id === compactId)!
+        const ix = Math.max(0, Math.min(box.left + box.width, box.zone.left + box.zone.width) - Math.max(box.left, box.zone.left))
+        const iy = Math.max(0, Math.min(box.top + box.height, box.zone.top + box.zone.height) - Math.max(box.top, box.zone.top))
+        expect(ix * iy, `${width}px compact cover ${compactId}`).toBe(0)
+      }
+    }
   })
 })
