@@ -5,10 +5,10 @@ type Resource = 'hope' | 'armor' | 'stress' | 'hp'
 export interface StatusBar { resource: Resource; side: TokenStatusSide; total: number; filled: number; polygons: string[] }
 export interface TokenStatusGeometry { centerX: number; centerY: number; size: number; labelY: number }
 const COLORS: Record<Resource, { fill: string; empty: string }> = {
-  hp: { fill: '#E6332A', empty: '#FDEEEC' },
-  armor: { fill: '#94A3B8', empty: '#F1F5F9' },
-  stress: { fill: '#E5A000', empty: '#FFF8E6' },
-  hope: { fill: '#004BD6', empty: '#EDF3FD' },
+  hp: { fill: 'var(--red)', empty: 'var(--red-subtle)' },
+  armor: { fill: 'var(--status-armor)', empty: 'var(--status-armor-subtle)' },
+  stress: { fill: 'var(--yellow)', empty: 'var(--yellow-subtle)' },
+  hope: { fill: 'var(--semantic-hope)', empty: 'var(--hope-subtle)' },
 }
 const ORDER: Resource[] = ['hope', 'armor', 'stress', 'hp']
 
@@ -72,6 +72,6 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
 export default function TokenStatusBars(props: { token: MapToken; automation: RoomAutomationSettings; isGm: boolean; characters: CharacterSummary[]; enemyHand: EnemyHandCard[]; geometry?: TokenStatusGeometry }) {
   return <g className="room-map-token-status-bars" pointerEvents="none">
     {tokenStatusBars(props.token, props.automation, props.isGm, props.characters, props.enemyHand, props.geometry).flatMap(bar => bar.polygons.map((points, index) =>
-      <polygon key={`${bar.resource}-${index}`} points={points} fill={index < bar.filled ? COLORS[bar.resource].fill : COLORS[bar.resource].empty} stroke="#111111" strokeWidth="0.015" />))}
+      <polygon key={`${bar.resource}-${index}`} points={points} fill={index < bar.filled ? COLORS[bar.resource].fill : COLORS[bar.resource].empty} stroke="var(--theme-line)" strokeWidth="0.015" />))}
   </g>
 }

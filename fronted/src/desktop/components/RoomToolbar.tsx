@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { buildRoomLink } from '../room-links'
 import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings, type RoomMember } from '@dhgc/shared/desktop'
+import ThemeControl from './ThemeControl'
 
 export default function RoomToolbar({
   roomName,
@@ -93,6 +94,7 @@ export default function RoomToolbar({
       </div>}
     </div>
     <div className="room-toolbar__actions">
+      <ThemeControl />
       {xCardNode}
       {onAutomation && <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>}
       <div className="room-share">

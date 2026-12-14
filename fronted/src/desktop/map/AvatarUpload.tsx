@@ -118,7 +118,7 @@ export default function AvatarUpload({ onConfirm }: { onConfirm: (image: string)
             onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onLostPointerCapture={() => { drag.current = null }}>
             <defs><clipPath id={clipId}>{shape === 'circle' ? <circle cx="50" cy="50" r="50" /> : <rect width="100" height="100" />}</clipPath></defs>
             <g clipPath={`url(#${clipId})`}>
-              <rect width="100" height="100" fill="#ffffff" />
+              <rect width="100" height="100" fill="var(--theme-mapBg)" />
               <image href={source.src} x={(100 - width * crop.zoom) / 2 + crop.x} y={(100 - height * crop.zoom) / 2 + crop.y}
                 width={width * crop.zoom} height={height * crop.zoom} />
             </g>

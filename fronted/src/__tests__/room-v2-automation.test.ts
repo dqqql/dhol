@@ -57,8 +57,8 @@ describe('room automation event projection', () => {
     expect(full).toContain('aria-label="玩家 Token 状态栏预览"')
     expect(full).toContain('aria-label="敌人 Token 状态栏预览"')
     expect(full).toContain('automation-preview-box--enemy')
-    expect(full).toContain('fill="#94A3B8"')
-    expect(full).toContain('fill="#004BD6"')
+    expect(full).toContain('fill="var(--status-armor)"')
+    expect(full).toContain('fill="var(--semantic-hope)"')
   })
   it('preserves mapEnabled and enemyEnabled when switching presets and enforces dependency chain', () => {
     const custom = normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, mapEnabled: false, enemyEnabled: false, enemyTokenStatus: { visibleToPlayers: true } })
