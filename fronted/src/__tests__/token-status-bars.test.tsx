@@ -51,8 +51,8 @@ describe('token status geometry', () => {
     const character = { ...room.characters[0], resources: { hope: 1, hopeMax: 2, hp: [false, true], armor: [false, true], stress: [true, false] } }
     const settings = normalizeRoomAutomation({ enabled: true, playerTokenStatus: { enabled: true } })
     const markup = renderToStaticMarkup(createElement(TokenStatusBars, { token: { ...token, binding: { kind: 'character', characterName: character.name } }, automation: settings, isGm: false, characters: [character], enemyHand: [] }))
-    for (const color of ['#E6332A', '#FDEEEC', '#004BD6', '#EDF3FD', '#E5A000', '#FFF8E6', '#94A3B8', '#F1F5F9']) expect(markup).toContain(`fill="${color}"`)
-    expect(markup).toContain('stroke="#111111"')
+    for (const color of ['--red', '--red-subtle', '--semantic-hope', '--hope-subtle', '--yellow', '--yellow-subtle', '--status-armor', '--status-armor-subtle']) expect(markup).toContain(`fill="var(${color})"`)
+    expect(markup).toContain('stroke="var(--theme-line)"')
   })
   it('hides all bars when mapEnabled is false, and keeps player bars when only enemyEnabled is false', () => {
     const character = { ...room.characters[0] }

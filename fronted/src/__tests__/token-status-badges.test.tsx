@@ -28,11 +28,11 @@ describe('TokenStatusBadges', () => {
     ]
     const svg = renderToStaticMarkup(createElement(TokenStatusBadges, { token, statuses }))
     expect(svg.match(/data-status-badge="/g)).toHaveLength(3)
-    expect(svg).toContain('fill="#E6332A"')
+    expect(svg).toContain('fill="var(--red)"')
     expect(svg).toContain('>脆<')
-    expect(svg).toContain('fill="#E5A000"')
+    expect(svg).toContain('fill="var(--yellow)"')
     expect(svg).toContain('>束<')
-    expect(svg).toContain('fill="#334155"')
+    expect(svg).toContain('fill="var(--slate)"')
     expect(svg).toContain('>隐<')
     expect(svg).toContain('>2<')
     expect(svg).toContain('data-status-overflow="2"')
@@ -45,9 +45,9 @@ describe('TokenStatusBadges', () => {
       status({ id: 's2', statusId: 'custom_secret', label: '诅咒', polarity: 'debuff', visibility: 'gm_only' }),
     ]
     const svg = renderToStaticMarkup(createElement(TokenStatusBadges, { token, statuses }))
-    expect(svg).toContain('fill="#334155"')
+    expect(svg).toContain('fill="var(--slate)"')
     expect(svg).toContain('>印<')
-    expect(svg).toContain('fill="#4A4A45"')
+    expect(svg).toContain('fill="var(--ink-secondary)"')
     expect(svg).toContain('stroke-dasharray="0.045 0.03"')
     expect(svg).toContain('>诅<')
     expect(svg).not.toContain('data-status-overflow')
