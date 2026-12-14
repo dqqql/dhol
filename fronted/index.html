@@ -7,20 +7,18 @@
       try {
         const saved = JSON.parse(localStorage.getItem('dhol:theme:v1') || 'null');
         const colors = {
-          classic: ['#F4F4F0', '#0A0A0A'],
-          parchment: ['#EFE3C8', '#2B1D10'],
-          tactical: ['#E3E8EE', '#14202C'],
-          everforest: ['#EFEBD4', '#26332B'],
-          obsidian: ['#121316', '#E8E6E1'],
-          tokyonight: ['#1A1B26', '#C8D3F5'],
-          gruvbox: ['#1D2021', '#EBDBB2'],
-          rosepine: ['#191724', '#E0DEF4'],
+          classic: ['#F5F4F0', '#0A0A0A'],
+          parchment: ['#F3E7C9', '#2A1A0E'],
+          harbor: ['#E3F0EC', '#0F2A26'],
+          obsidian: ['#111214', '#F2F2EE'],
+          deepsea: ['#0D1628', '#E4F0FF'],
+          tavern: ['#1B1116', '#F5E6D3'],
         };
         const preset = colors[saved?.preset] ? saved.preset : 'classic';
         document.documentElement.dataset.theme = preset;
         document.documentElement.style.backgroundColor = colors[preset][0];
         document.documentElement.style.color = colors[preset][1];
-      } catch { document.documentElement.style.backgroundColor = '#F4F4F0'; }
+      } catch { document.documentElement.style.backgroundColor = '#F5F4F0'; }
     </script>
     <meta name="description" content="匕首港，支持创建、加入、恢复房间与实时同步角色卡。" />
     <title>匕首港</title>

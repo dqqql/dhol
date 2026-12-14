@@ -1,89 +1,206 @@
-import { useEffect, useRef, useState } from 'react'
-import { applyTheme, contrastRatio, customFields, defaultColor, presets, readTheme, saveTheme, type CustomKey, type PresetId, type ThemeSettings } from '../theme'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  applyTheme,
+  cloneThemeSettings,
+  DARK_PRESET_IDS,
+  hasCustomTheme,
+  LIGHT_PRESET_IDS,
+  presets,
+  readTheme,
+  saveTheme,
+  type CustomKey,
+  type PresetId,
+  type ThemeSettings,
+} from '../theme'
+import ThemeEditOverlay from './ThemeEditOverlay'
 import './theme-control.css'
 
 export default function ThemeControl() {
   const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [settings, setSettings] = useState<ThemeSettings>(readTheme)
-  const [message, setMessage] = useState('')
+  const [draft, setDraft] = useState<ThemeSettings | null>(null)
+  const snapshotRef = useRef<ThemeSettings | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
-  const file = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!open) return
     const node = dialog.current
-    node?.showModal()
-    return () => node?.close()
+    if (node && typeof node.showModal === 'function' && !node.open) {
+      node.showModal()
+    }
+    return () => {
+      if (node && typeof node.close === 'function' && node.open) {
+        node.close()
+      }
+    }
   }, [open])
 
-  function update(next: ThemeSettings) {
+  function selectPreset(presetId: PresetId) {
+    const next: ThemeSettings = { preset: presetId, custom: {} }
     setSettings(next)
     saveTheme(next)
-    setMessage('')
   }
 
-  function importJson(fileToRead?: File) {
-    if (!fileToRead) return
-    void fileToRead.text().then(text => {
-      const parsed = JSON.parse(text) as ThemeSettings
-      if (!parsed || !Object.hasOwn(presets, parsed.preset) || !parsed.custom || typeof parsed.custom !== 'object' || Array.isArray(parsed.custom)) throw new Error('无效主题')
-      const custom: ThemeSettings['custom'] = {}
-      for (const field of customFields) {
-        const value = parsed.custom[field.key]
-        if (value !== undefined) {
-          if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) throw new Error('无效颜色')
-          custom[field.key] = value
-        }
-      }
-      update({ preset: parsed.preset, custom })
-      setMessage('主题已导入。')
-    }).catch(() => setMessage('导入失败：请检查 JSON 格式与色值。'))
+  function resetCurrentPreset() {
+    const next: ThemeSettings = { preset: settings.preset, custom: {} }
+    setSettings(next)
+    saveTheme(next)
   }
 
-  function exportJson() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `dhol-theme-${settings.preset}.json`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  function enterEditMode() {
+    const current = readTheme()
+    const snapshot = cloneThemeSettings(current)
+    snapshotRef.current = snapshot
+    setSettings(current)
+    setDraft(cloneThemeSettings(current))
+    setOpen(false)
+    setEditing(true)
   }
 
-  const color = (key: CustomKey) => settings.custom[key] ?? (key === 'topbarStatus' || (key === 'mapHighlight' && settings.preset !== 'tactical') ? settings.custom.accent : undefined) ?? defaultColor(settings.preset, key)
-  const warnings = [
-    ['顶部栏文字', color('topbarText'), color('topbarBg')],
-    ['侧边栏文字', color('sidebarText'), color('sidebarBg')],
-    ['Token 高亮', color('mapHighlight'), color('mapBg')],
-    ['主按钮文字', presets[settings.preset].card, color('buttonBg')],
-    ...(settings.custom.accent ? [['全局强调色', color('accent'), presets[settings.preset].card]] : []),
-  ].filter(([, foreground, background]) => contrastRatio(foreground, background) < 4.5)
+  const handleDraftColorChange = useCallback((key: CustomKey, value: string | undefined) => {
+    setDraft(prev => {
+      if (!prev) return prev
+      const nextCustom = { ...prev.custom }
+      if (value) nextCustom[key] = value
+      else delete nextCustom[key]
+      const next: ThemeSettings = { preset: prev.preset, custom: nextCustom }
+      applyTheme(next)
+      return next
+    })
+  }, [])
 
-  return <>
-    <button type="button" className="button button--ghost theme-entry" onClick={() => { const current = readTheme(); setSettings(current); applyTheme(current); setOpen(true) }}>主题</button>
-    {open && <dialog ref={dialog} className="theme-dialog" aria-labelledby="theme-dialog-title" onCancel={() => setOpen(false)}>
-      <div className="theme-dialog__head"><div><small>APPEARANCE / 本地设置</small><h2 id="theme-dialog-title">界面主题</h2></div><button type="button" onClick={() => setOpen(false)} aria-label="关闭主题设置">✕</button></div>
-      <div className="theme-dialog__body">
-        <p className="theme-dialog__intro">你的配色只保存在本机浏览器，不会同步给房间成员。</p>
-        <fieldset className="theme-presets"><legend>预设（8 套）</legend><div className="theme-presets__grid">
-          {(Object.entries(presets) as [PresetId, typeof presets[PresetId]][]).map(([id, preset]) => <button key={id} type="button" className={settings.preset === id ? 'is-active' : ''} onClick={() => update({ preset: id, custom: {} })} aria-pressed={settings.preset === id}>
-            <span className="theme-preset-swatch" style={{ background: preset.bg, borderColor: preset.line, color: preset.line }}><i style={{ background: preset.panel }} /><i style={{ background: preset.card }} /><i style={{ background: preset.accent }} /><i style={{ background: preset.fear }} /></span>
-            <strong>{preset.name}</strong>
-            <small className="theme-preset-desc">{preset.desc}</small>
-          </button>)}
-        </div></fieldset>
-        {Array.from(new Set(customFields.map(field => field.group))).map(group => <fieldset className="theme-group" key={group}><legend>{group}</legend><div className="theme-group__grid">
-          {customFields.filter(field => field.group === group).map(field => <label key={field.key}><span>{field.label}</span><input type="color" value={color(field.key)} onChange={event => update({ ...settings, custom: { ...settings.custom, [field.key]: event.target.value } })} /><code>{color(field.key).toUpperCase()}</code></label>)}
-        </div></fieldset>)}
-        {warnings.length > 0 && <p className="theme-warning" role="alert">对比度不足（低于 4.5:1）：{warnings.map(([name]) => name).join('、')}。请调整颜色以保证可读性。</p>}
-        {message && <p role="status" className="theme-dialog__message">{message}</p>}
-      </div>
-      <div className="theme-dialog__actions">
-        <button type="button" onClick={() => update({ preset: settings.preset, custom: {} })}>恢复当前预设</button>
-        <button type="button" onClick={() => update({ preset: 'classic', custom: {} })}>恢复经典</button>
-        <input ref={file} type="file" accept="application/json,.json" hidden onChange={event => { importJson(event.target.files?.[0]); event.target.value = '' }} />
-        <button type="button" onClick={() => file.current?.click()}>导入 JSON</button>
-        <button type="button" onClick={exportJson}>导出 JSON</button>
-      </div>
-    </dialog>}
-  </>
+  const handleDraftResetPreset = useCallback(() => {
+    setDraft(prev => {
+      if (!prev) return prev
+      const next: ThemeSettings = { preset: prev.preset, custom: {} }
+      applyTheme(next)
+      return next
+    })
+  }, [])
+
+  const handleCancelEdit = useCallback(() => {
+    const snapshot = snapshotRef.current ?? readTheme()
+    applyTheme(snapshot)
+    setSettings(snapshot)
+    setDraft(null)
+    snapshotRef.current = null
+    setEditing(false)
+  }, [])
+
+  const handleSaveEdit = useCallback(() => {
+    if (draft) {
+      saveTheme(draft)
+      setSettings(draft)
+    }
+    setDraft(null)
+    snapshotRef.current = null
+    setEditing(false)
+  }, [draft])
+
+  const customized = hasCustomTheme(settings)
+
+  function renderPresetCard(id: PresetId) {
+    const preset = presets[id]
+    const active = settings.preset === id
+    return (
+      <button
+        key={id}
+        type="button"
+        className={`theme-card${active ? ' is-active' : ''}`}
+        onClick={() => selectPreset(id)}
+        aria-pressed={active}
+      >
+        <span
+          className="theme-preset-swatch"
+          style={{ background: preset.bg, borderColor: preset.line, color: preset.line }}
+          aria-hidden="true"
+        >
+          <i className="theme-preset-swatch__panel" style={{ background: preset.panel }} />
+          <i className="theme-preset-swatch__card" style={{ background: preset.card }} />
+          <i className="theme-preset-swatch__dot" style={{ background: preset.hope }} />
+          <i className="theme-preset-swatch__dot" style={{ background: preset.fear }} />
+        </span>
+        <span className="theme-card__title">
+          <strong>{preset.name}</strong>
+          <em className="theme-card__tag">{preset.tag}</em>
+        </span>
+        <small className="theme-preset-desc">{preset.desc}</small>
+      </button>
+    )
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="button button--ghost theme-entry"
+        onClick={() => {
+          const current = readTheme()
+          setSettings(current)
+          applyTheme(current)
+          setOpen(true)
+        }}
+      >
+        主题
+      </button>
+
+      {open && (
+        <dialog
+          ref={dialog}
+          className="theme-dialog"
+          aria-labelledby="theme-dialog-title"
+          onCancel={() => setOpen(false)}
+        >
+          <div className="theme-dialog__head">
+            <div>
+              <small>APPEARANCE / 本地主题</small>
+              <h2 id="theme-dialog-title">界面主题</h2>
+            </div>
+            <button type="button" onClick={() => setOpen(false)} aria-label="关闭主题设置">
+              ✕
+            </button>
+          </div>
+
+          <div className="theme-dialog__body">
+            <p className="theme-dialog__intro">配色仅保存在本机浏览器，不会影响其他房间成员。</p>
+
+            <fieldset className="theme-presets">
+              <legend>亮色主题</legend>
+              <div className="theme-presets__grid">{LIGHT_PRESET_IDS.map(renderPresetCard)}</div>
+            </fieldset>
+
+            <fieldset className="theme-presets">
+              <legend>暗色主题</legend>
+              <div className="theme-presets__grid">{DARK_PRESET_IDS.map(renderPresetCard)}</div>
+            </fieldset>
+          </div>
+
+          <div className="theme-dialog__actions">
+            <button type="button" className="theme-dialog__edit-btn" onClick={enterEditMode}>
+              进入编辑模式
+            </button>
+            {customized && (
+              <div className="theme-dialog__custom-meta">
+                <span className="theme-dialog__custom-badge">已自定义</span>
+                <button type="button" className="theme-dialog__reset-btn" onClick={resetCurrentPreset}>
+                  恢复预设
+                </button>
+              </div>
+            )}
+          </div>
+        </dialog>
+      )}
+
+      {editing && draft && (
+        <ThemeEditOverlay
+          draft={draft}
+          onChangeColor={handleDraftColorChange}
+          onResetPreset={handleDraftResetPreset}
+          onCancel={handleCancelEdit}
+          onSave={handleSaveEdit}
+        />
+      )}
+    </>
+  )
 }

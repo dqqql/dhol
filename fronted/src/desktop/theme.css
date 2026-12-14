@@ -32,235 +32,179 @@
   --semantic-hope: #004BD6;
   --semantic-fear: #C5241C;
   --semantic-hp: #C5241C;
-  --semantic-stress: #805900;
-  --semantic-armor: #475569;
+  --semantic-stress: #7A5400;
+  --semantic-armor: #435064;
   --semantic-ally: #136C34;
   --semantic-enemy: #C5241C;
   --hope-subtle: #EDF3FD;
   --fear-subtle: #FDEEEC;
   --status-armor: #94A3B8;
   --status-armor-subtle: #F1F5F9;
-  --admin-bg: #F4F5F1; --admin-line: #CCC; --admin-notice: #FFF0C2;
+  --admin-bg: #F5F4F0; --admin-line: #CCC; --admin-notice: #FFF0C2;
   --badge-on-yellow: #111111;
   --entry-contrast: #FFFFFF; --entry-blade: #111111; --entry-blade-surface: #FAF9F6;
   --entry-d03: #CFDEF8; --entry-d13: #FBD4C7; --entry-d02: #99BAF5; --entry-d12: #FFA690;
-  --entry-d01: #6293EB; --entry-d11: #F57663; --entry-d00: #004BD6; --entry-d10: #E6332A;
+  --entry-d01: #6293EB; --entry-d11: #F57663; --entry-d00: #004BD6; --entry-d10: #C5241C;
 }
 
+/* 亮色 2：羊皮古卷（暖调书卷） */
+:root[data-theme='parchment'] {
+  color-scheme: light;
+  --preset-manual: #573F2B; --token-outline: #352315;
+  --entry-d03: #C2D0DE; --entry-d13: #E6C1B0; --entry-d02: #88A3BF; --entry-d12: #C97D67;
+  --entry-d01: #4B7299; --entry-d11: #B24F3B; --entry-d00: #1F4E79; --entry-d10: #9E2A1C;
+  --entry-contrast: #FAF3E0; --entry-blade: #352315; --entry-blade-surface: #FAF3E0;
+  --badge-on-yellow: #FAF3E0;
+  --map-error: #9E2A1C; --disabled-text: #573F2B;
+  --online: #1E5B3A; --gold-deep: #734B08;
+  --combat-line-soft: #967B5A; --combat-line-mid: #573F2B; --combat-error: #9E2A1C;
+  --map-info-text: #2A1A0E; --map-upload-bg: #E7D4AB; --map-upload-border: #967B5A; --map-upload-text: #573F2B; --map-selected-bg: #9A3D17; --map-range-track: #967B5A; --map-range-node: #FAF3E0;
+  --branch-muted: #573F2B; --guide-warning-text: #734B08; --chip-ink: #FFFFFF; --feedback-meta: #573F2B; --feedback-line: #967B5A; --feedback-neutral: #573F2B; --feedback-done: #1E5B3A; --feedback-rejected: #9E2A1C;
+  --surface-branch: #EEDBB1; --surface-combat-muted: #DAC190; --surface-combat-active: #EED4B5; --surface-map-hover: #EED4B5;
+  --combat-on-strong: #FAF3E0;
+  --surface-canvas-shell: #E7D4AB; --surface-info: #DCE6EE; --surface-alert: #F2D2C4; --surface-ok: #D8E6CD; --surface-cream: #EEDBB1; --surface-pale: #E7D4AB; --surface-feedback: #E7D4AB; --surface-note: #EEDBB1; --surface-card-soft: #FAF3E0;
+  --combat-surface: #FAF3E0; --combat-head: #E7D4AB; --combat-ink: #2A1A0E; --combat-ink-secondary: #573F2B; --combat-border: #352315; --combat-accent: #9A3D17; --combat-accent-hover: #7D2F10; --combat-accent-bright: #9A3D17; --combat-stress: #734B08;
+  --surface-warm: #FAF3E0; --surface-map: #F3E7C9; --surface-muted: #E7D4AB;
+  --ink-strong: #2A1A0E; --ink-tertiary: #573F2B; --slate: #3E4C5E; --neutral: #3E4C5E; --gold-text: #734B08; --ally: #1E5B3A; --on-color: #FAF3E0;
+  --bg: #F3E7C9; --surface: #FAF3E0; --surface-subtle: #E7D4AB; --surface-active: #DAC190;
+  --ink: #2A1A0E; --ink-secondary: #573F2B; --ink-muted: #573F2B;
+  --border: #352315; --border-subtle: #967B5A;
+  --blue: #9A3D17; --blue-subtle: #EED4B5; --red: #9E2A1C; --red-hover: #7F2115;
+  --red-subtle: #F2D2C4; --yellow: #734B08; --yellow-hover: #5E3D06; --yellow-dark: #734B08; --yellow-subtle: #EEDBB1;
+  --theme-mapBg: #F3E7C9; --theme-mapGrid: #967B5A; --theme-mapGridMajor: #352315;
+  --hope-subtle: #DCE6EE; --fear-subtle: #F2D2C4;
+  --status-armor: #3E4C5E; --status-armor-subtle: #E7D4AB;
+  --admin-bg: #F3E7C9; --admin-line: #967B5A; --admin-notice: #EEDBB1;
+  --semantic-hope: #1F4E79; --semantic-fear: #9E2A1C; --semantic-hp: #9E2A1C;
+  --semantic-stress: #734B08; --semantic-armor: #3E4C5E; --semantic-ally: #1E5B3A; --semantic-enemy: #9E2A1C;
+}
+
+/* 亮色 3：海港青图（冷调工坊） */
+:root[data-theme='harbor'] {
+  color-scheme: light;
+  --preset-manual: #33524C; --token-outline: #0F2A26;
+  --entry-d03: #B9DCE4; --entry-d13: #EBC8C2; --entry-d02: #7EBCCE; --entry-d12: #D4857C;
+  --entry-d01: #3E90A8; --entry-d11: #C25148; --entry-d00: #0A5E7A; --entry-d10: #B32E24;
+  --entry-contrast: #F1F8F6; --entry-blade: #0F2A26; --entry-blade-surface: #F1F8F6;
+  --badge-on-yellow: #F1F8F6;
+  --map-error: #B32E24; --disabled-text: #33524C;
+  --online: #146243; --gold-deep: #744D00;
+  --combat-line-soft: #7EA39B; --combat-line-mid: #33524C; --combat-error: #B32E24;
+  --map-info-text: #0F2A26; --map-upload-bg: #CEE2DC; --map-upload-border: #7EA39B; --map-upload-text: #33524C; --map-selected-bg: #0A6266; --map-range-track: #7EA39B; --map-range-node: #F1F8F6;
+  --branch-muted: #33524C; --guide-warning-text: #744D00; --chip-ink: #FFFFFF; --feedback-meta: #33524C; --feedback-line: #7EA39B; --feedback-neutral: #33524C; --feedback-done: #146243; --feedback-rejected: #B32E24;
+  --surface-branch: #E6E3C6; --surface-combat-muted: #B8D2CA; --surface-combat-active: #CBE5E2; --surface-map-hover: #CBE5E2;
+  --combat-on-strong: #F1F8F6;
+  --surface-canvas-shell: #CEE2DC; --surface-info: #D2E9EF; --surface-alert: #F2D7D3; --surface-ok: #CBE8DB; --surface-cream: #E6E3C6; --surface-pale: #D2E9EF; --surface-feedback: #CEE2DC; --surface-note: #E6E3C6; --surface-card-soft: #F1F8F6;
+  --combat-surface: #F1F8F6; --combat-head: #CEE2DC; --combat-ink: #0F2A26; --combat-ink-secondary: #33524C; --combat-border: #0F2A26; --combat-accent: #0A6266; --combat-accent-hover: #074C4F; --combat-accent-bright: #0A6266; --combat-stress: #744D00;
+  --surface-warm: #F1F8F6; --surface-map: #E3F0EC; --surface-muted: #CEE2DC;
+  --ink-strong: #0F2A26; --ink-tertiary: #33524C; --slate: #384C5A; --neutral: #384C5A; --gold-text: #744D00; --ally: #146243; --on-color: #F1F8F6;
+  --bg: #E3F0EC; --surface: #F1F8F6; --surface-subtle: #CEE2DC; --surface-active: #B8D2CA;
+  --ink: #0F2A26; --ink-secondary: #33524C; --ink-muted: #33524C;
+  --border: #0F2A26; --border-subtle: #7EA39B;
+  --blue: #0A6266; --blue-subtle: #CBE5E2; --red: #B32E24; --red-hover: #8F241C;
+  --red-subtle: #F2D7D3; --yellow: #744D00; --yellow-hover: #5C3D00; --yellow-dark: #744D00; --yellow-subtle: #E6E3C6;
+  --theme-mapBg: #E3F0EC; --theme-mapGrid: #7EA39B; --theme-mapGridMajor: #0F2A26;
+  --hope-subtle: #D2E9EF; --fear-subtle: #F2D7D3;
+  --status-armor: #384C5A; --status-armor-subtle: #CEE2DC;
+  --admin-bg: #E3F0EC; --admin-line: #7EA39B; --admin-notice: #E6E3C6;
+  --semantic-hope: #0A5E7A; --semantic-fear: #B32E24; --semantic-hp: #B32E24;
+  --semantic-stress: #744D00; --semantic-armor: #384C5A; --semantic-ally: #146243; --semantic-enemy: #B32E24;
+}
+
+/* 暗色 1：黑曜夜港（中性纯黑高对比） */
 :root[data-theme='obsidian'] {
   color-scheme: dark;
-  --preset-manual: #9A9DA5; --token-outline: #9A9DA5;
-  --entry-d03: #31435A; --entry-d13: #533330; --entry-d02: #496B9C; --entry-d12: #A75951;
-  --entry-d01: #7199D3; --entry-d11: #D16B60; --entry-d00: #8AB4FF; --entry-d10: #FF857B;
-  --entry-contrast: #E8E6E1; --entry-blade: #E8E6E1; --entry-blade-surface: #23262C;
-  --badge-on-yellow: #121316;
-  --map-error: #FF857B; --disabled-text: #9A9DA5;
-  --online: #8AD7A7; --gold-deep: #E8BD69;
-  --combat-line-soft: #3A3E46; --combat-line-mid: #9A9DA5; --combat-error: #FF857B;
-  --map-info-text: #E8E6E1; --map-upload-bg: #1B1D22; --map-upload-border: #9A9DA5; --map-upload-text: #E8E6E1; --map-selected-bg: #E0B04A; --map-range-track: #3A3E46; --map-range-node: #23262C;
-  --branch-muted: #9A9DA5; --guide-warning-text: #E8BD69; --chip-ink: #FFFFFF; --feedback-meta: #9A9DA5; --feedback-line: #3A3E46; --feedback-neutral: #9A9DA5; --feedback-done: #8AD7A7; --feedback-rejected: #FF857B;
-  --surface-branch: #3B3328; --surface-combat-muted: #3A3E46; --surface-combat-active: #343025; --surface-map-hover: #263246;
-  --combat-on-strong: #E8E6E1;
-  --surface-canvas-shell: #1B1D22; --surface-info: #263246; --surface-alert: #422927; --surface-ok: #20382D; --surface-cream: #3B3328; --surface-pale: #263246; --surface-feedback: #1B1D22; --surface-note: #3B3328; --surface-card-soft: #23262C;
-  --combat-surface: #23262C; --combat-head: #1B1D22; --combat-ink: #E8E6E1; --combat-ink-secondary: #9A9DA5; --combat-border: #3A3E46; --combat-accent: #E0B04A; --combat-accent-hover: #E8BD69; --combat-accent-bright: #E8BD69; --combat-stress: #E8BD69;
-  --surface-warm: #23262C; --surface-map: #121316; --surface-muted: #1B1D22;
-  --ink-strong: #E8E6E1; --ink-tertiary: #9A9DA5; --slate: #B4C7DE; --neutral: #B4C7DE; --gold-text: #E8BD69; --ally: #8AD7A7; --on-color: #121316;
-  --bg: #121316; --surface: #23262C; --surface-subtle: #1B1D22; --surface-active: #3A3E46;
-  --ink: #E8E6E1; --ink-secondary: #9A9DA5; --ink-muted: #9A9DA5;
-  --border: #3A3E46; --border-subtle: #3A3E46;
-  --blue: #E0B04A; --blue-subtle: #343025; --red: #FF857B; --red-hover: #FF6B5E;
-  --red-subtle: #422927; --yellow: #E8BD69; --yellow-hover: #D6A84E; --yellow-dark: #E8BD69; --yellow-subtle: #3B3328;
-  --theme-mapBg: #121316; --theme-mapGrid: #3A3E46; --theme-mapGridMajor: #5B606A;
-  --hope-subtle: #233247; --fear-subtle: #422927;
-  --status-armor: #B4C7DE; --status-armor-subtle: #343E49;
-  --admin-bg: #121316; --admin-line: #3A3E46; --admin-notice: #3B3328;
-  --semantic-hope: #8AB4FF; --semantic-fear: #FF857B; --semantic-hp: #FF857B;
-  --semantic-stress: #E8BD69; --semantic-armor: #B4C7DE; --semantic-ally: #8AD7A7; --semantic-enemy: #FF857B;
+  --preset-manual: #A3A8B3; --token-outline: #A3A8B3;
+  --entry-d03: #24375C; --entry-d13: #572624; --entry-d02: #3960A8; --entry-d12: #A63F3A;
+  --entry-d01: #5282E0; --entry-d11: #D95750; --entry-d00: #6BA0FF; --entry-d10: #FF756B;
+  --entry-contrast: #F2F2EE; --entry-blade: #F2F2EE; --entry-blade-surface: #24272D;
+  --badge-on-yellow: #111214;
+  --map-error: #FF756B; --disabled-text: #A3A8B3;
+  --online: #6FE09B; --gold-deep: #F2BF5E;
+  --combat-line-soft: #383C45; --combat-line-mid: #A3A8B3; --combat-error: #FF756B;
+  --map-info-text: #F2F2EE; --map-upload-bg: #1A1C20; --map-upload-border: #4A4F5A; --map-upload-text: #F2F2EE; --map-selected-bg: #6BA0FF; --map-range-track: #4A4F5A; --map-range-node: #24272D;
+  --branch-muted: #A3A8B3; --guide-warning-text: #F2BF5E; --chip-ink: #FFFFFF; --feedback-meta: #A3A8B3; --feedback-line: #383C45; --feedback-neutral: #A3A8B3; --feedback-done: #6FE09B; --feedback-rejected: #FF756B;
+  --surface-branch: #3A3122; --surface-combat-muted: #32363F; --surface-combat-active: #20314F; --surface-map-hover: #20314F;
+  --combat-on-strong: #F2F2EE;
+  --surface-canvas-shell: #1A1C20; --surface-info: #1E2E4A; --surface-alert: #422221; --surface-ok: #1B3829; --surface-cream: #3A3122; --surface-pale: #1E2E4A; --surface-feedback: #1A1C20; --surface-note: #3A3122; --surface-card-soft: #24272D;
+  --combat-surface: #24272D; --combat-head: #1A1C20; --combat-ink: #F2F2EE; --combat-ink-secondary: #A3A8B3; --combat-border: #4A4F5A; --combat-accent: #6BA0FF; --combat-accent-hover: #8BB6FF; --combat-accent-bright: #6BA0FF; --combat-stress: #F2BF5E;
+  --surface-warm: #24272D; --surface-map: #111214; --surface-muted: #1A1C20;
+  --ink-strong: #F2F2EE; --ink-tertiary: #A3A8B3; --slate: #B5C4D8; --neutral: #B5C4D8; --gold-text: #F2BF5E; --ally: #6FE09B; --on-color: #111214;
+  --bg: #111214; --surface: #24272D; --surface-subtle: #1A1C20; --surface-active: #32363F;
+  --ink: #F2F2EE; --ink-secondary: #A3A8B3; --ink-muted: #A3A8B3;
+  --border: #4A4F5A; --border-subtle: #32363F;
+  --blue: #6BA0FF; --blue-subtle: #1E2E4A; --red: #FF756B; --red-hover: #FF554A;
+  --red-subtle: #422221; --yellow: #F2BF5E; --yellow-hover: #DFAB47; --yellow-dark: #F2BF5E; --yellow-subtle: #3A3122;
+  --theme-mapBg: #111214; --theme-mapGrid: #32363F; --theme-mapGridMajor: #565C68;
+  --hope-subtle: #1E2E4A; --fear-subtle: #422221;
+  --status-armor: #B5C4D8; --status-armor-subtle: #2D333D;
+  --admin-bg: #111214; --admin-line: #32363F; --admin-notice: #3A3122;
+  --semantic-hope: #6BA0FF; --semantic-fear: #FF756B; --semantic-hp: #FF756B;
+  --semantic-stress: #F2BF5E; --semantic-armor: #B5C4D8; --semantic-ally: #6FE09B; --semantic-enemy: #FF756B;
 }
 
-:root[data-theme='parchment'] {
-  --preset-manual: #5A4635; --token-outline: #3B2A1A;
-  --entry-d03: #B5C5D7; --entry-d13: #DFC1AF; --entry-d02: #8399BA; --entry-d12: #C48270;
-  --entry-d01: #4A6590; --entry-d11: #A65C47; --entry-d00: #244D89; --entry-d10: #963322;
-  --entry-contrast: #F6ECD5; --entry-blade: #3B2A1A; --entry-blade-surface: #F6ECD5;
-  --badge-on-yellow: #F6ECD5;
-  --map-error: #963322; --disabled-text: #5A4635;
-  --online: #235436; --gold-deep: #76520B;
-  --combat-line-soft: #8F795D; --combat-line-mid: #5A4635; --combat-error: #963322;
-  --map-info-text: #2B1D10; --map-upload-bg: #E6D6B2; --map-upload-border: #8F795D; --map-upload-text: #5A4635; --map-selected-bg: #8C3B1E; --map-range-track: #8F795D; --map-range-node: #F6ECD5;
-  --branch-muted: #5A4635; --guide-warning-text: #76520B; --chip-ink: #FFFFFF; --feedback-meta: #5A4635; --feedback-line: #8F795D; --feedback-neutral: #5A4635; --feedback-done: #235436; --feedback-rejected: #963322;
-  --surface-branch: #EAD9B2; --surface-combat-muted: #D8C49E; --surface-combat-active: #EAD4B7; --surface-map-hover: #EAD4B7;
-  --combat-on-strong: #F6ECD5;
-  --surface-canvas-shell: #E6D6B2; --surface-info: #EAD4B7; --surface-alert: #EED1BE; --surface-ok: #D7E4C7; --surface-cream: #EAD9B2; --surface-pale: #E6D6B2; --surface-feedback: #E6D6B2; --surface-note: #EAD9B2; --surface-card-soft: #F6ECD5;
-  --combat-surface: #F6ECD5; --combat-head: #E6D6B2; --combat-ink: #2B1D10; --combat-ink-secondary: #5A4635; --combat-border: #3B2A1A; --combat-accent: #8C3B1E; --combat-accent-hover: #963322; --combat-accent-bright: #8C3B1E; --combat-stress: #76520B;
-  --surface-warm: #F6ECD5; --surface-map: #EFE3C8; --surface-muted: #E6D6B2;
-  --ink-strong: #2B1D10; --ink-tertiary: #5A4635; --slate: #435064; --neutral: #435064; --gold-text: #76520B; --ally: #235436; --on-color: #F6ECD5;
-  --bg: #EFE3C8; --surface: #F6ECD5; --surface-subtle: #E6D6B2; --surface-active: #D8C49E;
-  --ink: #2B1D10; --ink-secondary: #5A4635; --ink-muted: #5A4635;
-  --border: #3B2A1A; --border-subtle: #8F795D;
-  --blue: #8C3B1E; --blue-subtle: #EAD4B7; --red: #963322; --red-hover: #7D281B;
-  --red-subtle: #EED1BE; --yellow: #76520B; --yellow-hover: #634609; --yellow-dark: #76520B; --yellow-subtle: #EAD9B2;
-  --theme-mapBg: #EFE3C8; --theme-mapGrid: #8F795D; --theme-mapGridMajor: #3B2A1A;
-  --hope-subtle: #DCE4EA; --fear-subtle: #EED1BE;
-  --status-armor: #435064; --status-armor-subtle: #E6D6B2;
-  --admin-bg: #EFE3C8; --admin-line: #8F795D; --admin-notice: #EAD9B2;
-  --semantic-hope: #244D89; --semantic-fear: #963322; --semantic-hp: #963322;
-  --semantic-stress: #76520B; --semantic-armor: #435064; --semantic-ally: #235436; --semantic-enemy: #963322;
-}
-
-:root[data-theme='tactical'] {
-  --preset-manual: #475569; --token-outline: #1F2A37;
-  --entry-d03: #C3D5EC; --entry-d13: #EBD0CA; --entry-d02: #91AED1; --entry-d12: #CB8D82;
-  --entry-d01: #527BAF; --entry-d11: #B56B65; --entry-d00: #1756AE; --entry-d10: #A32E2E;
-  --entry-contrast: #F1F4F8; --entry-blade: #1F2A37; --entry-blade-surface: #F1F4F8;
-  --badge-on-yellow: #F1F4F8;
-  --map-error: #A32E2E; --disabled-text: #475569;
-  --online: #235436; --gold-deep: #76520B;
-  --combat-line-soft: #8C9BAB; --combat-line-mid: #475569; --combat-error: #A32E2E;
-  --map-info-text: #14202C; --map-upload-bg: #D3DBE4; --map-upload-border: #8C9BAB; --map-upload-text: #475569; --map-selected-bg: #1756AE; --map-range-track: #8C9BAB; --map-range-node: #F1F4F8;
-  --branch-muted: #475569; --guide-warning-text: #76520B; --chip-ink: #FFFFFF; --feedback-meta: #475569; --feedback-line: #8C9BAB; --feedback-neutral: #475569; --feedback-done: #235436; --feedback-rejected: #A32E2E;
-  --surface-branch: #ECE4CB; --surface-combat-muted: #BECAD6; --surface-combat-active: #DCE8F8; --surface-map-hover: #DCE8F8;
-  --combat-on-strong: #F1F4F8;
-  --surface-canvas-shell: #D3DBE4; --surface-info: #DCE8F8; --surface-alert: #F4DDDD; --surface-ok: #D8EBDD; --surface-cream: #ECE4CB; --surface-pale: #DCE8F8; --surface-feedback: #D3DBE4; --surface-note: #ECE4CB; --surface-card-soft: #F1F4F8;
-  --combat-surface: #F1F4F8; --combat-head: #D3DBE4; --combat-ink: #14202C; --combat-ink-secondary: #475569; --combat-border: #1F2A37; --combat-accent: #1756AE; --combat-accent-hover: #1F6FEB; --combat-accent-bright: #1F6FEB; --combat-stress: #76520B;
-  --theme-accent: #1F6FEB;
-  --theme-mapHighlight: #1756AE;
-  --surface-warm: #F1F4F8; --surface-map: #E3E8EE; --surface-muted: #D3DBE4;
-  --ink-strong: #14202C; --ink-tertiary: #475569; --slate: #435064; --neutral: #435064; --gold-text: #76520B; --ally: #235436; --on-color: #F1F4F8;
-  --bg: #E3E8EE; --surface: #F1F4F8; --surface-subtle: #D3DBE4; --surface-active: #BECAD6;
-  --ink: #14202C; --ink-secondary: #475569; --ink-muted: #475569;
-  --border: #1F2A37; --border-subtle: #8C9BAB;
-  --blue: #1756AE; --blue-subtle: #DCE8F8; --red: #A32E2E; --red-hover: #842626;
-  --red-subtle: #F4DDDD; --yellow: #76520B; --yellow-hover: #634609; --yellow-dark: #76520B; --yellow-subtle: #ECE4CB;
-  --theme-mapBg: #E3E8EE; --theme-mapGrid: #8C9BAB; --theme-mapGridMajor: #1F2A37;
-  --hope-subtle: #DCE8F8; --fear-subtle: #F4DDDD;
-  --status-armor: #435064; --status-armor-subtle: #D3DBE4;
-  --admin-bg: #E3E8EE; --admin-line: #8C9BAB; --admin-notice: #ECE4CB;
-  --semantic-hope: #1756AE; --semantic-fear: #A32E2E; --semantic-hp: #A32E2E;
-  --semantic-stress: #76520B; --semantic-armor: #435064; --semantic-ally: #235436; --semantic-enemy: #A32E2E;
-}
-
-:root[data-theme='everforest'] {
-  --preset-manual: #4B5B51; --token-outline: #3A4B40;
-  --entry-d03: #C2D9E0; --entry-d13: #EAC9C0; --entry-d02: #8FB7C7; --entry-d12: #D48D80;
-  --entry-d01: #4F84A3; --entry-d11: #C25B50; --entry-d00: #1F5F8B; --entry-d10: #B5332E;
-  --entry-contrast: #FAF5E4; --entry-blade: #3A4B40; --entry-blade-surface: #FAF5E4;
-  --badge-on-yellow: #FAF5E4;
-  --map-error: #B5332E; --disabled-text: #4B5B51;
-  --online: #23684E; --gold-deep: #7A5400;
-  --combat-line-soft: #96A192; --combat-line-mid: #4B5B51; --combat-error: #B5332E;
-  --map-info-text: #26332B; --map-upload-bg: #E6E2CC; --map-upload-border: #96A192; --map-upload-text: #4B5B51; --map-selected-bg: #23684E; --map-range-track: #96A192; --map-range-node: #FAF5E4;
-  --branch-muted: #4B5B51; --guide-warning-text: #7A5400; --chip-ink: #FFFFFF; --feedback-meta: #4B5B51; --feedback-line: #96A192; --feedback-neutral: #4B5B51; --feedback-done: #23684E; --feedback-rejected: #B5332E;
-  --surface-branch: #EFE4BE; --surface-combat-muted: #D8D4BC; --surface-combat-active: #DCEAE0; --surface-map-hover: #DCEAE0;
-  --combat-on-strong: #FAF5E4;
-  --surface-canvas-shell: #E6E2CC; --surface-info: #DDEAF0; --surface-alert: #F3DFDA; --surface-ok: #DCEAE0; --surface-cream: #EFE4BE; --surface-pale: #E6E2CC; --surface-feedback: #E6E2CC; --surface-note: #EFE4BE; --surface-card-soft: #FAF5E4;
-  --combat-surface: #FAF5E4; --combat-head: #E6E2CC; --combat-ink: #26332B; --combat-ink-secondary: #4B5B51; --combat-border: #3A4B40; --combat-accent: #23684E; --combat-accent-hover: #1B523D; --combat-accent-bright: #23684E; --combat-stress: #7A5400;
-  --surface-warm: #FAF5E4; --surface-map: #EFEBD4; --surface-muted: #E6E2CC;
-  --ink-strong: #26332B; --ink-tertiary: #4B5B51; --slate: #42525E; --neutral: #42525E; --gold-text: #7A5400; --ally: #23684E; --on-color: #FAF5E4;
-  --bg: #EFEBD4; --surface: #FAF5E4; --surface-subtle: #E6E2CC; --surface-active: #D8D4BC;
-  --ink: #26332B; --ink-secondary: #4B5B51; --ink-muted: #4B5B51;
-  --border: #3A4B40; --border-subtle: #96A192;
-  --blue: #23684E; --blue-subtle: #DCEAE0; --red: #B5332E; --red-hover: #962824;
-  --red-subtle: #F3DFDA; --yellow: #7A5400; --yellow-hover: #634400; --yellow-dark: #7A5400; --yellow-subtle: #EFE4BE;
-  --theme-mapBg: #EFEBD4; --theme-mapGrid: #96A192; --theme-mapGridMajor: #3A4B40;
-  --hope-subtle: #DDEAF0; --fear-subtle: #F3DFDA;
-  --status-armor: #42525E; --status-armor-subtle: #E4E6DC;
-  --admin-bg: #EFEBD4; --admin-line: #96A192; --admin-notice: #EFE4BE;
-  --semantic-hope: #1F5F8B; --semantic-fear: #B5332E; --semantic-hp: #B5332E;
-  --semantic-stress: #7A5400; --semantic-armor: #42525E; --semantic-ally: #23684E; --semantic-enemy: #B5332E;
-}
-
-:root[data-theme='tokyonight'] {
+/* 暗色 2：深海蓝调（冷调深靛蓝夜海） */
+:root[data-theme='deepsea'] {
   color-scheme: dark;
-  --preset-manual: #9AA5CE; --token-outline: #9AA5CE;
-  --entry-d03: #283A5E; --entry-d13: #562A3E; --entry-d02: #3F639C; --entry-d12: #A04664;
-  --entry-d01: #5E98D4; --entry-d11: #D4607B; --entry-d00: #7DCFFF; --entry-d10: #FF7A93;
-  --entry-contrast: #C8D3F5; --entry-blade: #C8D3F5; --entry-blade-surface: #24283B;
-  --badge-on-yellow: #1A1B26;
-  --map-error: #FF7A93; --disabled-text: #9AA5CE;
-  --online: #9ECE6A; --gold-deep: #E0AF68;
-  --combat-line-soft: #3B4261; --combat-line-mid: #9AA5CE; --combat-error: #FF7A93;
-  --map-info-text: #C8D3F5; --map-upload-bg: #1F2335; --map-upload-border: #565F89; --map-upload-text: #C8D3F5; --map-selected-bg: #7AA2F7; --map-range-track: #565F89; --map-range-node: #24283B;
-  --branch-muted: #9AA5CE; --guide-warning-text: #E0AF68; --chip-ink: #FFFFFF; --feedback-meta: #9AA5CE; --feedback-line: #3B4261; --feedback-neutral: #9AA5CE; --feedback-done: #9ECE6A; --feedback-rejected: #FF7A93;
-  --surface-branch: #3B3529; --surface-combat-muted: #343B58; --surface-combat-active: #283457; --surface-map-hover: #283457;
-  --combat-on-strong: #C8D3F5;
-  --surface-canvas-shell: #1F2335; --surface-info: #283457; --surface-alert: #442636; --surface-ok: #243832; --surface-cream: #3B3529; --surface-pale: #283457; --surface-feedback: #1F2335; --surface-note: #3B3529; --surface-card-soft: #24283B;
-  --combat-surface: #24283B; --combat-head: #1F2335; --combat-ink: #C8D3F5; --combat-ink-secondary: #9AA5CE; --combat-border: #565F89; --combat-accent: #7AA2F7; --combat-accent-hover: #7DCFFF; --combat-accent-bright: #7DCFFF; --combat-stress: #E0AF68;
-  --surface-warm: #24283B; --surface-map: #1A1B26; --surface-muted: #1F2335;
-  --ink-strong: #C8D3F5; --ink-tertiary: #9AA5CE; --slate: #A9B8E8; --neutral: #A9B8E8; --gold-text: #E0AF68; --ally: #9ECE6A; --on-color: #1A1B26;
-  --bg: #1A1B26; --surface: #24283B; --surface-subtle: #1F2335; --surface-active: #343B58;
-  --ink: #C8D3F5; --ink-secondary: #9AA5CE; --ink-muted: #9AA5CE;
-  --border: #565F89; --border-subtle: #3B4261;
-  --blue: #7AA2F7; --blue-subtle: #283457; --red: #FF7A93; --red-hover: #F7768E;
-  --red-subtle: #442636; --yellow: #E0AF68; --yellow-hover: #CFA05A; --yellow-dark: #E0AF68; --yellow-subtle: #3B3529;
-  --theme-mapBg: #1A1B26; --theme-mapGrid: #3B4261; --theme-mapGridMajor: #565F89;
-  --hope-subtle: #20364A; --fear-subtle: #442636;
-  --status-armor: #A9B8E8; --status-armor-subtle: #2F354D;
-  --admin-bg: #1A1B26; --admin-line: #3B4261; --admin-notice: #3B3529;
-  --semantic-hope: #7DCFFF; --semantic-fear: #FF7A93; --semantic-hp: #FF7A93;
-  --semantic-stress: #E0AF68; --semantic-armor: #A9B8E8; --semantic-ally: #9ECE6A; --semantic-enemy: #FF7A93;
+  --preset-manual: #9DB7DB; --token-outline: #9DB7DB;
+  --entry-d03: #1B3B5E; --entry-d13: #522038; --entry-d02: #26658F; --entry-d12: #9C3757;
+  --entry-d01: #3C9AC4; --entry-d11: #D45274; --entry-d00: #56CCF8; --entry-d10: #FF7892;
+  --entry-contrast: #E4F0FF; --entry-blade: #E4F0FF; --entry-blade-surface: #1D2E4F;
+  --badge-on-yellow: #0D1628;
+  --map-error: #FF7892; --disabled-text: #9DB7DB;
+  --online: #6EE2A8; --gold-deep: #F5C469;
+  --combat-line-soft: #2E446E; --combat-line-mid: #9DB7DB; --combat-error: #FF7892;
+  --map-info-text: #E4F0FF; --map-upload-bg: #14213A; --map-upload-border: #476294; --map-upload-text: #E4F0FF; --map-selected-bg: #56CCF8; --map-range-track: #476294; --map-range-node: #1D2E4F;
+  --branch-muted: #9DB7DB; --guide-warning-text: #F5C469; --chip-ink: #FFFFFF; --feedback-meta: #9DB7DB; --feedback-line: #2E446E; --feedback-neutral: #9DB7DB; --feedback-done: #6EE2A8; --feedback-rejected: #FF7892;
+  --surface-branch: #34342D; --surface-combat-muted: #283C63; --surface-combat-active: #1A3A5C; --surface-map-hover: #1A3A5C;
+  --combat-on-strong: #E4F0FF;
+  --surface-canvas-shell: #14213A; --surface-info: #163654; --surface-alert: #421E33; --surface-ok: #163B3A; --surface-cream: #34342D; --surface-pale: #163654; --surface-feedback: #14213A; --surface-note: #34342D; --surface-card-soft: #1D2E4F;
+  --combat-surface: #1D2E4F; --combat-head: #14213A; --combat-ink: #E4F0FF; --combat-ink-secondary: #9DB7DB; --combat-border: #476294; --combat-accent: #56CCF8; --combat-accent-hover: #82DBFA; --combat-accent-bright: #56CCF8; --combat-stress: #F5C469;
+  --surface-warm: #1D2E4F; --surface-map: #0D1628; --surface-muted: #14213A;
+  --ink-strong: #E4F0FF; --ink-tertiary: #9DB7DB; --slate: #B5C9E8; --neutral: #B5C9E8; --gold-text: #F5C469; --ally: #6EE2A8; --on-color: #0D1628;
+  --bg: #0D1628; --surface: #1D2E4F; --surface-subtle: #14213A; --surface-active: #283C63;
+  --ink: #E4F0FF; --ink-secondary: #9DB7DB; --ink-muted: #9DB7DB;
+  --border: #476294; --border-subtle: #2B3F68;
+  --blue: #56CCF8; --blue-subtle: #163654; --red: #FF7892; --red-hover: #F43F5E;
+  --red-subtle: #421E33; --yellow: #F5C469; --yellow-hover: #E0AE52; --yellow-dark: #F5C469; --yellow-subtle: #34342D;
+  --theme-mapBg: #0D1628; --theme-mapGrid: #2B3F68; --theme-mapGridMajor: #476294;
+  --hope-subtle: #163654; --fear-subtle: #421E33;
+  --status-armor: #B5C9E8; --status-armor-subtle: #25385C;
+  --admin-bg: #0D1628; --admin-line: #2B3F68; --admin-notice: #34342D;
+  --semantic-hope: #56CCF8; --semantic-fear: #FF7892; --semantic-hp: #FF7892;
+  --semantic-stress: #F5C469; --semantic-armor: #B5C9E8; --semantic-ally: #6EE2A8; --semantic-enemy: #FF7892;
 }
 
-:root[data-theme='gruvbox'] {
+/* 暗色 3：绯夜酒馆（暖调暗酒红黑） */
+:root[data-theme='tavern'] {
   color-scheme: dark;
-  --preset-manual: #BDAE93; --token-outline: #BDAE93;
-  --entry-d03: #2E423F; --entry-d13: #5A2E29; --entry-d02: #4A726A; --entry-d12: #A64D40;
-  --entry-d01: #68998F; --entry-d11: #D4604E; --entry-d00: #83C0B3; --entry-d10: #FB715C;
-  --entry-contrast: #EBDBB2; --entry-blade: #EBDBB2; --entry-blade-surface: #32302F;
-  --badge-on-yellow: #1D2021;
-  --map-error: #FB715C; --disabled-text: #BDAE93;
-  --online: #B8BB26; --gold-deep: #FABD2F;
-  --combat-line-soft: #504945; --combat-line-mid: #BDAE93; --combat-error: #FB715C;
-  --map-info-text: #EBDBB2; --map-upload-bg: #282828; --map-upload-border: #665C54; --map-upload-text: #EBDBB2; --map-selected-bg: #FABD2F; --map-range-track: #665C54; --map-range-node: #32302F;
-  --branch-muted: #BDAE93; --guide-warning-text: #FABD2F; --chip-ink: #FFFFFF; --feedback-meta: #BDAE93; --feedback-line: #504945; --feedback-neutral: #BDAE93; --feedback-done: #B8BB26; --feedback-rejected: #FB715C;
-  --surface-branch: #453A22; --surface-combat-muted: #504945; --surface-combat-active: #453A22; --surface-map-hover: #283A37;
-  --combat-on-strong: #EBDBB2;
-  --surface-canvas-shell: #282828; --surface-info: #283A37; --surface-alert: #4B2824; --surface-ok: #333A22; --surface-cream: #453A22; --surface-pale: #283A37; --surface-feedback: #282828; --surface-note: #453A22; --surface-card-soft: #32302F;
-  --combat-surface: #32302F; --combat-head: #282828; --combat-ink: #EBDBB2; --combat-ink-secondary: #BDAE93; --combat-border: #665C54; --combat-accent: #FABD2F; --combat-accent-hover: #FE8019; --combat-accent-bright: #FABD2F; --combat-stress: #FABD2F;
-  --surface-warm: #32302F; --surface-map: #1D2021; --surface-muted: #282828;
-  --ink-strong: #EBDBB2; --ink-tertiary: #BDAE93; --slate: #C2B8A3; --neutral: #C2B8A3; --gold-text: #FABD2F; --ally: #B8BB26; --on-color: #1D2021;
-  --bg: #1D2021; --surface: #32302F; --surface-subtle: #282828; --surface-active: #504945;
-  --ink: #EBDBB2; --ink-secondary: #BDAE93; --ink-muted: #BDAE93;
-  --border: #665C54; --border-subtle: #504945;
-  --blue: #FABD2F; --blue-subtle: #453A22; --red: #FB715C; --red-hover: #FB4934;
-  --red-subtle: #4B2824; --yellow: #FABD2F; --yellow-hover: #E5AB24; --yellow-dark: #FABD2F; --yellow-subtle: #453A22;
-  --theme-mapBg: #1D2021; --theme-mapGrid: #504945; --theme-mapGridMajor: #665C54;
-  --hope-subtle: #283A37; --fear-subtle: #4B2824;
-  --status-armor: #C2B8A3; --status-armor-subtle: #3C3836;
-  --admin-bg: #1D2021; --admin-line: #504945; --admin-notice: #453A22;
-  --semantic-hope: #83C0B3; --semantic-fear: #FB715C; --semantic-hp: #FB715C;
-  --semantic-stress: #FABD2F; --semantic-armor: #C2B8A3; --semantic-ally: #B8BB26; --semantic-enemy: #FB715C;
-}
-
-:root[data-theme='rosepine'] {
-  color-scheme: dark;
-  --preset-manual: #A6A2C0; --token-outline: #A6A2C0;
-  --entry-d03: #2B4550; --entry-d13: #572B42; --entry-d02: #4A7A87; --entry-d12: #9E496C;
-  --entry-d01: #72A7B3; --entry-d11: #CC6385; --entry-d00: #9CCFD8; --entry-d10: #F27C9E;
-  --entry-contrast: #E0DEF4; --entry-blade: #E0DEF4; --entry-blade-surface: #26233A;
-  --badge-on-yellow: #191724;
-  --map-error: #F27C9E; --disabled-text: #A6A2C0;
-  --online: #88C9A1; --gold-deep: #F6C177;
-  --combat-line-soft: #403D52; --combat-line-mid: #A6A2C0; --combat-error: #F27C9E;
-  --map-info-text: #E0DEF4; --map-upload-bg: #1F1D2E; --map-upload-border: #524F67; --map-upload-text: #E0DEF4; --map-selected-bg: #C4A7E7; --map-range-track: #524F67; --map-range-node: #26233A;
-  --branch-muted: #A6A2C0; --guide-warning-text: #F6C177; --chip-ink: #FFFFFF; --feedback-meta: #A6A2C0; --feedback-line: #403D52; --feedback-neutral: #A6A2C0; --feedback-done: #88C9A1; --feedback-rejected: #F27C9E;
-  --surface-branch: #423629; --surface-combat-muted: #403D52; --surface-combat-active: #352D4B; --surface-map-hover: #243942;
-  --combat-on-strong: #E0DEF4;
-  --surface-canvas-shell: #1F1D2E; --surface-info: #243942; --surface-alert: #482738; --surface-ok: #223A34; --surface-cream: #423629; --surface-pale: #352D4B; --surface-feedback: #1F1D2E; --surface-note: #423629; --surface-card-soft: #26233A;
-  --combat-surface: #26233A; --combat-head: #1F1D2E; --combat-ink: #E0DEF4; --combat-ink-secondary: #A6A2C0; --combat-border: #524F67; --combat-accent: #C4A7E7; --combat-accent-hover: #EBBCBA; --combat-accent-bright: #C4A7E7; --combat-stress: #F6C177;
-  --surface-warm: #26233A; --surface-map: #191724; --surface-muted: #1F1D2E;
-  --ink-strong: #E0DEF4; --ink-tertiary: #A6A2C0; --slate: #B8B4D4; --neutral: #B8B4D4; --gold-text: #F6C177; --ally: #88C9A1; --on-color: #191724;
-  --bg: #191724; --surface: #26233A; --surface-subtle: #1F1D2E; --surface-active: #403D52;
-  --ink: #E0DEF4; --ink-secondary: #A6A2C0; --ink-muted: #A6A2C0;
-  --border: #524F67; --border-subtle: #403D52;
-  --blue: #C4A7E7; --blue-subtle: #352D4B; --red: #F27C9E; --red-hover: #EB6F92;
-  --red-subtle: #482738; --yellow: #F6C177; --yellow-hover: #E5AE63; --yellow-dark: #F6C177; --yellow-subtle: #423629;
-  --theme-mapBg: #191724; --theme-mapGrid: #403D52; --theme-mapGridMajor: #524F67;
-  --hope-subtle: #243942; --fear-subtle: #482738;
-  --status-armor: #B8B4D4; --status-armor-subtle: #312E46;
-  --admin-bg: #191724; --admin-line: #403D52; --admin-notice: #423629;
-  --semantic-hope: #9CCFD8; --semantic-fear: #F27C9E; --semantic-hp: #F27C9E;
-  --semantic-stress: #F6C177; --semantic-armor: #B8B4D4; --semantic-ally: #88C9A1; --semantic-enemy: #F27C9E;
+  --preset-manual: #CBB2A4; --token-outline: #CBB2A4;
+  --entry-d03: #4D3B1D; --entry-d13: #5C2424; --entry-d02: #876724; --entry-d12: #A63F37;
+  --entry-d01: #BF932A; --entry-d11: #D95B4E; --entry-d00: #F0BC2E; --entry-d10: #FF7E6B;
+  --entry-contrast: #F5E6D3; --entry-blade: #F5E6D3; --entry-blade-surface: #36212C;
+  --badge-on-yellow: #1B1116;
+  --map-error: #FF7E6B; --disabled-text: #CBB2A4;
+  --online: #8CE09B; --gold-deep: #F5C451;
+  --combat-line-soft: #543544; --combat-line-mid: #CBB2A4; --combat-error: #FF7E6B;
+  --map-info-text: #F5E6D3; --map-upload-bg: #271820; --map-upload-border: #734B5E; --map-upload-text: #F5E6D3; --map-selected-bg: #F0BC2E; --map-range-track: #734B5E; --map-range-node: #36212C;
+  --branch-muted: #CBB2A4; --guide-warning-text: #F5C451; --chip-ink: #FFFFFF; --feedback-meta: #CBB2A4; --feedback-line: #543544; --feedback-neutral: #CBB2A4; --feedback-done: #8CE09B; --feedback-rejected: #FF7E6B;
+  --surface-branch: #473222; --surface-combat-muted: #4A2D3B; --surface-combat-active: #473222; --surface-map-hover: #473222;
+  --combat-on-strong: #F5E6D3;
+  --surface-canvas-shell: #271820; --surface-info: #473222; --surface-alert: #4F2326; --surface-ok: #253B2E; --surface-cream: #473222; --surface-pale: #473222; --surface-feedback: #271820; --surface-note: #473222; --surface-card-soft: #36212C;
+  --combat-surface: #36212C; --combat-head: #271820; --combat-ink: #F5E6D3; --combat-ink-secondary: #CBB2A4; --combat-border: #734B5E; --combat-accent: #F0BC2E; --combat-accent-hover: #F7CE59; --combat-accent-bright: #F0BC2E; --combat-stress: #F5C451;
+  --surface-warm: #36212C; --surface-map: #1B1116; --surface-muted: #271820;
+  --ink-strong: #F5E6D3; --ink-tertiary: #CBB2A4; --slate: #D4BEC9; --neutral: #D4BEC9; --gold-text: #F5C451; --ally: #8CE09B; --on-color: #1B1116;
+  --bg: #1B1116; --surface: #36212C; --surface-subtle: #271820; --surface-active: #4A2D3B;
+  --ink: #F5E6D3; --ink-secondary: #CBB2A4; --ink-muted: #CBB2A4;
+  --border: #734B5E; --border-subtle: #543544;
+  --blue: #F0BC2E; --blue-subtle: #473222; --red: #FF7E6B; --red-hover: #FB4934;
+  --red-subtle: #4F2326; --yellow: #F5C451; --yellow-hover: #DFAF3C; --yellow-dark: #F5C451; --yellow-subtle: #473222;
+  --theme-mapBg: #1B1116; --theme-mapGrid: #543544; --theme-mapGridMajor: #734B5E;
+  --hope-subtle: #473222; --fear-subtle: #4F2326;
+  --status-armor: #D4BEC9; --status-armor-subtle: #422936;
+  --admin-bg: #1B1116; --admin-line: #543544; --admin-notice: #473222;
+  --semantic-hope: #F0BC2E; --semantic-fear: #FF7E6B; --semantic-hp: #FF7E6B;
+  --semantic-stress: #F5C451; --semantic-armor: #D4BEC9; --semantic-ally: #8CE09B; --semantic-enemy: #FF7E6B;
 }
 
 :root[data-theme]:not([data-theme='classic']) {
@@ -274,18 +218,15 @@
   --theme-buttonBg: var(--theme-text); --theme-buttonText: var(--theme-card);
   --theme-dialogBg: var(--theme-card); --theme-dialogText: var(--theme-text); --theme-dialogBorder: var(--theme-line);
 }
-:root[data-theme='tactical'] { --theme-accent: #1F6FEB; }
 
 :root[data-theme='obsidian'] .admin-tabs .is-active,
 :root[data-theme='obsidian'] .admin-page th,
-:root[data-theme='tokyonight'] .admin-tabs .is-active,
-:root[data-theme='tokyonight'] .admin-page th,
-:root[data-theme='gruvbox'] .admin-tabs .is-active,
-:root[data-theme='gruvbox'] .admin-page th,
-:root[data-theme='rosepine'] .admin-tabs .is-active,
-:root[data-theme='rosepine'] .admin-page th { background: var(--surface-subtle); color: var(--ink); }
+:root[data-theme='deepsea'] .admin-tabs .is-active,
+:root[data-theme='deepsea'] .admin-page th,
+:root[data-theme='tavern'] .admin-tabs .is-active,
+:root[data-theme='tavern'] .admin-page th { background: var(--surface-subtle); color: var(--ink); }
 
-html { background: var(--theme-page); color: var(--theme-text); }
+html, body { background-color: var(--theme-page); color: var(--theme-text); }
 .room-toolbar { background: var(--theme-topbarBg); border-color: var(--theme-topbarBorder); color: var(--theme-topbarText); }
 .room-toolbar__brand, .room-toolbar__actions { border-color: var(--theme-topbarDivider); }
 .room-toolbar .connection-badge[data-status='ready'], .room-toolbar .connection-badge[data-status='ready'] i { color: var(--theme-topbarStatus); background-color: var(--theme-topbarStatus); }
@@ -293,6 +234,16 @@ html { background: var(--theme-page); color: var(--theme-text); }
 .room-toolbar__actions > button:not(.button--danger), .room-toolbar__actions > .room-share > button,
 .room-toolbar__session > button, .room-toolbar__session .member-count-badge,
 .room-toolbar .room-members-popover { color: var(--theme-topbarText); border-color: var(--theme-topbarBorder); }
+
+/* Landing page live theme slot bindings */
+.landing-window__head { background: var(--theme-topbarBg); border-color: var(--theme-topbarBorder); color: var(--theme-topbarText); }
+.landing-window__head h1 { color: var(--theme-topbarText); }
+.landing-window__body { background: var(--theme-sidebarBg); color: var(--theme-sidebarText); }
+.landing-action-cell { background: var(--theme-sidebarCard); border-color: var(--theme-sidebarBorder); color: var(--theme-sidebarText); }
+.landing-announcements { background: var(--theme-diceBg); border-color: var(--theme-diceAccent); }
+.landing-btn-submit:not(.landing-btn-submit--outline) { background: var(--theme-buttonBg); color: var(--theme-buttonText); }
+
+/* Room page live theme slot bindings */
 .status-grid > * { background-color: var(--theme-sidebarBg); color: var(--theme-sidebarText); border-color: var(--theme-sidebarBorder); }
 .character-card { background-color: var(--theme-sidebarCard); color: var(--theme-sidebarText); border-color: var(--theme-sidebarBorder); }
 .character-card__identity, .character-card__weapons, .character-card__resources, .character-card__combat, .character-card__attributes { border-color: var(--theme-sidebarBorder); }
@@ -313,6 +264,5 @@ html { background: var(--theme-page); color: var(--theme-text); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: var(--theme-accent); }
 dialog, .modal-box, .ae-json-overlay > *, .room-members-popover { color: var(--theme-dialogText); }
 
-:root[data-theme]:not([data-theme='classic']) body { background: var(--theme-page); color: var(--theme-text); }
 :root[data-theme]:not([data-theme='classic']) dialog,
 :root[data-theme]:not([data-theme='classic']) .modal-box { background: var(--theme-dialogBg); color: var(--theme-dialogText); border-color: var(--theme-dialogBorder); }
