@@ -9,7 +9,9 @@
   background: var(--theme-dialogBg);
   color: var(--theme-dialogText);
   box-shadow: 14px 14px 0 rgb(0 0 0 / 35%);
+  animation: theme-dialog-in 180ms cubic-bezier(.2,.8,.2,1) both;
 }
+.theme-dialog.is-entering-edit { animation: theme-dialog-out 180ms cubic-bezier(.4,0,1,1) both; pointer-events: none; }
 .theme-dialog::backdrop {
   background: rgb(0 0 0 / 68%);
 }
@@ -21,11 +23,6 @@
   padding: 16px 22px;
   border-bottom: 2px solid var(--theme-dialogBorder);
   background: var(--theme-panel);
-}
-.theme-dialog__head small {
-  color: var(--theme-muted);
-  font: 700 11px var(--font-mono);
-  letter-spacing: 0.08em;
 }
 .theme-dialog__head h2 {
   font-size: 22px;
@@ -65,7 +62,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 9px;
-  text-align: left;
+  text-align: center;
   background: var(--theme-card);
   color: var(--theme-text);
   border: 2px solid var(--theme-line);
@@ -108,34 +105,18 @@
 .theme-card__title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 6px;
 }
 .theme-card__title strong {
   font-size: 13px;
   font-weight: 900;
 }
-.theme-card__tag {
-  font-style: normal;
-  font-size: 10px;
-  font-weight: 800;
-  padding: 1px 5px;
-  border: 1px solid var(--theme-line);
-  background: var(--theme-panel);
-  color: var(--theme-muted);
-  white-space: nowrap;
-}
-.theme-preset-desc {
-  color: var(--theme-muted);
-  font-size: 11px;
-  line-height: 1.35;
-  font-weight: 500;
-}
 .theme-dialog__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 10px;
   padding: 14px 22px;
   border-top: 2px solid var(--theme-dialogBorder);
@@ -158,6 +139,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  justify-content: center;
 }
 .theme-dialog__custom-badge {
   font-size: 11px;
@@ -186,7 +168,9 @@
   pointer-events: auto;
   background: rgb(0 0 0 / 8%);
   cursor: crosshair;
+  animation: theme-backdrop-in 200ms ease-out both;
 }
+.theme-edit-layer.is-exiting .theme-edit-backdrop { animation: theme-backdrop-out 200ms ease-in both; }
 
 /* 顶部瑞士硬黑悬浮控制条 */
 .theme-edit-bar {
@@ -207,7 +191,9 @@
   border: 2px solid #FFFFFF;
   outline: 2px solid #111111;
   box-shadow: 6px 6px 0 rgb(0 0 0 / 42%);
+  animation: theme-bar-in 240ms cubic-bezier(.2,.8,.2,1) both;
 }
+.theme-edit-layer.is-exiting .theme-edit-bar { animation: theme-bar-out 200ms ease-in both; }
 .theme-edit-bar__status {
   display: flex;
   align-items: center;
@@ -264,7 +250,7 @@
 .theme-edit-zone {
   position: fixed;
   z-index: 10;
-  pointer-events: auto;
+  pointer-events: none;
   padding: 0;
   margin: 0;
   background: transparent;
@@ -272,8 +258,13 @@
   outline: 1.5px solid rgb(255 255 255 / 88%);
   outline-offset: -1px;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  animation: theme-zone-in 220ms ease-out both;
+  animation-delay: calc(var(--zone-index, 0) * 26ms);
+  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.16s ease;
 }
+.theme-edit-layer.has-selection .theme-edit-zone:not(.is-active) { opacity: .12; }
+.theme-edit-layer.has-selection .theme-edit-zone:not(.is-active) .theme-edit-zone__pill { visibility: hidden; }
+.theme-edit-layer.is-exiting .theme-edit-zone { animation: theme-zone-out 180ms ease-in both; animation-delay: 0ms; pointer-events: none; }
 .theme-edit-zone:hover {
   background: rgb(0 75 214 / 10%);
   border-color: #004BD6;
@@ -287,6 +278,7 @@
 }
 .theme-edit-zone__pill {
   position: absolute;
+  pointer-events: auto;
   top: 4px;
   left: 4px;
   display: inline-flex;
@@ -302,6 +294,11 @@
   white-space: nowrap;
   box-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
 }
+.theme-edit-zone[data-theme-zone='topbarText'] .theme-edit-zone__pill,
+.theme-edit-zone[data-theme-zone='text'] .theme-edit-zone__pill { top: 27px; }
+.theme-edit-zone[data-theme-zone='topbarBorder'] .theme-edit-zone__pill,
+.theme-edit-zone[data-theme-zone='sidebarText'] .theme-edit-zone__pill { left: auto; right: 4px; }
+.theme-edit-zone[data-theme-zone='hope'] .theme-edit-zone__pill { left: 110px; }
 .theme-edit-zone.is-active .theme-edit-zone__pill,
 .theme-edit-zone:hover .theme-edit-zone__pill {
   background: #004BD6;
@@ -333,7 +330,10 @@
   font-size: 12px;
   font-weight: 900;
   box-shadow: 4px 4px 0 rgb(0 0 0 / 38%);
+  animation: theme-zone-in 220ms 80ms ease-out both;
 }
+.theme-edit-layer.has-selection .theme-edit-page-pill:not(.is-active) { opacity: .18; }
+.theme-edit-layer.is-exiting .theme-edit-page-pill { animation: theme-zone-out 180ms ease-in both; pointer-events: none; }
 .theme-edit-page-pill.is-active,
 .theme-edit-page-pill:hover {
   background: #004BD6;
@@ -345,6 +345,8 @@
   z-index: 40;
   pointer-events: auto;
   width: min(312px, calc(100vw - 24px));
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
   background: var(--theme-dialogBg);
   color: var(--theme-dialogText);
   border: 2px solid #111111;
@@ -354,6 +356,27 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  animation: theme-popover-in 180ms ease-out both;
+}
+.theme-edit-layer.is-exiting .theme-edit-popover { animation: theme-popover-out 160ms ease-in both; pointer-events: none; }
+
+@keyframes theme-dialog-in { from { opacity: 0; transform: scale(.97) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes theme-dialog-out { to { opacity: 0; transform: scale(.95) translateY(-8px); } }
+@keyframes theme-bar-in { from { opacity: 0; transform: translate(-50%, -24px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes theme-bar-out { to { opacity: 0; transform: translate(-50%, -24px); } }
+@keyframes theme-zone-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes theme-zone-out { to { opacity: 0; transform: translateY(6px); } }
+@keyframes theme-popover-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes theme-popover-out { to { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes theme-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes theme-backdrop-out { to { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-dialog, .theme-dialog.is-entering-edit, .theme-edit-backdrop, .theme-edit-bar,
+  .theme-edit-zone, .theme-edit-page-pill, .theme-edit-popover,
+  .theme-edit-layer.is-exiting .theme-edit-backdrop, .theme-edit-layer.is-exiting .theme-edit-bar,
+  .theme-edit-layer.is-exiting .theme-edit-zone, .theme-edit-layer.is-exiting .theme-edit-page-pill,
+  .theme-edit-layer.is-exiting .theme-edit-popover { animation: none; transition: none; }
 }
 .theme-edit-popover__head {
   display: flex;

@@ -227,10 +227,12 @@
 :root[data-theme='tavern'] .admin-page th { background: var(--surface-subtle); color: var(--ink); }
 
 html, body { background-color: var(--theme-page); color: var(--theme-text); }
+.section-head, .character-card__identity, .sheet-block__head { background-color: var(--theme-panel); }
 .room-toolbar { background: var(--theme-topbarBg); border-color: var(--theme-topbarBorder); color: var(--theme-topbarText); }
 .room-toolbar__brand, .room-toolbar__actions { border-color: var(--theme-topbarDivider); }
 .room-toolbar .connection-badge[data-status='ready'], .room-toolbar .connection-badge[data-status='ready'] i { color: var(--theme-topbarStatus); background-color: var(--theme-topbarStatus); }
 .room-toolbar .connection-badge[data-status='ready'] { background-color: transparent; }
+.theme-entry { border-left: 3px solid var(--theme-accent) !important; }
 .room-toolbar__actions > button:not(.button--danger), .room-toolbar__actions > .room-share > button,
 .room-toolbar__session > button, .room-toolbar__session .member-count-badge,
 .room-toolbar .room-members-popover { color: var(--theme-topbarText); border-color: var(--theme-topbarBorder); }

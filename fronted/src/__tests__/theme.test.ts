@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ThemeControl from '../desktop/components/ThemeControl'
 import {
   applyTheme,
   contrastRatio,
+  computePopoverPosition,
   customFields,
   DARK_PRESET_IDS,
   defaultColor,
@@ -110,6 +111,9 @@ describe('local theme settings', () => {
 })
 
 describe('WYSIWYG visual theme editor', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
   function mountRoomWithThemeControl() {
     const container = document.createElement('div')
     document.body.appendChild(container)
@@ -118,6 +122,18 @@ describe('WYSIWYG visual theme editor', () => {
     toolbar.className = 'room-toolbar'
     toolbar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 56, right: 1000, bottom: 56, x: 0, y: 0, toJSON: () => ({}) })
     document.body.appendChild(toolbar)
+    for (const [className, left, top, width, height] of [
+      ['section-head', 20, 90, 700, 40],
+      ['character-card', 20, 180, 220, 350],
+      ['character-card__resources', 20, 250, 220, 70],
+      ['duality-card--hope', 300, 550, 90, 90],
+      ['duality-card--fear', 400, 550, 90, 90],
+    ] as const) {
+      const node = document.createElement('div')
+      node.className = className
+      node.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) })
+      document.body.appendChild(node)
+    }
 
     const root = createRoot(container)
     act(() => {
@@ -132,9 +148,14 @@ describe('WYSIWYG visual theme editor', () => {
   function openDialogAndEnterEdit(container: HTMLElement) {
     const entryBtn = container.querySelector('.theme-entry') as HTMLButtonElement
     act(() => entryBtn.click())
+    expect(container.querySelectorAll('.theme-card')).toHaveLength(6)
+    expect(container.querySelector('.theme-card__tag, .theme-preset-desc, .theme-dialog__head small')).toBeNull()
     const editBtn = container.querySelector('.theme-dialog__edit-btn') as HTMLButtonElement
     expect(editBtn).not.toBeNull()
     act(() => editBtn.click())
+    expect(container.querySelector('.theme-dialog.is-entering-edit')).not.toBeNull()
+    expect(document.body.querySelector('.theme-edit-layer')).toBeNull()
+    act(() => vi.advanceTimersByTime(180))
   }
 
   it('previews color edits in real time and rolls back completely on 不保存退出', () => {
@@ -151,6 +172,10 @@ describe('WYSIWYG visual theme editor', () => {
     const topbarZone = document.body.querySelector('[data-theme-zone="topbar"]') as HTMLButtonElement
     expect(topbarZone).not.toBeNull()
     act(() => topbarZone.click())
+    expect(document.body.querySelector('.theme-edit-layer.has-selection')).not.toBeNull()
+    expect(document.body.querySelector('[data-theme-zone="characters"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-theme-zone="panelBg"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-theme-zone="hope"]')).not.toBeNull()
 
     // Change color via HEX input -> immediate live preview, NOT persisted yet
     const hexInput = document.body.querySelector('.theme-edit-popover__hex') as HTMLInputElement
@@ -169,7 +194,8 @@ describe('WYSIWYG visual theme editor', () => {
       btn => btn.textContent?.trim() === '不保存退出',
     ) as HTMLButtonElement
     act(() => cancelBtn.click())
-
+    expect(document.body.querySelector('.theme-edit-layer.is-exiting .theme-edit-popover')).not.toBeNull()
+    act(() => vi.advanceTimersByTime(220))
     expect(document.body.querySelector('.theme-edit-bar')).toBeNull()
     expect(document.documentElement.style.getPropertyValue('--theme-topbarBg')).toBe('#D0E8E2')
     expect(readTheme()).toEqual({ preset: 'harbor', custom: { topbarBg: '#D0E8E2' } })
@@ -196,6 +222,8 @@ describe('WYSIWYG visual theme editor', () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
+    expect(document.body.querySelector('.theme-edit-layer.is-exiting')).not.toBeNull()
+    act(() => vi.advanceTimersByTime(220))
     expect(document.body.querySelector('.theme-edit-bar')).toBeNull()
 
     // Now re-enter, pick a color, and save
@@ -213,11 +241,37 @@ describe('WYSIWYG visual theme editor', () => {
       btn => btn.textContent?.trim() === '保存并退出',
     ) as HTMLButtonElement
     act(() => saveBtn.click())
-
+    expect(document.body.querySelector('.theme-edit-layer.is-exiting')).not.toBeNull()
+    act(() => vi.advanceTimersByTime(220))
     expect(document.body.querySelector('.theme-edit-bar')).toBeNull()
     expect(readTheme()).toEqual({ preset: 'tavern', custom: { pageBg: '#26141D' } })
     expect(document.documentElement.style.getPropertyValue('--theme-page')).toBe('#26141D')
 
     unmount()
+  })
+
+  it('places the picker outside a target on each available side and below the control bar', () => {
+    const viewport = { width: 900, height: 700 }
+    const popover = { width: 300, height: 220 }
+    const cases = [
+      [{ left: 100, top: 200, width: 100, height: 100 }, 'right'],
+      [{ left: 700, top: 200, width: 100, height: 100 }, 'left'],
+      [{ left: 320, top: 100, width: 260, height: 100 }, 'bottom'],
+      [{ left: 320, top: 490, width: 260, height: 100 }, 'top'],
+    ] as const
+    for (const [target, side] of cases) {
+      const point = computePopoverPosition(target, viewport, popover, 75)
+      const outside = side === 'right' ? point.left >= target.left + target.width + 12
+        : side === 'left' ? point.left + popover.width <= target.left - 12
+          : side === 'bottom' ? point.top >= target.top + target.height + 12
+            : point.top + popover.height <= target.top - 12
+      expect(outside, side).toBe(true)
+      expect(point.top).toBeGreaterThanOrEqual(87)
+      expect(point.left).toBeGreaterThanOrEqual(12)
+      expect(point.left + popover.width).toBeLessThanOrEqual(888)
+      expect(point.top + popover.height).toBeLessThanOrEqual(688)
+    }
+    const page = computePopoverPosition({ left: 0, top: 0, width: 900, height: 700 }, viewport, popover, 75)
+    expect(page).toEqual({ left: 588, top: 468 })
   })
 })

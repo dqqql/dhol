@@ -129,6 +129,7 @@ export const DARK_PRESET_IDS: PresetId[] = ['obsidian', 'deepsea', 'tavern']
 
 export const customFields = [
   { key: 'pageBg', label: '页面底色', group: '页面与基础' },
+  { key: 'panelBg', label: '次级底色与表头', group: '页面与基础' },
   { key: 'text', label: '正文文字', group: '页面与基础' },
   { key: 'line', label: '全局边框', group: '页面与基础' },
   { key: 'topbarBg', label: '顶部栏底色', group: '顶部导航栏' },
@@ -176,6 +177,7 @@ export function defaultColor(preset: PresetId, key: CustomKey): string {
   const p = presets[preset]
   const defaults: Record<CustomKey, string> = {
     pageBg: p.bg,
+    panelBg: p.panel,
     text: p.text,
     line: p.line,
     topbarBg: p.card,
@@ -237,6 +239,9 @@ export function applyTheme(settings: ThemeSettings): void {
   setOrClear('--theme-page', pageBg)
   setOrClear('--bg', pageBg)
 
+  const panelBg = isHexColor(settings.custom.panelBg) ? settings.custom.panelBg : undefined
+  setOrClear('--theme-panel', panelBg)
+
   const text = isHexColor(settings.custom.text) ? settings.custom.text : undefined
   setOrClear('--ink', text)
 
@@ -289,4 +294,53 @@ export function reportPresetContrast(): void {
       console.info(`[theme] ${id} ${role}: ${ratio.toFixed(2)}:1 ${ratio >= 4.5 ? '✓' : '⚠'}`)
     }
   }
+}
+
+export function computePopoverPosition(
+  anchor: { left: number; top: number; width: number; height: number } | null,
+  viewport = { width: window.innerWidth || 1280, height: window.innerHeight || 800 },
+  popover = { width: 312, height: 292 },
+  barBottom = 68,
+) {
+  const vw = viewport.width
+  const vh = viewport.height
+  const popW = Math.min(popover.width, vw - 24)
+  const popH = Math.min(popover.height, vh - 24)
+  const pad = 12
+  const topBarSafe = Math.max(pad, barBottom + pad)
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
+  const maxTop = Math.max(topBarSafe, vh - popH - pad)
+
+  if (!anchor) {
+    return {
+      left: Math.max(pad, vw - popW - pad),
+      top: maxTop,
+    }
+  }
+
+  const right = anchor.left + anchor.width
+  const bottom = anchor.top + anchor.height
+  const sideTop = clamp(anchor.top, topBarSafe, maxTop)
+  const verticalLeft = clamp(anchor.left, pad, vw - popW - pad)
+  const candidates = [
+    { left: right + pad, top: sideTop, fits: vw - pad - right >= popW + pad },
+    { left: anchor.left - popW - pad, top: sideTop, fits: anchor.left - pad >= popW + pad },
+    { left: verticalLeft, top: bottom + pad, fits: vh - pad - bottom >= popH + pad },
+    { left: verticalLeft, top: anchor.top - popH - pad, fits: anchor.top - topBarSafe >= popH + pad },
+  ]
+  const outside = candidates.find(candidate => candidate.fits)
+  if (outside) return { left: outside.left, top: outside.top }
+
+  // A page-sized target cannot have an outside position; choose the visible corner
+  // with the least overlap while keeping the control bar clear.
+  const corners = [
+    { left: vw - popW - pad, top: maxTop },
+    { left: pad, top: maxTop },
+    { left: vw - popW - pad, top: topBarSafe },
+    { left: pad, top: topBarSafe },
+  ]
+  const overlap = (position: { left: number; top: number }) =>
+    Math.max(0, Math.min(position.left + popW, right) - Math.max(position.left, anchor.left)) *
+    Math.max(0, Math.min(position.top + popH, bottom) - Math.max(position.top, anchor.top))
+  return corners.reduce((best, candidate) => overlap(candidate) < overlap(best) ? candidate : best)
 }

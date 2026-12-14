@@ -18,10 +18,16 @@ import './theme-control.css'
 export default function ThemeControl() {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [enteringEdit, setEnteringEdit] = useState(false)
   const [settings, setSettings] = useState<ThemeSettings>(readTheme)
   const [draft, setDraft] = useState<ThemeSettings | null>(null)
   const snapshotRef = useRef<ThemeSettings | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
+  const enterTimer = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (enterTimer.current !== null) window.clearTimeout(enterTimer.current)
+  }, [])
 
   useEffect(() => {
     if (!open) return
@@ -49,13 +55,19 @@ export default function ThemeControl() {
   }
 
   function enterEditMode() {
+    if (enteringEdit) return
     const current = readTheme()
     const snapshot = cloneThemeSettings(current)
     snapshotRef.current = snapshot
     setSettings(current)
     setDraft(cloneThemeSettings(current))
-    setOpen(false)
-    setEditing(true)
+    setEnteringEdit(true)
+    enterTimer.current = window.setTimeout(() => {
+      setOpen(false)
+      setEnteringEdit(false)
+      setEditing(true)
+      enterTimer.current = null
+    }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 180)
   }
 
   const handleDraftColorChange = useCallback((key: CustomKey, value: string | undefined) => {
@@ -123,9 +135,7 @@ export default function ThemeControl() {
         </span>
         <span className="theme-card__title">
           <strong>{preset.name}</strong>
-          <em className="theme-card__tag">{preset.tag}</em>
         </span>
-        <small className="theme-preset-desc">{preset.desc}</small>
       </button>
     )
   }
@@ -148,13 +158,12 @@ export default function ThemeControl() {
       {open && (
         <dialog
           ref={dialog}
-          className="theme-dialog"
+          className={`theme-dialog${enteringEdit ? ' is-entering-edit' : ''}`}
           aria-labelledby="theme-dialog-title"
-          onCancel={() => setOpen(false)}
+          onCancel={event => { if (enteringEdit) event.preventDefault(); else setOpen(false) }}
         >
           <div className="theme-dialog__head">
             <div>
-              <small>APPEARANCE / 本地主题</small>
               <h2 id="theme-dialog-title">界面主题</h2>
             </div>
             <button type="button" onClick={() => setOpen(false)} aria-label="关闭主题设置">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {
   contrastRatio,
@@ -9,6 +9,7 @@ import {
   type CustomKey,
   type PresetId,
   type ThemeSettings,
+  computePopoverPosition,
 } from '../theme'
 
 interface ThemeZoneSlot {
@@ -25,84 +26,28 @@ interface ThemeZoneSpec {
 }
 
 const THEME_ZONES: ThemeZoneSpec[] = [
-  {
-    id: 'topbar',
-    label: '顶部导航栏',
-    selectors: ['.room-toolbar', '.landing-window__head'],
-    slots: [
-      { key: 'topbarBg', label: '底色' },
-      { key: 'topbarBorder', label: '边框' },
-      { key: 'topbarText', label: '文字' },
-      { key: 'topbarStatus', label: '状态角标' },
-    ],
-  },
-  {
-    id: 'status',
-    label: '状态面板',
-    selectors: ['.status-grid', '.landing-identity-bar'],
-    slots: [
-      { key: 'sidebarBg', label: '面板底色' },
-      { key: 'sidebarBorder', label: '边框线' },
-      { key: 'sidebarText', label: '文字' },
-      { key: 'fear', label: '恐惧/警示' },
-    ],
-  },
-  {
-    id: 'characters',
-    label: '角色与卡片区',
-    selectors: ['.character-grid', '.character-panel', '.landing-grid'],
-    slots: [
-      { key: 'sidebarCard', label: '卡片底色' },
-      { key: 'sidebarBorder', label: '分割线' },
-      { key: 'sidebarText', label: '文字' },
-      { key: 'hope', label: '希望强调' },
-    ],
-  },
-  {
-    id: 'map',
-    label: '地图画布',
-    selectors: ['.room-map-board'],
-    slots: [
-      { key: 'mapBg', label: '画布底色' },
-      { key: 'mapGrid', label: '网格线' },
-      { key: 'mapHighlight', label: 'Token 高亮' },
-    ],
-  },
-  {
-    id: 'dice',
-    label: '骰子与日志区',
-    selectors: ['.dice-panel', '.dice-box', '.landing-announcements'],
-    slots: [
-      { key: 'diceBg', label: '面板底色' },
-      { key: 'diceCard', label: '日志卡片' },
-      { key: 'diceAccent', label: '强调边线' },
-      { key: 'hope', label: '希望色' },
-      { key: 'fear', label: '恐惧色' },
-    ],
-  },
-  {
-    id: 'primaryBtn',
-    label: '主按钮与强调色',
-    selectors: ['.button--primary', '.landing-btn-submit:not(.landing-btn-submit--outline)', '.btn-roll-main', '.btn-combat-entry'],
-    slots: [
-      { key: 'buttonBg', label: '主按钮底色' },
-      { key: 'accent', label: '全局强调' },
-    ],
-  },
-  {
-    id: 'page',
-    label: '页面背景与全局',
-    selectors: [],
-    isPage: true,
-    slots: [
-      { key: 'pageBg', label: '页面底色' },
-      { key: 'text', label: '正文文字' },
-      { key: 'line', label: '全局边框' },
-      { key: 'accent', label: '全局强调' },
-      { key: 'hope', label: '希望色' },
-      { key: 'fear', label: '恐惧色' },
-    ],
-  },
+  { id: 'topbar', label: '顶部导航底色', selectors: ['.room-toolbar', '.landing-window__head'], slots: [{ key: 'topbarBg', label: '顶部导航底色' }] },
+  { id: 'topbarText', label: '导航文字', selectors: ['.room-toolbar__brand', '.landing-window__head h1'], slots: [{ key: 'topbarText', label: '导航文字' }] },
+  { id: 'topbarBorder', label: '导航分隔线', selectors: ['.room-toolbar__actions', '.landing-window__head'], slots: [{ key: 'topbarBorder', label: '导航分隔线' }] },
+  { id: 'topbarStatus', label: '连接状态', selectors: ['.connection-badge'], slots: [{ key: 'topbarStatus', label: '连接状态' }] },
+  { id: 'panelBg', label: '次级底色与表头', selectors: ['.section-head', '.landing-window__body'], slots: [{ key: 'panelBg', label: '次级底色' }] },
+  { id: 'status', label: '状态面板底色', selectors: ['.status-grid > :first-child', '.landing-identity-bar'], slots: [{ key: 'sidebarBg', label: '状态面板底色' }] },
+  { id: 'sidebarText', label: '面板文字', selectors: ['.character-card__identity', '.status-grid h3', '.landing-action-cell'], slots: [{ key: 'sidebarText', label: '面板文字' }] },
+  { id: 'characters', label: '角色卡底色', selectors: ['.character-card', '.landing-action-cell'], slots: [{ key: 'sidebarCard', label: '角色卡底色' }] },
+  { id: 'sidebarBorder', label: '角色卡分隔线', selectors: ['.character-card__attributes', '.landing-action-cell'], slots: [{ key: 'sidebarBorder', label: '卡片分隔线' }] },
+  { id: 'map', label: '地图画布', selectors: ['.room-map-board'], slots: [{ key: 'mapBg', label: '地图画布底色' }] },
+  { id: 'mapGrid', label: '地图网格线', selectors: ['.room-map-board svg'], slots: [{ key: 'mapGrid', label: '网格线' }] },
+  { id: 'mapHighlight', label: '地图 Token 高亮', selectors: ['.room-map-tokens'], slots: [{ key: 'mapHighlight', label: 'Token 高亮' }] },
+  { id: 'dice', label: '骰子面板底色', selectors: ['.dice-box', '.landing-announcements'], slots: [{ key: 'diceBg', label: '骰子面板底色' }] },
+  { id: 'diceCard', label: '日志卡片底色', selectors: ['.history-item'], slots: [{ key: 'diceCard', label: '日志卡片底色' }] },
+  { id: 'diceAccent', label: '日志边线', selectors: ['.history-card'], slots: [{ key: 'diceAccent', label: '日志边线' }] },
+  { id: 'hope', label: '希望强调色', selectors: ['.duality-card--hope', '.hope-control'], slots: [{ key: 'hope', label: '希望强调色' }] },
+  { id: 'fear', label: '恐惧警示色', selectors: ['.duality-card--fear', '.fear-val-row'], slots: [{ key: 'fear', label: '恐惧警示色' }] },
+  { id: 'primaryBtn', label: '主按钮底色', selectors: ['.button--primary', '.landing-btn-submit:not(.landing-btn-submit--outline)', '.btn-roll-main', '.btn-combat-entry'], slots: [{ key: 'buttonBg', label: '主按钮底色' }] },
+  { id: 'accent', label: '全局强调色', selectors: ['.theme-entry', '.section-title'], slots: [{ key: 'accent', label: '全局强调色' }] },
+  { id: 'text', label: '正文文字', selectors: ['.section-title', '.landing-window__body'], slots: [{ key: 'text', label: '正文文字' }] },
+  { id: 'line', label: '全局边框', selectors: ['.character-card__weapons', '.landing-window'], slots: [{ key: 'line', label: '全局边框' }] },
+  { id: 'page', label: '页面画布底色', selectors: [], isPage: true, slots: [{ key: 'pageBg', label: '页面底色' }] },
 ]
 
 interface MeasuredZone {
@@ -131,7 +76,7 @@ function findVisibleRect(selectors: string[]): MeasuredZone['rect'] | null {
   const vw = window.innerWidth || 1280
   const vh = window.innerHeight || 800
   for (const selector of selectors) {
-    const nodes = document.querySelectorAll<HTMLElement>(selector)
+    const nodes = document.querySelectorAll<Element>(selector)
     for (const node of nodes) {
       if (node.closest('[data-theme-editor-ui="true"]')) continue
       const style = window.getComputedStyle(node)
@@ -158,40 +103,6 @@ function measureVisibleZones(): MeasuredZone[] {
     if (rect) measured.push({ spec, rect })
   }
   return measured
-}
-
-function computePopoverPosition(anchor: { left: number; top: number; width: number; height: number } | null) {
-  const vw = window.innerWidth || 1280
-  const vh = window.innerHeight || 800
-  const popW = Math.min(312, vw - 24)
-  const popH = 292
-  const pad = 12
-  const topBarSafe = 68
-
-  if (!anchor) {
-    return {
-      left: Math.max(pad, Math.min(20, vw - popW - pad)),
-      top: Math.max(topBarSafe, vh - popH - 64),
-    }
-  }
-
-  let left = anchor.left + anchor.width + pad
-  if (left + popW > vw - pad) {
-    left = anchor.left - popW - pad
-  }
-  if (left < pad) {
-    left = Math.max(pad, Math.min(anchor.left, vw - popW - pad))
-  }
-
-  let top = anchor.top
-  if (top + popH > vh - pad) {
-    top = Math.max(topBarSafe, vh - popH - pad)
-  }
-  if (top < topBarSafe) {
-    top = topBarSafe
-  }
-
-  return { left, top }
 }
 
 function getContrastWarning(settings: ThemeSettings, key: CustomKey): string | null {
@@ -236,7 +147,30 @@ export default function ThemeEditOverlay({
   const [activeZoneId, setActiveZoneId] = useState<string | null>(null)
   const [activeSlotKey, setActiveSlotKey] = useState<CustomKey | null>(null)
   const [hexEdit, setHexEdit] = useState<{ slot: CustomKey; value: string } | null>(null)
+  const [exiting, setExiting] = useState(false)
+  const [popoverSize, setPopoverSize] = useState({ width: 312, height: 292 })
+  const [barBottom, setBarBottom] = useState(68)
   const rafRef = useRef<number | null>(null)
+  const exitTimer = useRef<number | null>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => () => { if (exitTimer.current !== null) window.clearTimeout(exitTimer.current) }, [])
+
+  const exitEdit = useCallback((action: () => void) => {
+    if (exiting) return
+    setExiting(true)
+    exitTimer.current = window.setTimeout(action, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 220)
+  }, [exiting])
+
+  useLayoutEffect(() => {
+    const update = () => setBarBottom(Math.max(68, (barRef.current?.offsetHeight ?? 0) + 10))
+    update()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    if (barRef.current) observer?.observe(barRef.current)
+    window.addEventListener('resize', update)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', update) }
+  }, [])
 
   const refreshZones = useCallback(() => {
     setZones(measureVisibleZones())
@@ -282,7 +216,7 @@ export default function ThemeEditOverlay({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || exiting) return
       event.preventDefault()
       event.stopPropagation()
       if (activeZoneId) {
@@ -290,12 +224,27 @@ export default function ThemeEditOverlay({
         setActiveSlotKey(null)
         setHexEdit(null)
       } else {
-        onCancel()
+        exitEdit(onCancel)
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [activeZoneId, onCancel])
+  }, [activeZoneId, onCancel, exiting, exitEdit])
+
+  useLayoutEffect(() => {
+    const node = popoverRef.current
+    if (!activeZoneId || !node) return
+    const update = () => {
+      const rect = node.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        setPopoverSize(previous => previous.width === rect.width && previous.height === rect.height ? previous : { width: rect.width, height: rect.height })
+      }
+    }
+    update()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    observer?.observe(node)
+    return () => observer?.disconnect()
+  }, [activeZoneId])
 
   function selectZone(spec: ThemeZoneSpec) {
     setActiveZoneId(spec.id)
@@ -320,7 +269,7 @@ export default function ThemeEditOverlay({
   }
 
   const activeMeasured = zones.find(z => z.spec.id === activeZoneId) ?? null
-  const popoverPos = computePopoverPosition(activeMeasured?.rect ?? null)
+  const popoverPos = computePopoverPosition(activeMeasured?.rect ?? null, undefined, popoverSize, barBottom)
   const swatches = useMemo(() => quickSwatches(draft.preset), [draft.preset])
   const contrastWarning = currentSlot ? getContrastWarning(draft, currentSlot.key) : null
   const isCustomSlot = currentSlot ? isHexColor(draft.custom[currentSlot.key]) : false
@@ -328,7 +277,7 @@ export default function ThemeEditOverlay({
 
   const content = (
     <div
-      className="theme-edit-layer"
+      className={`theme-edit-layer${activeZoneId ? ' has-selection' : ''}${exiting ? ' is-exiting' : ''}`}
       data-theme-editor-ui="true"
       role="region"
       aria-label="可视化调色编辑模式"
@@ -347,7 +296,7 @@ export default function ThemeEditOverlay({
         }}
       />
 
-      <div className="theme-edit-bar" role="toolbar" aria-label="调色编辑控制条">
+      <div ref={barRef} className="theme-edit-bar" role="toolbar" aria-label="调色编辑控制条">
         <div className="theme-edit-bar__status">
           <span className="theme-edit-bar__dot" aria-hidden="true" />
           <strong>调色编辑模式</strong>
@@ -366,16 +315,16 @@ export default function ThemeEditOverlay({
           >
             恢复当前预设
           </button>
-          <button type="button" className="theme-edit-bar__btn" onClick={onCancel}>
+          <button type="button" className="theme-edit-bar__btn" onClick={() => exitEdit(onCancel)}>
             不保存退出
           </button>
-          <button type="button" className="theme-edit-bar__btn theme-edit-bar__btn--primary" onClick={onSave}>
+          <button type="button" className="theme-edit-bar__btn theme-edit-bar__btn--primary" onClick={() => exitEdit(onSave)}>
             保存并退出
           </button>
         </div>
       </div>
 
-      {zones.map(({ spec, rect }) => {
+      {zones.map(({ spec, rect }, index) => {
         const isActive = activeZoneId === spec.id
         const previewColor = resolveColor(draft, spec.slots[0].key)
         return (
@@ -389,7 +338,8 @@ export default function ThemeEditOverlay({
               top: `${rect.top}px`,
               width: `${rect.width}px`,
               height: `${rect.height}px`,
-            }}
+              '--zone-index': index,
+            } as CSSProperties}
             aria-label={`编辑${spec.label}颜色`}
             aria-pressed={isActive}
             onClick={event => {
@@ -409,7 +359,7 @@ export default function ThemeEditOverlay({
         type="button"
         data-theme-zone="page"
         className={`theme-edit-page-pill${activeZoneId === 'page' ? ' is-active' : ''}`}
-        aria-label="编辑页面背景与全局颜色"
+        aria-label="编辑页面画布底色"
         aria-pressed={activeZoneId === 'page'}
         onClick={event => {
           event.stopPropagation()
@@ -421,15 +371,16 @@ export default function ThemeEditOverlay({
           style={{ background: resolveColor(draft, 'pageBg') }}
           aria-hidden="true"
         />
-        <span>页面背景与全局</span>
+        <span>页面画布底色</span>
       </button>
 
       {activeZone && currentSlot && (
         <div
+          ref={popoverRef}
           className="theme-edit-popover"
           role="dialog"
           aria-label={`调整${activeZone.label}颜色`}
-          style={{ left: `${popoverPos.left}px`, top: `${popoverPos.top}px` }}
+          style={{ left: `${popoverPos.left}px`, top: `${popoverPos.top}px`, maxHeight: `calc(100dvh - ${barBottom + 24}px)` }}
           onClick={event => event.stopPropagation()}
         >
           <div className="theme-edit-popover__head">
