@@ -1109,28 +1109,6 @@ export const VFX_CATALOG = [
     "radiusCells": 0
   },
   {
-    "id": "damage",
-    "nameZh": "伤害数字",
-    "category": "utility",
-    "spatial": "self",
-    "persistent": false,
-    "groundPlaceable": false,
-    "color": "#E6332A",
-    "scale": 1,
-    "radiusCells": 0
-  },
-  {
-    "id": "mend",
-    "nameZh": "治疗数字",
-    "category": "utility",
-    "spatial": "self",
-    "persistent": false,
-    "groundPlaceable": false,
-    "color": "#0E9F6E",
-    "scale": 1,
-    "radiusCells": 0
-  },
-  {
     "id": "range",
     "nameZh": "范围预览",
     "category": "utility",

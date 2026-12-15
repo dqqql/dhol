@@ -50,7 +50,7 @@ function fakeCanvas() {
 }
 
 describe('VFX timeline registry and engine', () => {
-  it('has a one-to-one track mapping for the 107 shared IDs', () => {
+  it('has a one-to-one track mapping for the 105 shared IDs', () => {
     const catalogIds = VFX_CATALOG.map(item => item.id).sort()
     const timelineIds = Object.keys(VFX_TRACKS).sort()
     expect(timelineIds).toEqual(catalogIds)

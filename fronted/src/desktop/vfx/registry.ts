@@ -4518,56 +4518,6 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
       }
     ]
   ],
-  "damage": [
-    [
-      "Numeral",
-      0,
-      702,
-      "self",
-      {
-        "text": "−12"
-      }
-    ],
-    [
-      "Field",
-      0,
-      429,
-      "self",
-      {
-        "shape": "mark",
-        "r": 0,
-        "size": 1.21,
-        "fade": true
-      }
-    ]
-  ],
-  "mend": [
-    [
-      "Numeral",
-      0,
-      701,
-      "self",
-      {
-        "text": "+8"
-      }
-    ],
-    [
-      "Field",
-      0,
-      677,
-      "self",
-      {
-        "shape": "cross",
-        "n": 3,
-        "r": 34,
-        "size": 0.74,
-        "aspect": 0.42,
-        "drift": -54,
-        "fade": true,
-        "stagger": true
-      }
-    ]
-  ],
   "range": [
     [
       "Ribbon",

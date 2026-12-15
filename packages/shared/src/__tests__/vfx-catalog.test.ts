@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, clampVfxScale, clampVfxSpeed, isGroundPlaceableVfxId, isOneShotVfxId, isValidHexColor, isValidVfxId } from '../vfx-catalog'
 
 describe('VFX catalog', () => {
-  it('freezes 107 unique presets across 14 categories with the sandbox shape counts', () => {
-    expect(VFX_CATALOG).toHaveLength(107)
-    expect(new Set(VFX_CATALOG.map(item => item.id)).size).toBe(107)
+  it('freezes 105 unique presets across 14 categories with the production shape counts', () => {
+    expect(VFX_CATALOG).toHaveLength(105)
+    expect(new Set(VFX_CATALOG.map(item => item.id)).size).toBe(105)
     expect(Object.keys(VFX_CATEGORY_ZH)).toHaveLength(14)
-    expect(Object.keys(VFX_BY_ID)).toHaveLength(107)
+    expect(Object.keys(VFX_BY_ID)).toHaveLength(105)
     expect(VFX_CATALOG.reduce<Record<string, number>>((counts, item) => {
       counts[item.spatial] = (counts[item.spatial] ?? 0) + 1
       return counts
-    }, {})).toEqual({ point: 44, line: 27, cone: 4, self: 32 })
+    }, {})).toEqual({ point: 44, line: 27, cone: 4, self: 30 })
     expect(VFX_CATALOG.filter(item => item.persistent)).toHaveLength(40)
   })
 
