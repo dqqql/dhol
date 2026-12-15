@@ -657,6 +657,7 @@ export default function MapPanel({
         geometry: fx.spatial === 'line' ? { kind: 'line', from: start, to: end } : { kind: 'point', point: end },
         color: vfxSelection.color,
         scale: vfxSelection.scale,
+        speed: vfxSelection.speed,
       },
     })
   }

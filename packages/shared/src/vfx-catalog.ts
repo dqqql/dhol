@@ -1204,3 +1204,4 @@ export function isOneShotVfxId(value: unknown): value is VfxId { return isValidV
 export function isGroundPlaceableVfxId(value: unknown): value is VfxId { return isValidVfxId(value) && VFX_BY_ID[value].groundPlaceable }
 export function isValidHexColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) }
 export function clampVfxScale(value: number): number { return Number.isFinite(value) ? Math.min(3, Math.max(0.25, value)) : 1 }
+export function clampVfxSpeed(value: number): number { return Number.isFinite(value) ? Math.min(3, Math.max(0.25, value)) : 1 }

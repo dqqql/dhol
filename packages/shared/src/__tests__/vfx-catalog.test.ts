@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, clampVfxScale, isGroundPlaceableVfxId, isOneShotVfxId, isValidHexColor, isValidVfxId } from '../vfx-catalog'
+import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, clampVfxScale, clampVfxSpeed, isGroundPlaceableVfxId, isOneShotVfxId, isValidHexColor, isValidVfxId } from '../vfx-catalog'
 
 describe('VFX catalog', () => {
   it('freezes 107 unique presets across 14 categories with the sandbox shape counts', () => {
@@ -36,5 +36,8 @@ describe('VFX catalog', () => {
     expect(clampVfxScale(0)).toBe(0.25)
     expect(clampVfxScale(9)).toBe(3)
     expect(clampVfxScale(Number.NaN)).toBe(1)
+    expect(clampVfxSpeed(0)).toBe(0.25)
+    expect(clampVfxSpeed(9)).toBe(3)
+    expect(clampVfxSpeed(Number.NaN)).toBe(1)
   })
 })

@@ -12,7 +12,7 @@ const VFX_SPATIAL_ZH: Record<VfxSpatial, string> = {
   self: '自身',
 }
 
-export interface VfxSelection { fxId: VfxId; color?: string; scale?: number }
+export interface VfxSelection { fxId: VfxId; color?: string; scale?: number; speed?: number }
 export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
   mode: 'one_shot' | 'ground'
   value?: VfxSelection
@@ -33,6 +33,7 @@ export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
   const [hoveredId, setHoveredId] = useState<VfxId | null>(null)
   const [color, setColor] = useState(value?.color ?? VFX_CATALOG.find(item => item.id === selectedId)?.color ?? '#004BD6')
   const [scale, setScale] = useState(value?.scale ?? 1)
+  const [speed, setSpeed] = useState(value?.speed ?? 1)
   const [factory, setFactory] = useState<Awaited<ReturnType<typeof import('./index')['loadVfxEngine']>> | null>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -79,9 +80,30 @@ export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
     engine.current = next
     next.resize(cssWidth, cssHeight, window.devicePixelRatio || 1)
     next.setCellSize(cellSize)
-    next.playPreset(previewId, anchors, { color: previewColor, scale })
-    return () => { next.destroy(); if (engine.current === next) engine.current = null }
-  }, [choices, factory, previewId, previewColor, scale])
+    let replayTimer: number | null = null
+    let disposed = false
+    const trigger = () => {
+      if (disposed) return
+      next.playPreset(previewId, anchors, { color: previewColor, scale, speed })
+    }
+    if (!item.persistent) {
+      next.onFrame = ({ count }) => {
+        if (disposed || count > 0 || replayTimer !== null) return
+        replayTimer = window.setTimeout(() => {
+          replayTimer = null
+          trigger()
+        }, 400)
+      }
+    }
+    trigger()
+    return () => {
+      disposed = true
+      if (replayTimer !== null) window.clearTimeout(replayTimer)
+      next.onFrame = undefined
+      next.destroy()
+      if (engine.current === next) engine.current = null
+    }
+  }, [choices, factory, previewId, previewColor, scale, speed])
 
   const heading = mode === 'ground' ? '选择地面特效' : '选择法术特效'
   const subtitle = mode === 'ground' ? '地图地面特效' : '法术特效目录'
@@ -147,7 +169,11 @@ export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
               <span>缩放 {scale.toFixed(2)} 倍</span>
               <input type="range" min="0.25" max="3" step="0.05" value={scale} onChange={event => setScale(Number(event.target.value))} />
             </label>
-            <button type="button" className="vfx-picker__choose" onClick={() => onChoose({ fxId: selected.id, color: isValidHexColor(color) ? color : selected.color, scale })}>使用特效</button>
+            <label className="vfx-picker__field">
+              <span>速度 {speed.toFixed(2)} 倍</span>
+              <input type="range" min="0.25" max="3" step="0.05" value={speed} onChange={event => setSpeed(Number(event.target.value))} />
+            </label>
+            <button type="button" className="vfx-picker__choose" onClick={() => onChoose({ fxId: selected.id, color: isValidHexColor(color) ? color : selected.color, scale, speed })}>使用特效</button>
           </aside>
         </div>
       </div>

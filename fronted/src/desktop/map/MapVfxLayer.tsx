@@ -23,7 +23,7 @@ export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: R
     for (const [id, handle] of current) if (!ids.has(id)) { engine.stop(handle); current.delete(id) }
     for (const item of entries) if (!current.has(item.id)) {
       const anchors = groundAnchors(item)
-      const handle = engine.playPreset(item.fxId, anchors, { color: item.color, scale: item.scale })
+      const handle = engine.playPreset(item.fxId, anchors, { color: item.color, scale: item.scale, speed: item.speed })
       if (handle) current.set(item.id, handle)
     }
   }
@@ -65,7 +65,7 @@ export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: R
     const play = (message: VfxPlayMessage, engine: VfxEngine) => {
       const anchors: VfxAnchors = {}
       refs.current.set(anchors, message.anchors)
-      engine.playPreset(message.fxId, anchors, { color: message.color, scale: message.scale })
+      engine.playPreset(message.fxId, anchors, { color: message.color, scale: message.scale, speed: message.speed })
     }
     const observer = new ResizeObserver(resize)
     observer.observe(stage)

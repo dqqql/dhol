@@ -97,7 +97,7 @@ export interface RoomSnapshot { type: 'room.snapshot'; protocolVersion: 2; room:
 export interface RoomSynced { type: 'room.synced'; protocolVersion: 2; seq: number; ackedRequestIds: string[] }
 export interface RoomPresence { type: 'room.presence'; protocolVersion: 2; members: RoomMember[] }
 export type VfxAnchor = { kind: 'point'; point: MapPoint } | { kind: 'token'; tokenId: string }
-export interface VfxPlayRequest { type: 'vfx.play'; protocolVersion: 2; playId: string; fxId: VfxId; anchors: { self?: VfxAnchor; start?: VfxAnchor; end?: VfxAnchor }; color?: string; scale?: number }
+export interface VfxPlayRequest { type: 'vfx.play'; protocolVersion: 2; playId: string; fxId: VfxId; anchors: { self?: VfxAnchor; start?: VfxAnchor; end?: VfxAnchor }; color?: string; scale?: number; speed?: number }
 export interface VfxPlayMessage extends VfxPlayRequest { createdBy: string }
 export type RoomServerMessage = RoomSnapshot | RoomSynced | RoomPresence | RoomEvent | MutationAck | MutationError | VfxPlayMessage
 
@@ -112,11 +112,13 @@ export function parseVfxPlayRequest(value: unknown): VfxPlayRequest {
     return invalid()
   }
   if (!record(value) || value.type !== 'vfx.play' || value.protocolVersion !== 2 || !id(value.playId) || !isOneShotVfxId(value.fxId) || !record(value.anchors)) return invalid()
-  if (value.color !== undefined && !isValidHexColor(value.color) || value.scale !== undefined && (typeof value.scale !== 'number' || !Number.isFinite(value.scale) || value.scale < 0.25 || value.scale > 3)) return invalid()
+  if (value.color !== undefined && !isValidHexColor(value.color)
+    || value.scale !== undefined && (typeof value.scale !== 'number' || !Number.isFinite(value.scale) || value.scale < 0.25 || value.scale > 3)
+    || value.speed !== undefined && (typeof value.speed !== 'number' || !Number.isFinite(value.speed) || value.speed < 0.25 || value.speed > 3)) return invalid()
   const shape = VFX_BY_ID[value.fxId].spatial
   const anchors = Object.fromEntries(Object.entries(value.anchors).map(([key, item]) => [key, anchor(item)])) as VfxPlayRequest['anchors']
   if (Object.keys(anchors).some(key => key !== 'self' && key !== 'start' && key !== 'end') || shape === 'self' && !anchors.self || shape === 'point' && !anchors.end || (shape === 'line' || shape === 'cone') && (!anchors.start || !anchors.end)) return invalid()
-  return { type: 'vfx.play', protocolVersion: 2, playId: value.playId, fxId: value.fxId, anchors, ...(value.color === undefined ? {} : { color: value.color }), ...(value.scale === undefined ? {} : { scale: value.scale }) }
+  return { type: 'vfx.play', protocolVersion: 2, playId: value.playId, fxId: value.fxId, anchors, ...(value.color === undefined ? {} : { color: value.color }), ...(value.scale === undefined ? {} : { scale: value.scale }), ...(value.speed === undefined ? {} : { speed: value.speed }) }
 }
 
 export function parseSyncRequest(value: unknown): SyncRequest {

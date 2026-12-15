@@ -13,12 +13,12 @@ describe('action runner', () => {
     const state = room()
     state.automation = normalizeRoomAutomation({ mapVfxEnabled: true })
     state.map = { tokens: [{ id: 'hero-token', image: 'hero', name: 'Hero', labelColor: '#000000', x: 2, y: 3 }], strokes: [] }
-    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'if_else' as const, id: 'branch', condition: { kind: 'last_roll' as const, outcome: 'miss' as const }, thenBlocks: [{ kind: 'play_vfx' as const, id: 'fx', fxId: 'fireball' as const, anchor: 'map_point' as const, point: [7, 8] as [number, number] }] }] }
+    const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'if_else' as const, id: 'branch', condition: { kind: 'last_roll' as const, outcome: 'miss' as const }, thenBlocks: [{ kind: 'play_vfx' as const, id: 'fx', fxId: 'fireball' as const, anchor: 'map_point' as const, point: [7, 8] as [number, number], speed: 1.75 }] }] }
     const playVfx = vi.fn(() => true)
     const options = { script, actor: { kind: 'character' as const, name: 'Hero', tokenId: 'hero-token' }, room: state, sync: { submit: vi.fn(() => ''), playVfx } }
     const live = await runActionScript({ ...options, mode: 'live' })
     expect(live.trace.some(step => step.kind === 'play_vfx')).toBe(true)
-    expect(playVfx).toHaveBeenCalledWith(expect.objectContaining({ fxId: 'fireball', anchors: { self: { kind: 'point', point: [7, 8] }, start: { kind: 'token', tokenId: 'hero-token' }, end: { kind: 'point', point: [7, 8] } } }))
+    expect(playVfx).toHaveBeenCalledWith(expect.objectContaining({ fxId: 'fireball', speed: 1.75, anchors: { self: { kind: 'point', point: [7, 8] }, start: { kind: 'token', tokenId: 'hero-token' }, end: { kind: 'point', point: [7, 8] } } }))
     await runActionScript({ ...options, mode: 'dry_run' })
     expect(playVfx).toHaveBeenCalledTimes(1)
     state.automation.mapVfxEnabled = false

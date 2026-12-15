@@ -1,5 +1,5 @@
 import type { VfxId } from '@dhgc/shared/desktop'
-import { VFX_BY_ID, clampVfxScale, isValidHexColor, isValidVfxId } from '@dhgc/shared/desktop'
+import { VFX_BY_ID, clampVfxScale, clampVfxSpeed, isValidHexColor, isValidVfxId } from '@dhgc/shared/desktop'
 import type { VfxAnchorResolver, VfxAnchors, VfxEngine, VfxHandle, VfxPalette, VfxParameters, VfxPlayOptions, VfxPreset, VfxRegistry } from './types'
 // Preset options are an intentionally open, data-driven drawing vocabulary.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -145,7 +145,7 @@ type DrawArgs = { [key: string]: any }
         const params = defaultsFor(preset);
         if (options.color !== undefined && isValidHexColor(options.color)) params.palette = derivePalette(options.color);
         if (options.scale !== undefined) params.size = clampVfxScale(options.scale);
-        if (options.speed !== undefined && Number.isFinite(options.speed)) params.speed = Math.max(0.1, Math.min(4, options.speed));
+        if (options.speed !== undefined) params.speed = clampVfxSpeed(options.speed);
         if (!scheduled) {
           scheduled = true; last = sample = performance.now(); frames = 0;
           rafId = requestAnimationFrame(tick);

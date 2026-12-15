@@ -692,7 +692,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           vfxCount += selected.length
           if (options.mode === 'live' && room.automation?.mapVfxEnabled && options.sync?.playVfx) {
             flush()
-            for (const end of selected) options.sync.playVfx({ fxId: block.fxId, anchors: { self: end, start: sourceAnchor ?? end, end }, color: block.color, scale: block.scale })
+            for (const end of selected) options.sync.playVfx({ fxId: block.fxId, anchors: { self: end, start: sourceAnchor ?? end, end }, color: block.color, scale: block.scale, speed: block.speed })
           }
           break
         }

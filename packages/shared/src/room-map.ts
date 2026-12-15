@@ -27,7 +27,7 @@ export interface MapEnemyStatus { hpMarked: number; hpMax: number; stressMarked:
 export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
 export type MapVfxGeometry = { kind: 'point'; point: MapPoint } | { kind: 'line'; from: MapPoint; to: MapPoint }
-export interface MapGroundVfx { id: string; fxId: import('./vfx-catalog').VfxId; geometry: MapVfxGeometry; color?: string; scale?: number; createdBy: string }
+export interface MapGroundVfx { id: string; fxId: import('./vfx-catalog').VfxId; geometry: MapVfxGeometry; color?: string; scale?: number; speed?: number; createdBy: string }
 export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; groundVfx?: MapGroundVfx[]; overlay?: string | null }
 export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [], groundVfx: [] }
 
@@ -153,8 +153,9 @@ function groundVfx(value: unknown, createdBy?: string): MapGroundVfx {
   if (VFX_BY_ID[item.fxId].spatial !== shape.kind) invalid()
   if (item.color !== undefined && !isValidHexColor(item.color)) invalid()
   if (item.scale !== undefined && (typeof item.scale !== 'number' || !Number.isFinite(item.scale) || item.scale < 0.25 || item.scale > 3)) invalid()
+  if (item.speed !== undefined && (typeof item.speed !== 'number' || !Number.isFinite(item.speed) || item.speed < 0.25 || item.speed > 3)) invalid()
   const actor = createdBy ?? identifier(item.createdBy)
-  const result: MapGroundVfx = { id: identifier(item.id), fxId: item.fxId, geometry: shape, ...(item.color === undefined ? {} : { color: item.color }), ...(item.scale === undefined ? {} : { scale: item.scale }), createdBy: actor }
+  const result: MapGroundVfx = { id: identifier(item.id), fxId: item.fxId, geometry: shape, ...(item.color === undefined ? {} : { color: item.color }), ...(item.scale === undefined ? {} : { scale: item.scale }), ...(item.speed === undefined ? {} : { speed: item.speed }), createdBy: actor }
   if (utf8Bytes(JSON.stringify(result)) > MAP_VFX_ITEM_BYTES) invalid()
   return result
 }

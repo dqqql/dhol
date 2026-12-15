@@ -120,4 +120,51 @@ describe('VFX picker', () => {
     expect(cone.anchors.end!.x).toBeGreaterThan(w / 2)
     expect(cone.cellSize * VFX_BY_ID.cone.radiusCells).toBeLessThan(w * 0.75)
   })
+
+  it('loops one-shot previews after completion, passes speed, and cleans up replay timer on unmount', async () => {
+    ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.useFakeTimers()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    mounts.push(() => { act(() => root.unmount()); host.remove() })
+    const onChoose = vi.fn()
+    const playPreset = vi.fn()
+    const destroy = vi.fn()
+    const mockEngine: {
+      playPreset: typeof playPreset
+      stop: ReturnType<typeof vi.fn>
+      clear: ReturnType<typeof vi.fn>
+      destroy: typeof destroy
+      resize: ReturnType<typeof vi.fn>
+      setCellSize: ReturnType<typeof vi.fn>
+      defaultsFor: ReturnType<typeof vi.fn>
+      onFrame?: (frame: { count: number; offset: number }) => void
+      width: number
+      height: number
+      active: never[]
+      impact: boolean
+      slow: boolean
+    } = { playPreset, stop: vi.fn(), clear: vi.fn(), destroy, resize: vi.fn(), setCellSize: vi.fn(), defaultsFor: vi.fn(), width: 220, height: 160, active: [], impact: true, slow: false }
+    const vfxMod = await import('../desktop/vfx/index')
+    const loader = vi.spyOn(vfxMod, 'loadVfxEngine').mockResolvedValue(() => mockEngine as never)
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
+    try {
+      await act(async () => { root.render(<VfxPickerDialog mode="one_shot" value={{ fxId: 'fireball', speed: 1.5 }} onChoose={onChoose} onClose={() => {}} />) })
+      expect(playPreset).toHaveBeenCalledTimes(1)
+      expect(playPreset).toHaveBeenLastCalledWith('fireball', expect.any(Object), expect.objectContaining({ speed: 1.5 }))
+      mockEngine.onFrame?.({ count: 0, offset: 0 })
+      await act(async () => { vi.advanceTimersByTime(400) })
+      expect(playPreset).toHaveBeenCalledTimes(2)
+      mockEngine.onFrame?.({ count: 0, offset: 0 })
+      await act(async () => { root.unmount() })
+      await act(async () => { vi.advanceTimersByTime(1000) })
+      expect(playPreset).toHaveBeenCalledTimes(2)
+      expect(destroy).toHaveBeenCalled()
+    } finally {
+      loader.mockRestore()
+      context.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })

@@ -1007,7 +1007,13 @@ function BlockFields({
       const effect = VFX_BY_ID[block.fxId]
       const isDirectional = effect.spatial === 'line' || effect.spatial === 'cone'
       return <div className="ae-field-row">
-        <label className="ae-field"><span>法术特效</span><button type="button" onClick={() => setVfxPickerOpen(true)}>{effect.nameZh} · 选特效</button></label>
+        <label className="ae-field">
+          <span>法术特效</span>
+          <button type="button" className="ae-vfx-pick-btn" onClick={() => setVfxPickerOpen(true)}>
+            <span className="ae-vfx-swatch" style={{ backgroundColor: block.color ?? effect.color }} aria-hidden="true" />
+            <span>{effect.nameZh}</span>
+          </button>
+        </label>
         {isDirectional ? (
           <div className="ae-field">
             <span>起止方向</span>
@@ -1028,7 +1034,7 @@ function BlockFields({
             </select>
           </label>
         )}
-        {vfxPickerOpen && <Suspense fallback={null}><VfxPickerDialog mode="one_shot" value={{ fxId: block.fxId, color: block.color, scale: block.scale }} onChoose={(choice: VfxSelection) => {
+        {vfxPickerOpen && <Suspense fallback={null}><VfxPickerDialog mode="one_shot" value={{ fxId: block.fxId, color: block.color, scale: block.scale, speed: block.speed }} onChoose={(choice: VfxSelection) => {
           const spatial = VFX_BY_ID[choice.fxId].spatial
           const anchor = spatial === 'self' ? 'self' : 'selected_target'
           onChange({ ...block, ...choice, anchor, point: undefined, targetMode: undefined })

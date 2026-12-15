@@ -4,12 +4,13 @@ import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation }
 
 describe('v2 protocol', () => {
   it('keeps transient VFX outside mutation commands and validates anchors', () => {
-    const play = { type: 'vfx.play', protocolVersion: 2, playId: 'play-1', fxId: 'fireball', anchors: { end: { kind: 'point', point: [5, 6] } } }
+    const play = { type: 'vfx.play', protocolVersion: 2, playId: 'play-1', fxId: 'fireball', anchors: { end: { kind: 'point', point: [5, 6] } }, speed: 1.5 }
     expect(parseVfxPlayRequest(play)).toMatchObject(play)
     expect(() => parseMutationCommand(play)).toThrow('INVALID_COMMAND')
     expect(() => parseVfxPlayRequest({ ...play, fxId: 'fire' })).toThrow()
     expect(() => parseVfxPlayRequest({ ...play, anchors: { end: { kind: 'point', point: [41, 0] } } })).toThrow()
     expect(() => parseVfxPlayRequest({ ...play, color: 'red' })).toThrow()
+    expect(() => parseVfxPlayRequest({ ...play, speed: 5 })).toThrow()
   })
   it('accepts only valid GM target identifiers', () => {
     const base = { protocolVersion: 2, requestId: 'gm-transfer', type: 'room.setGm' }
