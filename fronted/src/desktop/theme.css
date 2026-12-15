@@ -227,12 +227,12 @@
 :root[data-theme='tavern'] .admin-page th { background: var(--surface-subtle); color: var(--ink); }
 
 html, body { background-color: var(--theme-page); color: var(--theme-text); }
-.section-head, .character-card__identity, .sheet-block__head { background-color: var(--theme-panel); }
+.section-head, .character-card__identity, .sheet-block__head, .landing-action-cell__head, .landing-announcements__head { background-color: var(--theme-panel); }
 .room-toolbar { background: var(--theme-topbarBg); border-color: var(--theme-topbarBorder); color: var(--theme-topbarText); }
 .room-toolbar__brand, .room-toolbar__actions { border-color: var(--theme-topbarDivider); }
 .room-toolbar .connection-badge[data-status='ready'], .room-toolbar .connection-badge[data-status='ready'] i { color: var(--theme-topbarStatus); background-color: var(--theme-topbarStatus); }
 .room-toolbar .connection-badge[data-status='ready'] { background-color: transparent; }
-.theme-entry { border-left: 3px solid var(--theme-accent) !important; }
+.room-toolbar .theme-entry { border-left: 3px solid var(--theme-accent) !important; }
 .room-toolbar__actions > button:not(.button--danger), .room-toolbar__actions > .room-share > button,
 .room-toolbar__session > button, .room-toolbar__session .member-count-badge,
 .room-toolbar .room-members-popover { color: var(--theme-topbarText); border-color: var(--theme-topbarBorder); }
@@ -242,6 +242,8 @@ html, body { background-color: var(--theme-page); color: var(--theme-text); }
 .landing-window__head h1 { color: var(--theme-topbarText); }
 .landing-window__body { background: var(--theme-sidebarBg); color: var(--theme-sidebarText); }
 .landing-action-cell { background: var(--theme-sidebarCard); border-color: var(--theme-sidebarBorder); color: var(--theme-sidebarText); }
+.landing-action-cell__head { border-color: var(--theme-sidebarBorder); }
+.landing-action-cell__head h2 { color: var(--theme-sidebarText); }
 .landing-announcements { background: var(--theme-diceBg); border-color: var(--theme-diceAccent); }
 .landing-btn-submit:not(.landing-btn-submit--outline) { background: var(--theme-buttonBg); color: var(--theme-buttonText); }
 

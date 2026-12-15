@@ -34,7 +34,24 @@ function quickSwatches(presetId: PresetId): string[] {
   return Array.from(new Set(raw.map(c => c.toUpperCase()))).slice(0, 8)
 }
 
-function findVisibleRect(selectors: string[], stickyTop = 4): { rect: MeasuredZone['rect']; clippedTop: boolean } | null {
+function clipVisibleRect(node: Element, stickyTop: number, vw: number, vh: number): { rect: MeasuredZone['rect']; clippedTop: boolean } | null {
+  const rect = node.getBoundingClientRect()
+  if (rect.width < 16 || rect.height < 16) return null
+  const inTopbar = Boolean(node.closest('.room-topbar'))
+  const minTop = inTopbar ? 4 : stickyTop
+  if (rect.bottom <= minTop || rect.top >= vh || rect.right <= 0 || rect.left >= vw) return null
+  const left = Math.max(4, rect.left)
+  const top = Math.max(minTop, rect.top)
+  const right = Math.min(vw - 4, rect.right)
+  const bottom = Math.min(vh - 4, rect.bottom)
+  if (right - left < 16 || bottom - top < 16) return null
+  return {
+    rect: { left, top, width: right - left, height: bottom - top },
+    clippedTop: !inTopbar && rect.top < minTop,
+  }
+}
+
+function findVisibleRect(selectors: string[], stickyTop = 4): { rect: MeasuredZone['rect']; clippedTop: boolean; isLanding: boolean; pillAnchorRect?: RectBox } | null {
   const vw = window.innerWidth || 1280
   const vh = window.innerHeight || 800
   for (const selector of selectors) {
@@ -43,19 +60,20 @@ function findVisibleRect(selectors: string[], stickyTop = 4): { rect: MeasuredZo
       if (node.closest('[data-theme-editor-ui="true"]')) continue
       const style = window.getComputedStyle(node)
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
-      const rect = node.getBoundingClientRect()
-      if (rect.width < 16 || rect.height < 16) continue
-      const inTopbar = Boolean(node.closest('.room-topbar'))
-      const minTop = inTopbar ? 4 : stickyTop
-      if (rect.bottom <= minTop || rect.top >= vh || rect.right <= 0 || rect.left >= vw) continue
-      const left = Math.max(4, rect.left)
-      const top = Math.max(minTop, rect.top)
-      const right = Math.min(vw - 4, rect.right)
-      const bottom = Math.min(vh - 4, rect.bottom)
-      if (right - left < 16 || bottom - top < 16) continue
+      const clipped = clipVisibleRect(node, stickyTop, vw, vh)
+      if (!clipped) continue
+      const isLanding = Boolean(node.closest('.desktop-landing'))
+      let pillAnchorRect: RectBox | undefined
+      if (isLanding && selector === '.landing-window__head h1') {
+        const head = node.closest('.landing-window__head')
+        const headClipped = head ? clipVisibleRect(head, stickyTop, vw, vh) : null
+        if (headClipped) pillAnchorRect = headClipped.rect
+      }
       return {
-        rect: { left, top, width: right - left, height: bottom - top },
-        clippedTop: !inTopbar && rect.top < minTop,
+        rect: clipped.rect,
+        clippedTop: clipped.clippedTop,
+        isLanding,
+        pillAnchorRect,
       }
     }
   }
@@ -70,7 +88,15 @@ function measureVisibleZones(): MeasuredZone[] {
   for (const spec of THEME_ZONES) {
     if (spec.isPage) continue
     const found = findVisibleRect(spec.selectors, stickyTop)
-    if (found) measured.push({ spec, rect: found.rect, clippedTop: found.clippedTop })
+    if (found) {
+      measured.push({
+        spec,
+        rect: found.rect,
+        clippedTop: found.clippedTop,
+        isLanding: found.isLanding,
+        pillAnchorRect: found.pillAnchorRect,
+      })
+    }
   }
   return measured
 }
@@ -199,6 +225,16 @@ export default function ThemeEditOverlay({
       const ph = pagePillRef.current.offsetHeight
       if (pw > 0 && ph > 0) {
         obstacles.push({ left: 14, top: Math.max(12, vh - 14 - ph), width: pw, height: ph })
+      }
+    }
+    if (document.querySelector('.desktop-landing')) {
+      for (const node of document.querySelectorAll(
+        '.landing-window__head h1, .landing-window__notice, .landing-identity-bar label, .landing-identity-input, .landing-theme-btn, .landing-input, .landing-file-btn, .landing-action-cell__head h2, .landing-announcements__head h2',
+      )) {
+        const r = node.getBoundingClientRect()
+        if (r.width > 0 && r.height > 0) {
+          obstacles.push({ left: r.left, top: r.top, width: r.width, height: r.height })
+        }
       }
     }
     const next = computePillPositions(

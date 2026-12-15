@@ -64,6 +64,15 @@ describe('DesktopLanding history display', () => {
     expect(headHtml).toContain('href="https://daggerheart.cn/pbdh"')
     expect(headHtml).toContain('target="_blank"')
     expect(headHtml).toContain('rel="noreferrer"')
+    expect(headHtml).not.toContain('theme-entry')
     expect(html).toContain('landing-announcements-slot')
+
+    const identityMatch = html.match(/<section class="landing-identity-bar">[\s\S]*?<\/section>/)
+    expect(identityMatch).not.toBeNull()
+    const identityHtml = identityMatch![0]
+    expect(identityHtml).toContain('landing-identity-field')
+    expect(identityHtml).toContain('landing-identity-input')
+    expect(identityHtml).toContain('landing-theme-btn theme-entry')
+    expect(identityHtml).toContain('主题')
   })
 })

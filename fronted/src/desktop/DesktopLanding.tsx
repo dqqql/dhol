@@ -176,7 +176,6 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
           {/* 顶部标题栏 */}
           <header className="landing-window__head">
             <h1>匕首港</h1>
-            <ThemeControl />
             <p className="landing-window__notice">
               玩家请从SRD车卡器<a href="https://dhsheet.top" target="_blank" rel="noreferrer">dhsheet.top</a>或者pbdh车卡器<a href="https://daggerheart.cn/pbdh" target="_blank" rel="noreferrer">daggerheart.cn/pbdh</a>直接发送角色卡至房间，无需文件导入
             </p>
@@ -186,18 +185,21 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
             {/* 玩家称呼（全局前提） */}
             <section className="landing-identity-bar">
               <label htmlFor="nickname">你的称呼</label>
-              <input
-                id="nickname"
-                className="landing-identity-input"
-                value={nickname}
-                maxLength={24}
-                autoComplete="nickname"
-                placeholder="请输入称呼（必填）"
-                onChange={event => setNickname(event.target.value)}
-                onBlur={handleNicknameBlur}
-                onKeyDown={handleNicknameKeyDown}
-                required
-              />
+              <div className="landing-identity-field">
+                <input
+                  id="nickname"
+                  className="landing-identity-input"
+                  value={nickname}
+                  maxLength={24}
+                  autoComplete="nickname"
+                  placeholder="请输入称呼（必填）"
+                  onChange={event => setNickname(event.target.value)}
+                  onBlur={handleNicknameBlur}
+                  onKeyDown={handleNicknameKeyDown}
+                  required
+                />
+                <ThemeControl variant="landing" />
+              </div>
             </section>
 
             {/* 错误提示 */}

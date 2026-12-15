@@ -382,4 +382,95 @@ describe('WYSIWYG visual theme editor', () => {
       }
     }
   })
+
+  it('places landing page pills cleanly without covering headings, inputs, or overlapping across 1280px–1920px', () => {
+    const specById = Object.fromEntries(THEME_ZONES.map(spec => [spec.id, spec]))
+    for (const width of [1280, 1440, 1920]) {
+      const height = width === 1280 ? 800 : width === 1440 ? 900 : 1080
+      const containerLeft = Math.max(20, Math.round((width - 1248) / 2))
+      const winLeft = containerLeft
+      const winTop = 160
+      const winWidth = Math.min(860, width - containerLeft * 2 - 388)
+      const headRect = { left: winLeft + 2, top: winTop + 2, width: winWidth - 4, height: 46 }
+      const h1Rect = { left: winLeft + 22, top: winTop + 14, width: 78, height: 22 }
+      const bodyRect = { left: winLeft + 2, top: winTop + 50, width: winWidth - 4, height: 320 }
+      const idBarRect = { left: winLeft + 26, top: winTop + 74, width: winWidth - 52, height: 81 }
+      const nickInputRect = { left: idBarRect.left + 84, top: idBarRect.top + 18, width: idBarRect.width - 178, height: 45 }
+      const themeBtnRect = { left: nickInputRect.left + nickInputRect.width + 12, top: nickInputRect.top, width: 62, height: 45 }
+      const cardW = Math.floor((winWidth - 52 - 32) / 3)
+      const cardTop = idBarRect.top + idBarRect.height + 20
+      const cardH = 185
+      const card1 = { left: winLeft + 26, top: cardTop, width: cardW, height: cardH }
+      const card2 = { left: card1.left + cardW + 16, top: cardTop, width: cardW, height: cardH }
+      const card3 = { left: card2.left + cardW + 16, top: cardTop, width: cardW, height: cardH }
+      const inviteInput = { left: card2.left + 16, top: card2.top + 60, width: cardW - 32, height: 40 }
+      const createBtn = { left: card1.left + 16, top: card1.top + cardH - 56, width: cardW - 32, height: 40 }
+      const annRect = { left: winLeft + winWidth + 28, top: winTop, width: 360, height: 372 }
+      const annHeadRect = { left: annRect.left + 2, top: annRect.top + 2, width: 356, height: 44 }
+
+      const zones = [
+        { spec: specById.topbar, rect: headRect, isLanding: true },
+        { spec: specById.topbarText, rect: h1Rect, isLanding: true, pillAnchorRect: headRect },
+        { spec: specById.topbarBorder, rect: headRect, isLanding: true },
+        { spec: specById.panelBg, rect: annHeadRect, isLanding: true },
+        { spec: specById.status, rect: idBarRect, isLanding: true },
+        { spec: specById.accent, rect: themeBtnRect, isLanding: true },
+        { spec: specById.characters, rect: card1, isLanding: true },
+        { spec: specById.sidebarBorder, rect: card2, isLanding: true },
+        { spec: specById.sidebarText, rect: card3, isLanding: true },
+        { spec: specById.primaryBtn, rect: createBtn, isLanding: true },
+        { spec: specById.text, rect: bodyRect, isLanding: true },
+        { spec: specById.line, rect: { left: winLeft, top: winTop, width: winWidth, height: 372 }, isLanding: true },
+        { spec: specById.dice, rect: annRect, isLanding: true },
+      ]
+
+      const pillSizes = Object.fromEntries(zones.map(z => [z.spec.id, { width: 96, height: 22 }]))
+      const barObstacle = { left: Math.round((width - 560) / 2), top: 10, width: 560, height: 46 }
+      const pageObstacle = { left: 14, top: height - 46, width: 120, height: 32 }
+      const protectedBoxes = [
+        { id: '__h1__', ...h1Rect },
+        { id: '__nick__', ...nickInputRect },
+        { id: '__themeBtn__', ...themeBtnRect },
+        { id: '__invite__', ...inviteInput },
+      ]
+      const offsets = computePillPositions(
+        zones,
+        pillSizes,
+        [barObstacle, pageObstacle, ...protectedBoxes],
+        { width, height },
+      )
+
+      const boxes = zones.map(z => ({
+        id: z.spec.id,
+        left: z.rect.left + offsets[z.spec.id].left,
+        top: z.rect.top + offsets[z.spec.id].top,
+        width: 96,
+        height: 22,
+      }))
+
+      const allBoxes = [...boxes, { id: '__bar__', ...barObstacle }, { id: '__page__', ...pageObstacle }, ...protectedBoxes]
+      for (let i = 0; i < allBoxes.length; i++) {
+        for (let j = i + 1; j < allBoxes.length; j++) {
+          const a = allBoxes[i], b = allBoxes[j]
+          const ix = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left))
+          const iy = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top))
+          expect(ix * iy, `${width}px landing overlap ${a.id} vs ${b.id}`).toBe(0)
+        }
+      }
+    }
+  })
+
+  it('renders landing ThemeControl variant with Swiss button class without ghost overrides', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(createElement(ThemeControl, { variant: 'landing' }))
+    })
+    const btn = container.querySelector('button.theme-entry') as HTMLButtonElement
+    expect(btn).not.toBeNull()
+    expect(btn.classList.contains('landing-theme-btn')).toBe(true)
+    expect(btn.classList.contains('button--ghost')).toBe(false)
+    act(() => root.unmount())
+  })
 })

@@ -15,7 +15,7 @@ import {
 import ThemeEditOverlay from './ThemeEditOverlay'
 import './theme-control.css'
 
-export default function ThemeControl() {
+export default function ThemeControl({ variant = 'toolbar' }: { variant?: 'toolbar' | 'landing' }) {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [enteringEdit, setEnteringEdit] = useState(false)
@@ -144,7 +144,7 @@ export default function ThemeControl() {
     <>
       <button
         type="button"
-        className="button button--ghost theme-entry"
+        className={variant === 'landing' ? 'landing-theme-btn theme-entry' : 'button button--ghost theme-entry'}
         onClick={() => {
           const current = readTheme()
           setSettings(current)
