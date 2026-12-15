@@ -361,6 +361,15 @@ export class RoomV2Storage {
     this.storage.sql.exec('DELETE FROM panel_v2_map WHERE kind = ? AND id = ?', kind, id)
   }
 
+  deleteTokenLineVfxForToken(tokenId: string): void {
+    for (const row of this.storage.sql.exec<{ id: string; item_json: string }>('SELECT id, item_json FROM panel_v2_map WHERE kind = ?', 'vfx')) {
+      const item = JSON.parse(row.item_json) as MapGroundVfx
+      if (item.geometry.kind === 'token_line' && (item.geometry.fromTokenId === tokenId || item.geometry.toTokenId === tokenId)) {
+        this.storage.sql.exec('DELETE FROM panel_v2_map WHERE kind = ? AND id = ?', 'vfx', row.id)
+      }
+    }
+  }
+
   setMapOverlay(image: string | null): void {
     if (image === null) this.storage.sql.exec('DELETE FROM panel_v2_map_overlay WHERE id = 1')
     else this.storage.sql.exec(`INSERT INTO panel_v2_map_overlay (id, image) VALUES (1, ?)

@@ -201,4 +201,57 @@ describe('MapPanel numbered tools, 1-4 shortcuts, and unified eraser', () => {
     expect(container.textContent).not.toContain('结束场景')
     expect(container.textContent).not.toContain('开始场景')
   })
+
+  it('hovers and erases a persistent token_line VFX in 3 擦除 mode', async () => {
+    const submit = vi.fn()
+    // Default map view is x=5..20, y=10..20 on a 750x500 board (50px per cell)
+    const map: RoomMap = {
+      tokens: [
+        { id: 'tok-a', name: '阿岚', x: 8, y: 14, image: 'druid', labelColor: '#2563eb' },
+        { id: 'tok-b', name: '哥布林', x: 12, y: 14, image: 'ghost', labelColor: '#dc2626' },
+      ],
+      strokes: [],
+      groundVfx: [
+        { id: 'tl-tether', fxId: 'tether', geometry: { kind: 'token_line', fromTokenId: 'tok-a', toTokenId: 'tok-b' }, createdBy: 'gm' },
+      ],
+    }
+    const sync = {
+      options: { roomId: 'room-token-line-test' },
+      mapFailures: () => new Map(),
+      getState: () => ({ room: null, connection: 'connected', save: 'saved', reason: null }),
+      submit,
+      clearMapFailure: vi.fn(),
+      subscribeVfx: () => () => {},
+    } as unknown as RoomSync
+    await act(async () => {
+      root.render(
+        <MapPanel
+          map={map}
+          sync={sync}
+          pending={[]}
+          connected
+          onClose={vi.fn()}
+          automation={normalizeRoomAutomation({ enabled: true, mapEnabled: true, mapVfxEnabled: true })}
+          isGm
+          enemyHand={[]}
+          characters={[]}
+          onMapAttack={vi.fn()}
+        />,
+      )
+    })
+    const board = container.querySelector<SVGSVGElement>('.room-map-board')!
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true })) })
+    expect(board.getAttribute('data-tool')).toBe('eraser')
+
+    // Centers of tok-a (8.5, 14.5) and tok-b (12.5, 14.5) -> midpoint is (10.5, 14.5) -> client (275, 225)
+    await act(async () => {
+      board.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 275, clientY: 225 }))
+    })
+    expect(container.querySelector('[data-ground-vfx-id="tl-tether"]')?.getAttribute('data-vfx-hovered')).toBe('true')
+
+    await act(async () => {
+      board.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 275, clientY: 225 }))
+    })
+    expect(submit).toHaveBeenCalledWith({ type: 'map.vfx.delete', id: 'tl-tether' })
+  })
 })

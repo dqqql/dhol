@@ -164,10 +164,9 @@ type DrawArgs = { [key: string]: any }
         const s = ((params.size * grid) / 50) * (preset.category === "blade" ? MELEE_SCALE : 1),
           radius = params.radius ? params.radius * grid : 120 * s;
         for (const [type, start, duration = 0, key = "self", o = {}] of preset.tracks) {
-          if (type === "Impact" || time < start) continue;
+          if (type === "Impact" || time < start || duration <= 0) continue;
           const t = preset.persistent ? (time - start) % duration : time - start;
           if (t >= duration) continue;
-          if (duration <= 0) continue;
           const [a, b] = String(key).split(':').map(k => resolveAnchor(anchors, k));
           if (!a) continue;
           const dx = b ? b.x - a.x : 0,
@@ -1090,7 +1089,7 @@ type DrawArgs = { [key: string]: any }
         }
       }
       // Assemble opposing rows or a faceted surface with timed cracks.
-      function Assemble({ u, p, s, o, age, radius }: DrawArgs) {
+      function Assemble({ u, t, p, s, o, radius }: DrawArgs) {
         if (o.rows) {
           const k = 1 - phase(Math.max(0, (u - 0.54) / 0.46));
           for (const side of [-1, 1])
@@ -1124,7 +1123,7 @@ type DrawArgs = { [key: string]: any }
         for (const [tone, points] of o.faces) poly(points, tone === "paper" ? W : p[tone], null);
         poly(o.hull, null, K, 2 / scale);
         for (const [delay, points] of o.cracks) {
-          if (age < delay) continue;
+          if (t < delay) continue;
           ctx.beginPath();
           for (let i = 0; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
           paint(null, p.dark, 1.6 / scale);

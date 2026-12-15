@@ -755,7 +755,7 @@ describe('action runner', () => {
     expect(applyCmd?.status?.sourceTokenId).toBe('tok-hero')
   })
 
-  it('plays line VFX (duel) with start=sourceToken and end=targetToken in live mode', async () => {
+  it('creates persistent token_line map.vfx.create for ray/duel/tether and keeps one-shot line VFX transient', async () => {
     const state = room()
     state.automation = { ...state.automation!, mapVfxEnabled: true }
     state.map = {
@@ -765,10 +765,14 @@ describe('action runner', () => {
       ],
       strokes: [],
     }
+    const submitted: Array<Record<string, unknown>> = []
     const played: Array<{ fxId: string; anchors: Record<string, unknown> }> = []
     const script = {
       ...PLAYER_ACTION_PRESETS[5],
-      body: [{ kind: 'play_vfx' as const, id: 'fx-duel', fxId: 'duel' as const, anchor: 'line' as const }],
+      body: [
+        { kind: 'play_vfx' as const, id: 'fx-tether', fxId: 'tether' as const, anchor: 'line' as const, color: '#D9A400', scale: 1.2 },
+        { kind: 'play_vfx' as const, id: 'fx-arrow', fxId: 'arrow' as const, anchor: 'line' as const },
+      ],
     }
     await runActionScript({
       mode: 'live',
@@ -777,12 +781,22 @@ describe('action runner', () => {
       room: state,
       targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
       sync: {
-        submit() { return 'req-vfx' },
+        submit(command) { submitted.push(command as Record<string, unknown>); return 'req-vfx' },
         playVfx(payload) { played.push({ fxId: payload.fxId, anchors: payload.anchors as Record<string, unknown> }); return true },
       },
     })
+    const allCmds = submitted.flatMap(cmd =>
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? (cmd.commands as Array<Record<string, unknown>>) : [cmd],
+    )
+    const createVfx = allCmds.find(cmd => cmd.type === 'map.vfx.create') as { vfx?: Record<string, unknown> } | undefined
+    expect(createVfx?.vfx).toMatchObject({
+      fxId: 'tether',
+      geometry: { kind: 'token_line', fromTokenId: 'tok-hero', toTokenId: 'tok-enemy-1' },
+      color: '#D9A400',
+      scale: 1.2,
+    })
     expect(played).toEqual([{
-      fxId: 'duel',
+      fxId: 'arrow',
       anchors: {
         self: { kind: 'token', tokenId: 'tok-hero' },
         start: { kind: 'token', tokenId: 'tok-hero' },

@@ -76,26 +76,42 @@ function cellIndex(value: number) {
 }
 
 function groundVfxHitRadius(item: MapGroundVfx): number {
-  if (item.geometry.kind === 'line') return 0.65
+  if (item.geometry.kind === 'line' || item.geometry.kind === 'token_line') return 0.65
   const baseRadius = VFX_BY_ID[item.fxId].radiusCells * (item.scale ?? 1)
   return clamp(baseRadius > 0 ? baseRadius * 0.5 : 0.75, 0.75, 2.0)
 }
 
-function groundVfxDistance(item: MapGroundVfx, point: MapPoint): number {
+function resolveGroundVfxLine(item: MapGroundVfx, tokens: ReadonlyMap<string, MapToken>): [MapPoint, MapPoint] | null {
+  if (item.geometry.kind === 'line') return [item.geometry.from, item.geometry.to]
+  if (item.geometry.kind === 'token_line') {
+    const { fromTokenId, toTokenId } = item.geometry
+    const fromToken = tokens.get(fromTokenId)
+    const toToken = tokens.get(toTokenId)
+    if (!fromToken || !toToken) return null
+    const fromHalf = mapTokenSize(fromToken) / 2
+    const toHalf = mapTokenSize(toToken) / 2
+    return [[fromToken.x + fromHalf, fromToken.y + fromHalf], [toToken.x + toHalf, toToken.y + toHalf]]
+  }
+  return null
+}
+
+function groundVfxDistance(item: MapGroundVfx, point: MapPoint, tokens: ReadonlyMap<string, MapToken>): number {
   if (item.geometry.kind === 'point') {
     return Math.hypot(point[0] - item.geometry.point[0], point[1] - item.geometry.point[1])
   }
-  const [a, b] = [item.geometry.from, item.geometry.to]
+  const segment = resolveGroundVfxLine(item, tokens)
+  if (!segment) return Infinity
+  const [a, b] = segment
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const t = dx || dy ? clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy), 0, 1) : 0
   return Math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dy)
 }
 
-function findGroundVfxAt(items: readonly MapGroundVfx[], point: MapPoint): MapGroundVfx | null {
+function findGroundVfxAt(items: readonly MapGroundVfx[], point: MapPoint, tokens: ReadonlyMap<string, MapToken>): MapGroundVfx | null {
   let best: MapGroundVfx | null = null
   let bestDist = Infinity
   for (const item of items) {
-    const dist = groundVfxDistance(item, point)
+    const dist = groundVfxDistance(item, point, tokens)
     if (dist <= groundVfxHitRadius(item) && dist < bestDist) {
       best = item
       bestDist = dist
@@ -673,7 +689,7 @@ export default function MapPanel({
   }
 
   function eraseGroundVfx(point: MapPoint) {
-    const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+    const hit = findGroundVfxAt(map.groundVfx ?? [], point, projected.tokens)
     if (hit) {
       submit({ type: 'map.vfx.delete', id: hit.id })
       setHoverGroundVfxId(null)
@@ -818,7 +834,7 @@ export default function MapPanel({
       if (strokeId) {
         setHoverGroundVfxId(null)
       } else {
-        const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+        const hit = findGroundVfxAt(map.groundVfx ?? [], point, projected.tokens)
         setHoverGroundVfxId(hit?.id ?? null)
       }
     }
@@ -906,6 +922,7 @@ export default function MapPanel({
   const mapBoard = (
         <svg
           ref={board}
+          data-spotlight-active={spotlightTokenId ? 'true' : undefined}
           className={`room-map-board ${isPanning ? 'is-panning' : ''} ${isSpaceHeld ? 'is-space-held' : ''}`}
           data-tool={minimized ? 'readonly' : tool}
           aria-label="40 × 40 格房间地图"
@@ -965,8 +982,9 @@ export default function MapPanel({
                 </g>
               )
             }
-            const [x1, y1] = item.geometry.from
-            const [x2, y2] = item.geometry.to
+            const segment = resolveGroundVfxLine(item, projected.tokens)
+            if (!segment) return null
+            const [[x1, y1], [x2, y2]] = segment
             return (
               <g key={`vfx-${item.id}`} data-ground-vfx-id={item.id} data-vfx-hovered={isHovered || undefined} pointerEvents="none">
                 {isHovered && (
@@ -1091,6 +1109,7 @@ export default function MapPanel({
                     data-token-id={token.id}
                     data-cell={`${token.x},${token.y}`}
                     data-token-size={footprint}
+                    data-spotlighted={isSpotlighted || undefined}
                     data-in-range={inRange || undefined}
                     data-token-status={projected.pendingTokens.has(token.id) ? 'pending' : 'confirmed'}
                     data-move-mode={tokenMoveModes[token.id] ?? 'knockback'}
@@ -1103,32 +1122,15 @@ export default function MapPanel({
                       {token.name}
                     </title>
 
-                    {/* 聚焦高亮环 */}
+                    {/* 聚焦：地面柔影 + 整个 Token 轻微悬浮、倾斜并缓慢呼吸（其余 Token 在 CSS 中退居次层） */}
                     {isSpotlighted && (
-                      <g className="room-map-spotlight-ring" data-spotlight-token={token.id} pointerEvents="none">
-                        <rect
-                          x={centerX - size / 2 - 0.1}
-                          y={centerY - size / 2 - 0.1}
-                          width={size + 0.2}
-                          height={size + 0.2}
-                          fill="none"
-                          stroke="var(--yellow)"
-                          strokeWidth="0.085"
-                        />
-                        <rect
-                          x={centerX - size / 2 - 0.15}
-                          y={centerY - size / 2 - 0.15}
-                          width={size + 0.3}
-                          height={size + 0.3}
-                          fill="none"
-                          stroke="var(--ink-strong)"
-                          strokeWidth="0.025"
-                          strokeDasharray="0.14 0.08"
-                        />
-                      </g>
+                      <ellipse className="room-map-spotlight-shadow" data-spotlight-token={token.id} cx={centerX} cy={centerY + size / 2 - 0.02} rx={size * 0.36} ry={size * 0.07} pointerEvents="none" />
                     )}
-
-                    {/* 选中高亮光环 */}
+                    <g
+                      className={isSpotlighted ? 'room-map-spotlight-float' : undefined}
+                      style={isSpotlighted ? { transformOrigin: `${centerX}px ${centerY}px` } : undefined}
+                    >
+{/* 选中高亮光环 */}
                     {isSelected && (
                       <g className="room-map-selection-halo">
                         <circle
@@ -1178,6 +1180,7 @@ export default function MapPanel({
                       </g>
                     )}
                     <circle cx={centerX} cy={centerY} r={size / 2} fill="transparent" />
+                    </g>
                   </g>
                 )
               })

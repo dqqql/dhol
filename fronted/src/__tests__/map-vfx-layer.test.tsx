@@ -77,6 +77,21 @@ describe('map VFX canvas', () => {
       const selfAnchors = engine.playPreset.mock.calls[0][1]
       expect(resolve(selfAnchors, 'self')).toEqual({ x: 75, y: 75 })
 
+      // Re-rendering with fresh map/statuses/statusDefs object references must NOT stop or restart the persistent status VFX
+      await act(async () => {
+        root.render(
+          <MapVfxLayer
+            map={{ ...map, tokens: map.tokens.map(token => ({ ...token })) }}
+            sync={sync}
+            view={{ x: 5, y: 10, zoom: 1 }}
+            statuses={statuses.map(status => ({ ...status }))}
+            statusDefs={statusDefs.map(def => ({ ...def }))}
+          />,
+        )
+      })
+      expect(engine.playPreset).toHaveBeenCalledTimes(1)
+      expect(engine.stop).toHaveBeenCalledTimes(0)
+
       // Transient vfx.play for persistent line VFX ('duel', speed 2) auto-stops after 1400/2 = 700ms
       await act(async () => {
         for (const listener of listeners) {
@@ -113,6 +128,42 @@ describe('map VFX canvas', () => {
     } finally {
       host.remove()
       vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('tracks persistent token_line groundVfx live across token moves and stops when an endpoint token is deleted', async () => {
+    ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    engine.playPreset.mockClear()
+    engine.stop.mockClear()
+    engine.destroy.mockClear()
+    vi.stubGlobal('ResizeObserver', class { observe = vi.fn(); disconnect = vi.fn() })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 750, height: 500 } as DOMRect)
+    const sync = { subscribeVfx() { return () => {} } } as unknown as RoomSync
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const tokA = { id: 'tok-a', name: '阿岚', x: 6, y: 11, image: '', labelColor: '#2563eb' }
+    const tokB = { id: 'tok-b', name: '哥布林', x: 8, y: 11, image: '', labelColor: '#dc2626' }
+    const tether = { id: 'tl-1', fxId: 'tether' as const, geometry: { kind: 'token_line' as const, fromTokenId: 'tok-a', toTokenId: 'tok-b' }, createdBy: 'gm' }
+    try {
+      await act(async () => {
+        root.render(<MapVfxLayer map={{ tokens: [tokA, tokB], strokes: [], groundVfx: [tether] }} sync={sync} view={{ x: 5, y: 10, zoom: 1 }} />)
+      })
+      expect(engine.playPreset).toHaveBeenCalledTimes(1)
+      const anchors = engine.playPreset.mock.calls[0][1]
+      expect(resolve(anchors, 'start')).toEqual({ x: 75, y: 75 })
+      expect(resolve(anchors, 'end')).toEqual({ x: 175, y: 75 })
+
+      // Delete tok-b -> token_line stops automatically
+      await act(async () => {
+        root.render(<MapVfxLayer map={{ tokens: [tokA], strokes: [], groundVfx: [tether] }} sync={sync} view={{ x: 5, y: 10, zoom: 1 }} />)
+      })
+      expect(engine.stop).toHaveBeenCalledTimes(1)
+      await act(async () => { root.unmount() })
+    } finally {
+      host.remove()
       vi.unstubAllGlobals()
     }
   })

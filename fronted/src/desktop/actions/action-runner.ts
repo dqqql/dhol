@@ -19,6 +19,7 @@ import {
   toActorKey,
   validateActionScript,
   MAP_SIZE,
+  isTokenLineVfxId,
   mapTokenSize,
   MOVE_RANGE_RADIUS,
   VFX_BY_ID,
@@ -950,13 +951,35 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           if (!selected.length) { step.text = '已达到单次行动特效上限'; break }
           step.text = `播放「${VFX_BY_ID[block.fxId].nameZh}」${selected.length > 1 ? ` × ${selected.length}` : ''}`
           vfxCount += selected.length
-          if (options.mode === 'live' && room.automation?.mapVfxEnabled && options.sync?.playVfx) {
-            flush()
-            for (const end of selected) {
-              const anchors = isLine
-                ? { self: sourceAnchor!, start: sourceAnchor!, end }
-                : { self: end, start: sourceAnchor ?? end, end }
-              options.sync.playVfx({ fxId: block.fxId, anchors, color: block.color, scale: block.scale, speed: block.speed })
+          if (options.mode === 'live' && room.automation?.mapVfxEnabled) {
+            if (isTokenLineVfxId(block.fxId)) {
+              if (sourceAnchor?.kind === 'token') {
+                let created = 0
+                for (const end of selected) {
+                  if (end.kind !== 'token' || end.tokenId === sourceAnchor.tokenId) continue
+                  submit({
+                    type: 'map.vfx.create',
+                    vfx: {
+                      id: crypto.randomUUID(),
+                      fxId: block.fxId,
+                      geometry: { kind: 'token_line', fromTokenId: sourceAnchor.tokenId, toTokenId: end.tokenId },
+                      ...(block.color !== undefined ? { color: block.color } : {}),
+                      ...(block.scale !== undefined ? { scale: block.scale } : {}),
+                      ...(block.speed !== undefined ? { speed: block.speed } : {}),
+                    },
+                  })
+                  created++
+                }
+                if (created === 0) step.text = '未找到可连线的不同目标棋子'
+              }
+            } else if (options.sync?.playVfx) {
+              flush()
+              for (const end of selected) {
+                const anchors = isLine
+                  ? { self: sourceAnchor!, start: sourceAnchor!, end }
+                  : { self: end, start: sourceAnchor ?? end, end }
+                options.sync.playVfx({ fxId: block.fxId, anchors, color: block.color, scale: block.scale, speed: block.speed })
+              }
             }
           }
           break

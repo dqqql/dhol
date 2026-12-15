@@ -6,12 +6,15 @@ import { tokenActorKey } from './map-geometry'
 
 interface View { x: number; y: number; zoom: number }
 
+const EMPTY_STATUSES: readonly ActorStatus[] = []
+const EMPTY_STATUS_DEFS: readonly RoomStatusDef[] = []
+
 export default function MapVfxLayer({
   map,
   sync,
   view,
-  statuses = [],
-  statusDefs = [],
+  statuses = EMPTY_STATUSES,
+  statusDefs = EMPTY_STATUS_DEFS,
 }: {
   map: RoomMap
   sync: RoomSync
@@ -33,12 +36,26 @@ export default function MapVfxLayer({
   const syncGround = () => {
     const engine = engineRef.current
     if (!engine) return
-    const entries = mapRef.current.groundVfx ?? []
+    const tokens = mapRef.current.tokens
+    const entries = (mapRef.current.groundVfx ?? []).filter(item => {
+      if (item.geometry.kind !== 'token_line') return true
+      const { fromTokenId, toTokenId } = item.geometry
+      return tokens.some(t => t.id === fromTokenId) && tokens.some(t => t.id === toTokenId)
+    })
     const current = handlesRef.current
     const ids = new Set(entries.map(item => item.id))
     for (const [id, handle] of current) if (!ids.has(id)) { engine.stop(handle); current.delete(id) }
     for (const item of entries) if (!current.has(item.id)) {
-      const anchors = groundAnchors(item)
+      let anchors: VfxAnchors
+      if (item.geometry.kind === 'token_line') {
+        anchors = {}
+        refs.current.set(anchors, {
+          start: { kind: 'token', tokenId: item.geometry.fromTokenId },
+          end: { kind: 'token', tokenId: item.geometry.toTokenId },
+        })
+      } else {
+        anchors = groundAnchors(item)
+      }
       const handle = engine.playPreset(item.fxId, anchors, { color: item.color, scale: item.scale, speed: item.speed })
       if (handle) current.set(item.id, handle)
     }
@@ -178,5 +195,8 @@ function groundAnchors(item: MapGroundVfx): VfxAnchors {
     const point = { x: item.geometry.point[0], y: item.geometry.point[1] }
     return { self: point, start: point, end: point }
   }
-  return { start: { x: item.geometry.from[0], y: item.geometry.from[1] }, end: { x: item.geometry.to[0], y: item.geometry.to[1] } }
+  if (item.geometry.kind === 'line') {
+    return { start: { x: item.geometry.from[0], y: item.geometry.from[1] }, end: { x: item.geometry.to[0], y: item.geometry.to[1] } }
+  }
+  return {}
 }

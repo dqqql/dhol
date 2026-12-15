@@ -12,7 +12,7 @@ export class CommandFailure extends Error {
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
 export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'setSceneActive' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
-type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'mapHasVfx' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
+type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'mapHasVfx' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'> & Partial<Pick<RoomV2Storage, 'deleteTokenLineVfxForToken'>>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') && command.type !== 'map.setSpotlight' }
 function tokenActorKey(token: MapToken): `pc:${string}` | `enemy:${string}` {
@@ -194,6 +194,7 @@ export class RoomV2Commands {
         if (!map.mapToken(command.id)) return unchanged
         return change({ type: 'map.token.deleted', id: command.id }, () => {
           map.deleteMapItem('token', command.id)
+          map.deleteTokenLineVfxForToken?.(command.id)
           if ((context?.metaRow.spotlight_token_id ?? this.db.metaRow()?.spotlight_token_id) === command.id) {
             this.db.setSpotlightTokenId?.(null)
             if (context) context.metaRow.spotlight_token_id = null

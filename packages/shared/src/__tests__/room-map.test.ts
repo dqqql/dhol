@@ -77,3 +77,18 @@ describe('map token footprints', () => {
     expect(() => parseMapOperation({ type: 'map.token.update', id: token.id, patch: { size } })).toThrow()
   })
 })
+
+describe('persistent token_line VFX geometry', () => {
+  it.each(['ray', 'duel', 'tether'] as const)('accepts %s token_line in map.vfx.create and backup parsing', fxId => {
+    const vfx = { id: `tl-${fxId}`, fxId, geometry: { kind: 'token_line' as const, fromTokenId: 'tok-a', toTokenId: 'tok-b' }, color: '#D9A400', scale: 1.2, speed: 1 }
+    expect(parseMapOperation({ type: 'map.vfx.create', vfx })).toEqual({ type: 'map.vfx.create', vfx })
+    expect(parseRoomMap({ tokens: [], strokes: [], groundVfx: [{ ...vfx, createdBy: 'gm' }] }).groundVfx).toEqual([{ ...vfx, createdBy: 'gm' }])
+  })
+
+  it('rejects non-token-line fxIds and identical endpoints for token_line', () => {
+    expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-1', fxId: 'fireball', geometry: { kind: 'token_line', fromTokenId: 'tok-a', toTokenId: 'tok-b' } } })).toThrow()
+    expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-2', fxId: 'fog', geometry: { kind: 'token_line', fromTokenId: 'tok-a', toTokenId: 'tok-b' } } })).toThrow()
+    expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-3', fxId: 'tether', geometry: { kind: 'token_line', fromTokenId: 'tok-a', toTokenId: 'tok-a' } } })).toThrow()
+    expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-4', fxId: 'tether', geometry: { kind: 'line', from: [1, 1], to: [5, 5] } } })).toThrow()
+  })
+})

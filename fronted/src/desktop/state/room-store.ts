@@ -46,7 +46,15 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'clock.deleted': return { ...base, clocks: room.clocks.filter(clock => clock.id !== event.id) }
     case 'map.overlay.changed': return { ...base, map: { ...map, overlay: event.image } }
     case 'map.token.changed': return { ...base, map: { ...map, tokens: map.tokens.some(item => item.id === event.token.id) ? map.tokens.map(item => item.id === event.token.id ? event.token : item) : [...map.tokens, event.token] } }
-    case 'map.token.deleted': return { ...base, ...(room.spotlightTokenId === event.id ? { spotlightTokenId: null } : {}), map: { ...map, tokens: map.tokens.filter(item => item.id !== event.id) } }
+    case 'map.token.deleted': return {
+      ...base,
+      ...(room.spotlightTokenId === event.id ? { spotlightTokenId: null } : {}),
+      map: {
+        ...map,
+        tokens: map.tokens.filter(item => item.id !== event.id),
+        groundVfx: (map.groundVfx ?? []).filter(item => item.geometry.kind !== 'token_line' || (item.geometry.fromTokenId !== event.id && item.geometry.toTokenId !== event.id)),
+      },
+    }
     case 'map.stroke.added': return { ...base, map: { ...map, strokes: [...map.strokes, event.stroke] } }
     case 'map.stroke.deleted': return { ...base, map: { ...map, strokes: map.strokes.filter(item => item.id !== event.id) } }
     case 'map.vfx.created': return { ...base, map: { ...map, groundVfx: [...(map.groundVfx ?? []).filter(item => item.id !== event.vfx.id), event.vfx] } }
