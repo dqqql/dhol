@@ -1,4 +1,5 @@
 import LandingAnnouncements from './LandingAnnouncements'
+import SupportDialog from './components/SupportDialog'
 import ThemeControl from './components/ThemeControl'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { apiBase, type DesktopSession } from './desktop-api'
@@ -26,6 +27,7 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
   })
   const [animKey, setAnimKey] = useState(0)
   const [historyMenu, setHistoryMenu] = useState<{ nickname: string; code: string; x: number; y: number } | null>(null)
+  const [supportOpen, setSupportOpen] = useState(false)
   const historyMenuRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -199,6 +201,13 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
                   required
                 />
                 <ThemeControl variant="landing" />
+                <button
+                  type="button"
+                  className="landing-theme-btn landing-support-btn"
+                  onClick={() => setSupportOpen(true)}
+                >
+                  支持我❤️
+                </button>
               </div>
             </section>
 
@@ -328,6 +337,7 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
           </section>
         )}
       </div>
+      {supportOpen && <SupportDialog onClose={() => setSupportOpen(false)} />}
     </main>
   )
 }
