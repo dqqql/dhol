@@ -116,7 +116,12 @@ type DrawArgs = { [key: string]: any }
         shake = 0,
         flash: boolean | string = false;
       function InvertFlash() {
-        if (!api.backdrop) { api.onInvertFlash?.(); return; }
+        if (!api.backdrop) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.fillRect(0, 0, api.width, api.height);
+          api.onInvertFlash?.();
+          return;
+        }
         ctx.globalCompositeOperation = 'destination-over';
         api.backdrop();
         ctx.globalCompositeOperation = 'difference';

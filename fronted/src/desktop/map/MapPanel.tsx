@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap, type VfxAnchor } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import { resolveDynamicInt } from '../actions/action-runner'
@@ -15,7 +15,11 @@ import MiniMap from './MiniMap'
 import TokenStatusBars from './TokenStatusBars'
 import TokenStatusBadges from './TokenStatusBadges'
 import { animateMapWindow } from './map-window-animation'
+import MapVfxLayer from './MapVfxLayer'
+import type { VfxSelection } from '../vfx/VfxPickerDialog'
 import './map.css'
+
+const VfxPickerDialog = lazy(() => import('../vfx/VfxPickerDialog'))
 
 const RANGE_TO_INDEX: Partial<Record<ActionRange, number>> = {
   melee: 1,
@@ -50,13 +54,14 @@ const TOOLS = [
 ] as const
 
 type View = typeof DEFAULT_VIEW
-type Tool = typeof TOOLS[number][0] | 'place' | 'shape'
+type Tool = typeof TOOLS[number][0] | 'place' | 'shape' | 'vfx_play' | 'vfx_ground' | 'vfx_erase'
 type StrokeStatus = 'drawing' | 'confirmed' | 'pending' | 'failed' | 'erasing'
 type Gesture =
   | { type: 'pan'; pointer: number; from: MapPoint; view: View; button: number; startClient: MapPoint; tokenId: string | null; moved: boolean }
   | { type: 'pen'; pointer: number; stroke: MapStroke }
   | { type: 'shape'; pointer: number; stroke: MapStroke; from: MapPoint; shape: MapShape }
   | { type: 'token'; pointer: number; from: MapPoint; offset: MapPoint; id: string; origin: MapPoint }
+  | { type: 'vfx'; pointer: number; from: MapPoint }
 
 function moveView(view: View): View {
   const visibleW = VIEW_WIDTH / view.zoom
@@ -298,6 +303,14 @@ export default function MapPanel({
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [addMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
+  const vfxPreferenceKey = `dhol-map-vfx-display-${sync.options.roomId}`
+  const [displayVfx, setDisplayVfx] = useState(() => {
+    try { const saved = localStorage.getItem(vfxPreferenceKey); if (saved !== null) return saved === 'true' } catch { /* storage unavailable */ }
+    return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  })
+  useEffect(() => { try { localStorage.setItem(vfxPreferenceKey, String(displayVfx)) } catch { /* storage unavailable */ } }, [displayVfx, vfxPreferenceKey])
+  const [vfxPickerMode, setVfxPickerMode] = useState<'one_shot' | 'ground' | null>(null)
+  const [vfxSelection, setVfxSelection] = useState<VfxSelection | null>(null)
   const [shape, setShape] = useState<MapShape>('rectangle')
   const [image, setImage] = useState<typeof MAP_IMAGES[number]>('bard')
   const [color, setColor] = useState('#111111')
@@ -583,6 +596,36 @@ export default function MapPanel({
     ]
   }
 
+  function placeVfx(from: MapPoint, to: MapPoint, target: Element) {
+    if (!vfxSelection || !automation.mapVfxEnabled) return
+    const fx = VFX_BY_ID[vfxSelection.fxId]
+    const end = mapPoint(to)
+    const start = mapPoint(from)
+    if (tool === 'vfx_ground') {
+      if (!fx.groundPlaceable) return
+      submit({ type: 'map.vfx.create', vfx: { id: crypto.randomUUID(), fxId: vfxSelection.fxId, geometry: fx.spatial === 'line' ? { kind: 'line', from: start, to: end } : { kind: 'point', point: end }, color: vfxSelection.color, scale: vfxSelection.scale } })
+      return
+    }
+    const tokenId = target.closest('[data-token-id]')?.getAttribute('data-token-id')
+    const targetAnchor: VfxAnchor = tokenId ? { kind: 'token', tokenId } : { kind: 'point', point: end }
+    const anchors = fx.spatial === 'self' || fx.spatial === 'point'
+      ? { self: targetAnchor, start: targetAnchor, end: targetAnchor }
+      : { start: { kind: 'point' as const, point: start }, end: targetAnchor, self: targetAnchor }
+    sync.playVfx({ fxId: vfxSelection.fxId, anchors, color: vfxSelection.color, scale: vfxSelection.scale })
+  }
+
+  function eraseGroundVfx(point: MapPoint) {
+    const distance = (item: NonNullable<RoomMap['groundVfx']>[number]) => {
+      if (item.geometry.kind === 'point') return Math.hypot(point[0] - item.geometry.point[0], point[1] - item.geometry.point[1])
+      const [a, b] = [item.geometry.from, item.geometry.to]
+      const dx = b[0] - a[0], dy = b[1] - a[1]
+      const t = dx || dy ? clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy), 0, 1) : 0
+      return Math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dy)
+    }
+    const nearest = [...(map.groundVfx ?? [])].sort((a, b) => distance(a) - distance(b))[0]
+    if (nearest && distance(nearest) <= 0.7) submit({ type: 'map.vfx.delete', id: nearest.id })
+  }
+
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if (gesture.current) return
     if (aiming && event.button === 0) {
@@ -624,6 +667,13 @@ export default function MapPanel({
     if (isPan) {
       gesture.current = { type: 'pan', pointer: event.pointerId, view, from: point, button: event.button, startClient: [event.clientX, event.clientY], tokenId: target.closest('[data-token-id]')?.getAttribute('data-token-id') ?? null, moved: false }
       if (event.button !== 2) setIsPanning(true)
+    } else if (tool === 'vfx_erase') {
+      eraseGroundVfx(point)
+    } else if (tool === 'vfx_play' || tool === 'vfx_ground') {
+      if (!vfxSelection) return
+      const shape = VFX_BY_ID[vfxSelection.fxId].spatial
+      if (shape === 'line' || shape === 'cone') gesture.current = { type: 'vfx', pointer: event.pointerId, from: mapPoint(point) }
+      else placeVfx(point, point, target)
     } else if (tool === 'eraser') {
       const id = target.closest('[data-stroke-id]')?.getAttribute('data-stroke-id')
       if (id && sync.mapFailures().has(id)) sync.clearMapFailure(id)
@@ -730,7 +780,7 @@ export default function MapPanel({
     } else if (active.type === 'shape') {
       const points = shapePoints(active.shape, active.from, mapPoint(point))
       setDraft(points.length ? { ...active.stroke, points } : null)
-    } else {
+    } else if (active.type === 'token') {
       const [x, y] = dragPosition(active, point)
       setDragged({ id: active.id, position: [x + active.offset[0], y + active.offset[1]], anchor: [x, y] })
     }
@@ -764,6 +814,8 @@ export default function MapPanel({
         submit({ type: 'map.stroke.add', stroke: { ...active.stroke, points } })
         setTool('pen')
       }
+    } else if (!cancelled && active.type === 'vfx') {
+      placeVfx(active.from, pointAt(event), event.target as Element)
     } else if (!cancelled && active.type === 'token') {
       setRecentlyDraggedId(active.id)
       if (dragTransitionTimer.current !== null) window.clearTimeout(dragTransitionTimer.current)
@@ -822,6 +874,9 @@ export default function MapPanel({
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="var(--theme-line)" strokeWidth=".1" />
+          {!minimized && (map.groundVfx ?? []).map(item => item.geometry.kind === 'point'
+            ? <circle key={`vfx-${item.id}`} cx={item.geometry.point[0]} cy={item.geometry.point[1]} r="0.25" fill="none" stroke={item.color ?? VFX_BY_ID[item.fxId].color} strokeWidth="0.07" pointerEvents="none" />
+            : <line key={`vfx-${item.id}`} x1={item.geometry.from[0]} y1={item.geometry.from[1]} x2={item.geometry.to[0]} y2={item.geometry.to[1]} stroke={item.color ?? VFX_BY_ID[item.fxId].color} strokeWidth="0.08" strokeDasharray="0.15 0.1" pointerEvents="none" />)}
 
           {/* 地图中心十字标记 (20, 20) */}
           <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="var(--theme-mapGridMajor)" strokeWidth=".06" strokeLinecap="round" />
@@ -1077,6 +1132,13 @@ export default function MapPanel({
             ))}
           </div>
 
+          <div className="room-map-tool-group" aria-label="法术特效工具">
+            <button type="button" className="room-map-btn" disabled={!automation.mapVfxEnabled} onClick={() => setVfxPickerMode('one_shot')}>即兴放特效</button>
+            <button type="button" className="room-map-btn" disabled={!automation.mapVfxEnabled} onClick={() => setVfxPickerMode('ground')}>放置地面特效</button>
+            <button type="button" className={`room-map-btn ${tool === 'vfx_erase' ? 'is-active' : ''}`} disabled={!automation.mapVfxEnabled} aria-pressed={tool === 'vfx_erase'} onClick={() => setTool('vfx_erase')}>清除地面特效</button>
+            <label className="room-map-vfx-toggle"><input type="checkbox" checked={displayVfx} onChange={event => setDisplayVfx(event.target.checked)} />特效显示</label>
+          </div>
+
           <div className="room-map-divider" />
 
           {/* 画笔调色盘与粗细 */}
@@ -1212,8 +1274,13 @@ export default function MapPanel({
       </div>
 
       <div className="room-map-board-container">
-        {mapBoard}
+        <div className="room-map-vfx-stage">
+          {mapBoard}
+          {displayVfx && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} />}
+        </div>
       </div>
+
+      {vfxPickerMode && <Suspense fallback={null}><VfxPickerDialog mode={vfxPickerMode} value={vfxSelection ?? undefined} onClose={() => setVfxPickerMode(null)} onChoose={selection => { setVfxSelection(selection); setTool(vfxPickerMode === 'ground' ? 'vfx_ground' : 'vfx_play'); setVfxPickerMode(null) }} /></Suspense>}
 
       {contextMenu && (
         <MapContextMenu

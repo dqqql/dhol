@@ -46,6 +46,8 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'map.token.deleted': return { ...base, map: { ...map, tokens: map.tokens.filter(item => item.id !== event.id) } }
     case 'map.stroke.added': return { ...base, map: { ...map, strokes: [...map.strokes, event.stroke] } }
     case 'map.stroke.deleted': return { ...base, map: { ...map, strokes: map.strokes.filter(item => item.id !== event.id) } }
+    case 'map.vfx.created': return { ...base, map: { ...map, groundVfx: [...(map.groundVfx ?? []).filter(item => item.id !== event.vfx.id), event.vfx] } }
+    case 'map.vfx.deleted': return { ...base, map: { ...map, groundVfx: (map.groundVfx ?? []).filter(item => item.id !== event.id) } }
     default: return base
   }
 }

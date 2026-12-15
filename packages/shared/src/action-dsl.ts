@@ -1,4 +1,6 @@
 import type { CharacterAttribute } from './character-panel'
+import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
+import { MAP_SIZE, type MapPoint } from './room-map'
 import {
   ACTION_ADVANTAGE_ZH,
   ACTION_DAMAGE_TYPE_ZH,
@@ -41,6 +43,7 @@ export type ActionCondition =
   | { kind: 'resource_check'; target: 'self' | 'room'; resource: 'hope' | 'fear' | 'indicator'; indicatorName?: string; op: 'gte' | 'lte'; value: number }
 export interface DamageConditionalBonus { id: string; condition?: ActionCondition; formula: string; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; label?: string }
 export type ActionBlock =
+  | { kind: 'play_vfx'; id: string; fxId: VfxId; anchor: 'self' | 'selected_target' | 'map_point'; targetMode?: 'first' | 'each'; point?: MapPoint; color?: string; scale?: number }
   | { kind: 'pay_resource'; id: string; actor: 'self' | 'room'; resource: ActionResourceKind; indicatorName?: string; amount: DynamicInt; onInsufficient?: 'warn' | 'abort' }
   | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: DynamicInt }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: DynamicInt; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
@@ -117,6 +120,14 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'move_token': { const mode = b.distanceMode ?? 'cells'; const distanceValid = mode === 'to_range' ? enums(b.targetRange,aoeRanges) && b.cells === undefined : mode === 'cells' && b.targetRange === undefined && (b.target === 'area' ? b.cells === undefined || int(b.cells,1,30) : int(b.cells,1,30)); valid = enums(b.direction,['knockback','pull']) && (b.distanceMode === undefined || enums(b.distanceMode,['cells','to_range'])) && (b.collision === undefined || enums(b.collision,['pass_through','stop'])) && distanceValid && (b.target === 'targets' || b.target === 'self' || b.target === 'area' && enums(b.range,aoeRanges) && (b.faction === undefined || enums(b.faction,['all','ally','enemy']))); break }
         case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset','delete']) && (b.delta === undefined || dynamicIntValid(b.delta,-12,12)) && (b.max === undefined || dynamicIntValid(b.max,2,12)); break
         case 'broadcast_log': valid = str(b.text,1000) && (b.title === undefined || str(b.title,80)) && (b.tag === undefined || str(b.tag,32)); break
+        case 'play_vfx': {
+          valid = isOneShotVfxId(b.fxId) && enums(b.anchor, ['self', 'selected_target', 'map_point']) &&
+            (b.targetMode === undefined || b.anchor === 'selected_target' && enums(b.targetMode, ['first', 'each'])) &&
+            (b.point === undefined && b.anchor !== 'map_point' || b.anchor === 'map_point' && Array.isArray(b.point) && b.point.length === 2 && b.point.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= MAP_SIZE)) &&
+            (b.color === undefined || isValidHexColor(b.color)) && (b.scale === undefined || typeof b.scale === 'number' && Number.isFinite(b.scale) && b.scale >= 0.25 && b.scale <= 3) &&
+            (b.anchor !== 'self' || VFX_BY_ID[b.fxId as VfxId]?.spatial !== 'line' && VFX_BY_ID[b.fxId as VfxId]?.spatial !== 'cone')
+          break
+        }
       }
       if (!valid) throw new Error('INVALID_ACTION_BLOCK')
     }
@@ -223,6 +234,7 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
         return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」${maxLabel}${deltaLabel}`
       }
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
+      case 'play_vfx': return `在${b.anchor === 'self' ? '自身' : b.anchor === 'map_point' ? '地图落点' : b.targetMode === 'each' ? '每个已选目标' : '已选目标'}播放「${VFX_BY_ID[b.fxId].nameZh}」${b.scale !== undefined ? `（${b.scale} 倍）` : ''}`
       case 'if_else': return `如果${conditionLabel(b.condition)}`
       case 'prompt_choice': return `选择：${b.title}${b.skippable ? `（可${b.skipLabel ?? '跳过'}）` : ''}`
     } })()

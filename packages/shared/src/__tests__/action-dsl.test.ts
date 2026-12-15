@@ -4,6 +4,14 @@ import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
+  it('validates one-shot VFX blocks and renders their Chinese summary', () => {
+    const base = PLAYER_ACTION_PRESETS[0]
+    const block = { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'selected_target', targetMode: 'each', color: '#ff4400', scale: 1.5 }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [block] })).join(' ')).toContain('每个已选目标')
+    for (const invalid of [{ ...block, fxId: 'fire' }, { ...block, anchor: 'map_point' }, { ...block, scale: 4 }, { ...block, color: 'red' }, { ...block, fxId: 'icewall', anchor: 'self' }]) {
+      expect(() => validateActionScript({ ...base, body: [invalid] })).toThrow()
+    }
+  })
   it('renders choice and condition steps as indented groups without repeating option labels', () => {
     const script = validateActionScript({ ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice', id: 'choice', title: '发射数量', skippable: true, options: [{ id: 'one', label: '发射 1 发 (1d10)', blocks: [{ kind: 'if_else', id: 'hit', condition: { kind: 'last_roll', outcome: 'hit' }, thenBlocks: [{ kind: 'deal_damage', id: 'damage', formula: '1d10', damageType: 'magic' }] }] }] }] })
     const lines = renderActionSummaryZh(script)

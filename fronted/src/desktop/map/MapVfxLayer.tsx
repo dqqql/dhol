@@ -1,0 +1,107 @@
+import { useEffect, useRef } from 'react'
+import { mapTokenSize, type MapGroundVfx, type RoomMap, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import type { RoomSync } from '../state/room-sync'
+import type { VfxAnchors, VfxEngine, VfxHandle, VfxPoint } from '../vfx/types'
+
+interface View { x: number; y: number; zoom: number }
+
+export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: RoomSync; view: View }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const engineRef = useRef<VfxEngine | null>(null)
+  const handlesRef = useRef(new Map<string, VfxHandle>())
+  const viewRef = useRef(view)
+  const mapRef = useRef(map)
+  const refs = useRef(new WeakMap<VfxAnchors, VfxPlayMessage['anchors']>())
+  const pending = useRef<VfxPlayMessage[]>([])
+
+  const syncGround = () => {
+    const engine = engineRef.current
+    if (!engine) return
+    const entries = mapRef.current.groundVfx ?? []
+    const current = handlesRef.current
+    const ids = new Set(entries.map(item => item.id))
+    for (const [id, handle] of current) if (!ids.has(id)) { engine.stop(handle); current.delete(id) }
+    for (const item of entries) if (!current.has(item.id)) {
+      const anchors = groundAnchors(item)
+      const handle = engine.playPreset(item.fxId, anchors, { color: item.color, scale: item.scale })
+      if (handle) current.set(item.id, handle)
+    }
+  }
+
+  useEffect(() => { mapRef.current = map; syncGround() }, [map])
+  useEffect(() => {
+    let active = true
+    const canvas = canvasRef.current
+    const stage = canvas?.parentElement
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !stage || !ctx) return
+    const resolve = (anchors: VfxAnchors, key: string): VfxPoint | undefined => {
+      const reference = refs.current.get(anchors)?.[key as keyof VfxPlayMessage['anchors']]
+      let point = anchors[key]
+      if (reference?.kind === 'point') point = { x: reference.point[0], y: reference.point[1] }
+      if (reference?.kind === 'token') {
+        const token = mapRef.current.tokens.find(item => item.id === reference.tokenId)
+        point = token ? { x: token.x + mapTokenSize(token) / 2, y: token.y + mapTokenSize(token) / 2 } : undefined
+      }
+      if (!point) return undefined
+      const frame = viewRef.current
+      const width = stage.getBoundingClientRect().width
+      const cell = width / (15 / frame.zoom)
+      return { x: (point.x - frame.x) * cell, y: (point.y - frame.y) * cell }
+    }
+    const resize = () => {
+      const engine = engineRef.current
+      if (!engine) return
+      const bounds = stage.getBoundingClientRect()
+      engine.resize(bounds.width, bounds.height, window.devicePixelRatio || 1)
+      engine.setCellSize(bounds.width / (15 / viewRef.current.zoom))
+    }
+    const unsubscribe = sync.subscribeVfx(message => {
+      if (!active) return
+      const engine = engineRef.current
+      if (!engine) { pending.current.push(message); return }
+      play(message, engine)
+    })
+    const play = (message: VfxPlayMessage, engine: VfxEngine) => {
+      const anchors: VfxAnchors = {}
+      refs.current.set(anchors, message.anchors)
+      engine.playPreset(message.fxId, anchors, { color: message.color, scale: message.scale })
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(stage)
+    window.addEventListener('resize', resize)
+    void import('../vfx').then(module => module.loadVfxEngine()).then(create => {
+      if (!active) return
+      engineRef.current = create(ctx, resolve, 50)
+      resize()
+      syncGround()
+      for (const message of pending.current.splice(0)) play(message, engineRef.current)
+    })
+    const handles = handlesRef.current
+    return () => {
+      active = false
+      unsubscribe()
+      observer.disconnect()
+      window.removeEventListener('resize', resize)
+      pending.current = []
+      engineRef.current?.destroy()
+      engineRef.current = null
+      handles.clear()
+    }
+  }, [sync])
+  useEffect(() => {
+    viewRef.current = view
+    const stage = canvasRef.current?.parentElement
+    if (stage && engineRef.current) engineRef.current.setCellSize(stage.getBoundingClientRect().width / (15 / view.zoom))
+  }, [view])
+
+  return <canvas ref={canvasRef} className="room-map-vfx-canvas" aria-hidden="true" />
+}
+
+function groundAnchors(item: MapGroundVfx): VfxAnchors {
+  if (item.geometry.kind === 'point') {
+    const point = { x: item.geometry.point[0], y: item.geometry.point[1] }
+    return { self: point, start: point, end: point }
+  }
+  return { start: { x: item.geometry.from[0], y: item.geometry.from[1] }, end: { x: item.geometry.to[0], y: item.geometry.to[1] } }
+}

@@ -453,6 +453,12 @@
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
 }
 
+.room-map-vfx-stage { position: relative; flex: none; width: min(100%, max(360px, (100dvh - 230px) * 1.5)); aspect-ratio: 3 / 2; outline: 2px solid var(--border); box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1); }
+.room-map-vfx-stage .room-map-board { width: 100%; height: 100%; border: 0; box-shadow: none; }
+.room-map-vfx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.room-map-vfx-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; font-weight: 700; }
+.room-map-board:is([data-tool="vfx_play"], [data-tool="vfx_ground"], [data-tool="vfx_erase"]) { cursor: crosshair; }
+
 /* 光标状态 */
 .room-map-board[data-tool="select"] { cursor: default; }
 .room-map-board.is-space-held { cursor: grab; }

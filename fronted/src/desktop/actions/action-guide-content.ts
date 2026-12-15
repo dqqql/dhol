@@ -323,7 +323,7 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 3. { "kind": "hp_check", "target": "self" | "target", "op": "gte_half" | "full" | "not_full" | "gte", "value": <仅 op="gte" 时必填 0~99 整数> }
 4. { "kind": "resource_check", "target": "self" | "room", "resource": "hope" | "fear" | "indicator", "indicatorName": "<resource='indicator'时必填 1~32字>", "op": "gte" | "lte", "value": <0~999 整数> }
 
-四、13 种积木（ActionBlock）精确字段定义
+四、14 种积木（ActionBlock）精确字段定义
 【触发与检定】
 1. pay_resource（消耗资源）:
    { kind: "pay_resource", id, actor: "self" | "room", resource: "hope" | "fear" | "stress" | "armor" | "hp" | "indicator", indicatorName?: "仅indicator必填 1~32字", amount: DynamicInt(1..99), onInsufficient?: "warn" | "abort" }
@@ -368,6 +368,9 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
     { kind: "adjust_clock", id, clockName: "<1~60字>", mode: "create" | "tick" | "reset" | "delete", delta?: DynamicInt(-12..12), max?: DynamicInt(2..12) }
 13. broadcast_log（播报叙事卡）:
     { kind: "broadcast_log", id, title?: "<1~80字>", text: "<1~1000字>", tag?: "<1~32字>" }
+14. play_vfx（播放一次性法术特效）:
+    { kind: "play_vfx", id, fxId: "<VFX 目录中非持续项 ID>", anchor: "self" | "selected_target" | "map_point", targetMode?: "first" | "each", point?: [x, y], color?: "#RRGGBB", scale?: <0.25..3> }
+    （selected_target 可选 targetMode；map_point 必填 point；line/cone 特效不可使用 self。只播放一次性特效，不更改战斗数值。）
 
 五、标准范例 JSON（严格合法，可直接作为参考）
 范例 1（定点范围法术：选定远距离目标及其邻近敌人、按施法属性缩放伤害、脆弱目标额外增伤并施加束缚）：

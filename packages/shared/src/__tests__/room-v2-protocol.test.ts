@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { parseMutationCommand, parseSyncRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
+import { parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, ROOM_V2_SESSION_AUDIENCE } from '../room-v2-protocol'
 import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
 
 describe('v2 protocol', () => {
+  it('keeps transient VFX outside mutation commands and validates anchors', () => {
+    const play = { type: 'vfx.play', protocolVersion: 2, playId: 'play-1', fxId: 'fireball', anchors: { end: { kind: 'point', point: [5, 6] } } }
+    expect(parseVfxPlayRequest(play)).toMatchObject(play)
+    expect(() => parseMutationCommand(play)).toThrow('INVALID_COMMAND')
+    expect(() => parseVfxPlayRequest({ ...play, fxId: 'fire' })).toThrow()
+    expect(() => parseVfxPlayRequest({ ...play, anchors: { end: { kind: 'point', point: [41, 0] } } })).toThrow()
+    expect(() => parseVfxPlayRequest({ ...play, color: 'red' })).toThrow()
+  })
   it('accepts only valid GM target identifiers', () => {
     const base = { protocolVersion: 2, requestId: 'gm-transfer', type: 'room.setGm' }
     expect(parseMutationCommand({ ...base, targetPlayerId: 'player-2' })).toMatchObject({ type: 'room.setGm', targetPlayerId: 'player-2' })

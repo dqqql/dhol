@@ -46,6 +46,7 @@ export const BLOCK_CATALOG: BlockMeta[] = [
   { kind: 'move_token', label: '移动棋子', category: 'slate', categoryLabel: '目标与世界' },
   { kind: 'adjust_clock', label: '调整倒计时', category: 'slate', categoryLabel: '目标与世界' },
   { kind: 'broadcast_log', label: '播报叙事卡', category: 'slate', categoryLabel: '目标与世界' },
+  { kind: 'play_vfx', label: '播放法术特效', category: 'slate', categoryLabel: '目标与世界' },
 ]
 
 export const BLOCK_META_MAP: Record<ActionBlock['kind'], BlockMeta> = Object.fromEntries(
@@ -239,6 +240,8 @@ export function createDefaultBlock(kind: ActionBlock['kind'], actionRange?: Acti
       return { kind: 'adjust_clock', id, clockName: '倒计时', mode: 'tick', delta: 1, max: 4 }
     case 'broadcast_log':
       return { kind: 'broadcast_log', id, text: '触发了领域卡效果。' }
+    case 'play_vfx':
+      return { kind: 'play_vfx', id, fxId: 'fireball', anchor: 'selected_target', targetMode: 'first' }
   }
 }
 
