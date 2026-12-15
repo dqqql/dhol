@@ -1,5 +1,5 @@
 import LandingAnnouncements from './LandingAnnouncements'
-import SupportDialog from './components/SupportDialog'
+import SupportPopover from './components/SupportPopover'
 import ThemeControl from './components/ThemeControl'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { apiBase, type DesktopSession } from './desktop-api'
@@ -29,6 +29,23 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
   const [historyMenu, setHistoryMenu] = useState<{ nickname: string; code: string; x: number; y: number } | null>(null)
   const [supportOpen, setSupportOpen] = useState(false)
   const historyMenuRef = useRef<HTMLDivElement | null>(null)
+  const supportWrapRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!supportOpen) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!supportWrapRef.current?.contains(event.target as Node)) setSupportOpen(false)
+    }
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setSupportOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [supportOpen])
 
   useEffect(() => {
     if (!historyMenu) return
@@ -201,13 +218,18 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
                   required
                 />
                 <ThemeControl variant="landing" />
-                <button
-                  type="button"
-                  className="landing-theme-btn landing-support-btn"
-                  onClick={() => setSupportOpen(true)}
-                >
-                  支持我❤️
-                </button>
+                <div className="landing-support-wrap" ref={supportWrapRef}>
+                  <button
+                    type="button"
+                    className="landing-theme-btn landing-support-btn"
+                    aria-expanded={supportOpen}
+                    aria-controls="landing-support-popover"
+                    onClick={() => setSupportOpen(open => !open)}
+                  >
+                    支持我❤️
+                  </button>
+                  {supportOpen && <SupportPopover onClose={() => setSupportOpen(false)} />}
+                </div>
               </div>
             </section>
 
@@ -337,7 +359,6 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
           </section>
         )}
       </div>
-      {supportOpen && <SupportDialog onClose={() => setSupportOpen(false)} />}
     </main>
   )
 }

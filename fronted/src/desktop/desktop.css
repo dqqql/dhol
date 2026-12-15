@@ -1119,6 +1119,7 @@ input, select, textarea {
 }
 
 .landing-identity-bar {
+  position: relative;
   border: 2px solid var(--border);
   background: var(--surface-warm);
   padding: 16px 20px;
@@ -1171,7 +1172,6 @@ input, select, textarea {
   .landing-identity-bar { padding: 14px 12px; gap: 10px; }
   .landing-identity-field { gap: 8px; }
   .landing-theme-btn { padding: 0 10px; font-size: 13px; }
-  .support-dialog__head, .support-dialog__body, .support-dialog__actions { padding-left: 16px; padding-right: 16px; }
   .landing-announcement summary { gap: 10px; padding: 14px 12px; }
   .landing-announcement__title { font-size: 14px; }
   .landing-announcement__content { padding: 0 14px 16px 16px; }
@@ -1229,110 +1229,117 @@ input, select, textarea {
   border-color: var(--border);
 }
 
-.support-dialog {
-  width: min(480px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
-  margin: auto;
-  padding: 0;
+.landing-support-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.support-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 300;
+  width: min(360px, calc(100vw - 32px));
   border: 2px solid var(--theme-dialogBorder, var(--border));
   border-radius: 0;
   background: var(--theme-dialogBg, var(--surface));
   color: var(--theme-dialogText, var(--ink));
-  box-shadow: 14px 14px 0 rgb(0 0 0 / 35%);
+  box-shadow: 6px 6px 0 var(--border);
   font-family: var(--font);
-  overflow: hidden;
-  animation: theme-dialog-in 180ms cubic-bezier(.2,.8,.2,1) both;
+  animation: theme-popover-in 160ms ease-out both;
 }
 
-.support-dialog::backdrop {
-  background: rgb(0 0 0 / 68%);
-}
-
-.support-dialog__head {
+.support-popover__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 16px 22px;
+  gap: 12px;
+  padding: 10px 14px;
   border-bottom: 2px solid var(--theme-dialogBorder, var(--border));
   background: var(--theme-panel, var(--surface-subtle));
 }
 
-.support-dialog__head h2 {
-  margin: 0;
-  font-size: 20px;
+.support-popover__head strong {
+  font-size: 14px;
   font-weight: 900;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
-.support-dialog__close {
+.support-popover__close {
   flex: none;
-  padding: 5px 10px;
+  padding: 2px 7px;
   border: 2px solid var(--theme-dialogBorder, var(--border));
   border-radius: 0;
   background: var(--theme-card, var(--surface));
   color: var(--theme-text, var(--ink));
   font-family: var(--font);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
-.support-dialog__close:hover:not(:disabled) {
+.support-popover__close:hover:not(:disabled) {
   background: var(--blue-subtle);
   color: var(--blue);
   border-color: var(--blue);
 }
 
-.support-dialog__body {
-  padding: 20px 22px;
+.support-popover__body {
+  padding: 14px;
 }
 
-.support-dialog__copy {
+.support-popover__copy {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.85;
+  line-height: 1.75;
   color: var(--theme-dialogText, var(--ink));
 }
 
-.support-dialog__actions {
+.support-popover__actions {
   display: flex;
   justify-content: center;
-  padding: 14px 22px 18px;
+  padding: 10px 14px 14px;
   border-top: 2px solid var(--theme-dialogBorder, var(--border));
   background: var(--theme-panel, var(--surface-subtle));
 }
 
-.support-dialog__link {
+.support-popover__link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 22px;
+  width: 100%;
+  padding: 9px 16px;
   border: 2px solid var(--border);
   border-radius: 0;
   background: var(--blue);
   color: var(--on-color, #FFFFFF);
   font-family: var(--font);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 900;
   text-decoration: none;
-  box-shadow: 4px 4px 0 var(--border);
+  box-shadow: 3px 3px 0 var(--border);
   transition: transform 0.1s ease, box-shadow 0.1s ease;
 }
 
-.support-dialog__link:hover {
+.support-popover__link:hover {
   transform: translate(-1px, -1px);
-  box-shadow: 5px 5px 0 var(--border);
+  box-shadow: 4px 4px 0 var(--border);
 }
 
-.support-dialog__link:active {
+.support-popover__link:active {
   transform: translate(1px, 1px);
-  box-shadow: 2px 2px 0 var(--border);
+  box-shadow: 1px 1px 0 var(--border);
+}
+
+@media (max-width: 520px) {
+  .landing-support-wrap { position: static; }
+  .support-popover { left: -2px; right: -2px; width: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .support-dialog { animation: none; }
+  .support-popover { animation: none; }
 }
 
 .landing-identity-input:focus {

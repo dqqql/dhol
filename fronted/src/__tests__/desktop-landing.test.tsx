@@ -84,7 +84,7 @@ describe('DesktopLanding history display', () => {
     expect(identityHtml).toContain('支持我❤️')
   })
 
-  it('opens the support dialog on click with exact copy, afdian link, and close handlers', () => {
+  it('toggles the non-modal support popover on click with exact copy, afdian link, and close handlers', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -95,44 +95,53 @@ describe('DesktopLanding history display', () => {
     const supportBtn = container.querySelector('.landing-support-btn') as HTMLButtonElement
     expect(supportBtn).not.toBeNull()
     expect(supportBtn.textContent?.trim()).toBe('支持我❤️')
-    expect(container.querySelector('.support-dialog')).toBeNull()
+    expect(supportBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.support-popover')).toBeNull()
+    expect(container.querySelector('dialog.support-dialog')).toBeNull()
 
+    // Open via click
     act(() => supportBtn.click())
+    expect(supportBtn.getAttribute('aria-expanded')).toBe('true')
 
-    const dialog = container.querySelector('.support-dialog') as HTMLDialogElement
-    expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain(
+    const popover = container.querySelector('.support-popover') as HTMLDivElement
+    expect(popover).not.toBeNull()
+    expect(popover.getAttribute('role')).toBe('region')
+    expect(popover.textContent).toContain(
       '万分感谢！您的支持是我最大的动力。不过无论是否有人支持，我都会持续免费更新下去。所以支持也不会获得额外的权益。只是会让我干活更快（赛博挥鞭QaQ）。下方是爱发电链接',
     )
 
-    const link = dialog.querySelector('.support-dialog__link') as HTMLAnchorElement
+    const link = popover.querySelector('.support-popover__link') as HTMLAnchorElement
     expect(link).not.toBeNull()
     expect(link.getAttribute('href')).toBe('https://afdian.com/a/imbdg')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
 
-    // Close via close button
-    const closeBtn = dialog.querySelector('.support-dialog__close') as HTMLButtonElement
+    // Toggle closed by clicking the button again
+    act(() => supportBtn.click())
+    expect(container.querySelector('.support-popover')).toBeNull()
+    expect(supportBtn.getAttribute('aria-expanded')).toBe('false')
+
+    // Re-open and close via close button
+    act(() => supportBtn.click())
+    const closeBtn = container.querySelector('.support-popover__close') as HTMLButtonElement
     act(() => closeBtn.click())
-    expect(container.querySelector('.support-dialog')).toBeNull()
+    expect(container.querySelector('.support-popover')).toBeNull()
 
-    // Re-open and close via Esc cancel event
+    // Re-open and close via Esc keydown
     act(() => supportBtn.click())
-    const dialog2 = container.querySelector('.support-dialog') as HTMLDialogElement
-    expect(dialog2).not.toBeNull()
+    expect(container.querySelector('.support-popover')).not.toBeNull()
     act(() => {
-      dialog2.dispatchEvent(new Event('cancel', { cancelable: true }))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(container.querySelector('.support-dialog')).toBeNull()
+    expect(container.querySelector('.support-popover')).toBeNull()
 
-    // Re-open and close via clicking backdrop (dialog itself)
+    // Re-open and close via outside pointerdown
     act(() => supportBtn.click())
-    const dialog3 = container.querySelector('.support-dialog') as HTMLDialogElement
-    expect(dialog3).not.toBeNull()
+    expect(container.querySelector('.support-popover')).not.toBeNull()
     act(() => {
-      dialog3.click()
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     })
-    expect(container.querySelector('.support-dialog')).toBeNull()
+    expect(container.querySelector('.support-popover')).toBeNull()
 
     act(() => root.unmount())
   })
