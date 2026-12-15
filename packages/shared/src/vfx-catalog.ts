@@ -1165,7 +1165,7 @@ export const VFX_CATALOG = [
   },
   {
     "id": "ping",
-    "nameZh": "地图 Ping",
+    "nameZh": "地图标记",
     "category": "utility",
     "spatial": "point",
     "persistent": false,
