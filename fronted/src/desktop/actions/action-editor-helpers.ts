@@ -241,7 +241,7 @@ export function createDefaultBlock(kind: ActionBlock['kind'], actionRange?: Acti
     case 'broadcast_log':
       return { kind: 'broadcast_log', id, text: '触发了领域卡效果。' }
     case 'play_vfx':
-      return { kind: 'play_vfx', id, fxId: 'fireball', anchor: 'selected_target', targetMode: 'first' }
+      return { kind: 'play_vfx', id, fxId: 'fireball', anchor: 'selected_target' }
   }
 }
 

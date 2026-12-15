@@ -10,7 +10,7 @@ describe('VFX picker', () => {
   const mounts: Array<() => void> = []
   afterEach(() => { for (const unmount of mounts.splice(0)) unmount() })
 
-  it('hides category tabs and search in ground mode and lists only ground-placeable effects', async () => {
+  it('hides category tabs and search in ground mode and lists only ground-placeable effects in a top-layer dialog', async () => {
     ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -20,16 +20,19 @@ describe('VFX picker', () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     try {
       await act(async () => { root.render(<VfxPickerDialog mode="ground" onChoose={onChoose} onClose={() => {}} />) })
-      expect(host.querySelectorAll('[role="tab"]')).toHaveLength(0)
-      expect(host.querySelector('input[aria-label="搜索特效"]')).toBeNull()
-      const options = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      const dialog = document.body.querySelector<HTMLDialogElement>('dialog.vfx-picker-modal')!
+      expect(dialog).toBeTruthy()
+      expect(dialog.parentElement).toBe(document.body)
+      expect(dialog.querySelectorAll('[role="tab"]')).toHaveLength(0)
+      expect(dialog.querySelector('input[aria-label="搜索特效"]')).toBeNull()
+      const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="option"]'))
       expect(options).toHaveLength(VFX_CATALOG.filter(item => item.groundPlaceable).length)
       expect(options[0].textContent).toBe(VFX_CATALOG.find(item => item.groundPlaceable)!.nameZh)
       expect(options[0].querySelector('span')).toBeNull()
-      expect(host.querySelector('[role="dialog"]')?.textContent).not.toMatch(/[A-Za-z]/)
+      expect(dialog.textContent).not.toMatch(/[A-Za-z]/)
       const choice = options[0]
       await act(async () => choice.click())
-      await act(async () => host.querySelector<HTMLButtonElement>('.vfx-picker__choose')!.click())
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.vfx-picker__choose')!.click())
       expect(VFX_CATALOG.find(item => item.id === onChoose.mock.calls[0][0].fxId)?.groundPlaceable).toBe(true)
     } finally { context.mockRestore() }
   })
@@ -48,13 +51,14 @@ describe('VFX picker', () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
     try {
       await act(async () => { root.render(<VfxPickerDialog mode="ground" onChoose={onChoose} onClose={() => {}} />) })
-      const hexInput = host.querySelector<HTMLInputElement>('input[aria-label="颜色色值"]')!
+      const dialog = document.body.querySelector<HTMLDialogElement>('dialog.vfx-picker-modal')!
+      const hexInput = dialog.querySelector<HTMLInputElement>('input[aria-label="颜色色值"]')!
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       await act(async () => {
         setter.call(hexInput, '#FF0000')
         hexInput.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      const options = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="option"]'))
       const second = VFX_CATALOG.filter(item => item.groundPlaceable)[1]
       playPreset.mockClear()
       await act(async () => {
@@ -71,7 +75,7 @@ describe('VFX picker', () => {
     }
   })
 
-  it('keeps 14 category tabs and search in one-shot mode, renders pure Chinese, and supports hex color input', async () => {
+  it('keeps non-empty Chinese category tabs without search in one-shot mode and excludes persistent/ground effects', async () => {
     ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -81,17 +85,21 @@ describe('VFX picker', () => {
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     try {
       await act(async () => { root.render(<VfxPickerDialog mode="one_shot" onChoose={onChoose} onClose={() => {}} />) })
-      expect(host.querySelectorAll('[role="tab"]')).toHaveLength(Object.keys(VFX_CATEGORY_ZH).length + 1)
-      expect(host.querySelector<HTMLInputElement>('input[aria-label="搜索特效"]')?.placeholder).not.toMatch(/[A-Za-z]/)
-      expect(host.querySelector('[role="dialog"]')?.textContent).not.toMatch(/[A-Za-z]/)
-      const hexInput = host.querySelector<HTMLInputElement>('input[aria-label="颜色色值"]')!
+      const dialog = document.body.querySelector<HTMLDialogElement>('dialog.vfx-picker-modal')!
+      const oneShots = VFX_CATALOG.filter(item => !item.persistent && !item.groundPlaceable)
+      const expectedCategories = Object.keys(VFX_CATEGORY_ZH).filter(cat => oneShots.some(item => item.category === cat))
+      expect(dialog.querySelectorAll('[role="tab"]')).toHaveLength(expectedCategories.length + 1)
+      expect(dialog.querySelector('input[aria-label="搜索特效"]')).toBeNull()
+      expect(dialog.querySelectorAll('[role="option"]')).toHaveLength(oneShots.length)
+      expect(dialog.textContent).not.toMatch(/[A-Za-z]/)
+      const hexInput = dialog.querySelector<HTMLInputElement>('input[aria-label="颜色色值"]')!
       expect(hexInput).toBeTruthy()
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       await act(async () => {
         setter.call(hexInput, '#12AB34')
         hexInput.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      await act(async () => host.querySelector<HTMLButtonElement>('.vfx-picker__choose')!.click())
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.vfx-picker__choose')!.click())
       expect(onChoose.mock.calls[0][0].color).toBe('#12AB34')
     } finally { context.mockRestore() }
   })

@@ -7,7 +7,6 @@ import {
   effectiveDamageScaleStat,
   MAX_DEPTH,
   VFX_BY_ID,
-  MAP_SIZE,
   type ActionBlock,
   type ActionCondition,
   type ActionRange,
@@ -1006,18 +1005,33 @@ function BlockFields({
       )
     case 'play_vfx': {
       const effect = VFX_BY_ID[block.fxId]
+      const isDirectional = effect.spatial === 'line' || effect.spatial === 'cone'
       return <div className="ae-field-row">
         <label className="ae-field"><span>法术特效</span><button type="button" onClick={() => setVfxPickerOpen(true)}>{effect.nameZh} · 选特效</button></label>
-        <label className="ae-field"><span>播放落点</span><select value={block.anchor} onChange={event => {
-          const anchor = event.target.value as typeof block.anchor
-          onChange({ ...block, anchor, point: anchor === 'map_point' ? block.point ?? [0, 0] : undefined, targetMode: anchor === 'selected_target' ? block.targetMode ?? 'first' : undefined })
-        }}><option value="self" disabled={effect.spatial === 'line' || effect.spatial === 'cone'}>自身</option><option value="selected_target">已选目标</option><option value="map_point">地图坐标</option></select></label>
-        {block.anchor === 'selected_target' && <label className="ae-field"><span>目标数量</span><select value={block.targetMode ?? 'first'} onChange={event => onChange({ ...block, targetMode: event.target.value as 'first' | 'each' })}><option value="first">首个目标</option><option value="each">每个目标</option></select></label>}
-        {block.anchor === 'map_point' && (['x', 'y'] as const).map((axis, index) => <label className="ae-field" key={axis}><span>{axis.toUpperCase()} 坐标</span><input type="number" min={0} max={MAP_SIZE} step={0.1} value={block.point?.[index] ?? 0} onChange={event => { const point = [...(block.point ?? [0, 0])] as [number, number]; point[index] = Math.max(0, Math.min(MAP_SIZE, Number(event.target.value) || 0)); onChange({ ...block, point }) }} /></label>)}
+        {isDirectional ? (
+          <div className="ae-field">
+            <span>起止方向</span>
+            <span className="ae-vfx-direction">自身 → 目标</span>
+          </div>
+        ) : (
+          <label className="ae-field">
+            <span>播放原点</span>
+            <select
+              value={block.anchor === 'self' ? 'self' : 'selected_target'}
+              onChange={event => {
+                const anchor = event.target.value as 'self' | 'selected_target'
+                onChange({ ...block, anchor, point: undefined, targetMode: undefined })
+              }}
+            >
+              <option value="self">自身</option>
+              <option value="selected_target">目标</option>
+            </select>
+          </label>
+        )}
         {vfxPickerOpen && <Suspense fallback={null}><VfxPickerDialog mode="one_shot" value={{ fxId: block.fxId, color: block.color, scale: block.scale }} onChoose={(choice: VfxSelection) => {
           const spatial = VFX_BY_ID[choice.fxId].spatial
-          const anchor = spatial === 'self' ? 'self' : block.anchor === 'self' && (spatial === 'line' || spatial === 'cone') ? 'selected_target' : block.anchor
-          onChange({ ...block, ...choice, anchor, point: anchor === 'map_point' ? block.point ?? [0, 0] : undefined, targetMode: anchor === 'selected_target' ? block.targetMode ?? 'first' : undefined })
+          const anchor = spatial === 'self' ? 'self' : 'selected_target'
+          onChange({ ...block, ...choice, anchor, point: undefined, targetMode: undefined })
           setVfxPickerOpen(false)
         }} onClose={() => setVfxPickerOpen(false)} /></Suspense>}
       </div>

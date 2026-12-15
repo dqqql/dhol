@@ -1200,7 +1200,7 @@ export const VFX_CATALOG = [
 export type VfxId = (typeof VFX_CATALOG)[number]['id']
 export const VFX_BY_ID: Readonly<Record<VfxId, VfxCatalogEntry>> = Object.fromEntries(VFX_CATALOG.map(entry => [entry.id, entry])) as Record<VfxId, VfxCatalogEntry>
 export function isValidVfxId(value: unknown): value is VfxId { return typeof value === 'string' && Object.hasOwn(VFX_BY_ID, value) }
-export function isOneShotVfxId(value: unknown): value is VfxId { return isValidVfxId(value) && !VFX_BY_ID[value].persistent }
+export function isOneShotVfxId(value: unknown): value is VfxId { return isValidVfxId(value) && !VFX_BY_ID[value].persistent && !VFX_BY_ID[value].groundPlaceable }
 export function isGroundPlaceableVfxId(value: unknown): value is VfxId { return isValidVfxId(value) && VFX_BY_ID[value].groundPlaceable }
 export function isValidHexColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) }
 export function clampVfxScale(value: number): number { return Number.isFinite(value) ? Math.min(3, Math.max(0.25, value)) : 1 }

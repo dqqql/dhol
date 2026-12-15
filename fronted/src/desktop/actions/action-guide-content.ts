@@ -369,8 +369,8 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 13. broadcast_log（播报叙事卡）:
     { kind: "broadcast_log", id, title?: "<1~80字>", text: "<1~1000字>", tag?: "<1~32字>" }
 14. play_vfx（播放一次性法术特效）:
-    { kind: "play_vfx", id, fxId: "<VFX 目录中非持续项 ID>", anchor: "self" | "selected_target" | "map_point", targetMode?: "first" | "each", point?: [x, y], color?: "#RRGGBB", scale?: <0.25..3> }
-    （selected_target 可选 targetMode；map_point 必填 point；line/cone 特效不可使用 self。只播放一次性特效，不更改战斗数值。）
+    { kind: "play_vfx", id, fxId: "<VFX 目录中一次性非持续项 ID>", anchor: "self" | "selected_target", color?: "#RRGGBB", scale?: <0.25..3> }
+    （定点/自身特效可选 anchor="self" 或 "selected_target"；line/cone 方向特效固定 anchor="selected_target"，自动从自身向每个已选目标播放。仅播放一次性特效，不更改战斗数值。）
 
 五、标准范例 JSON（严格合法，可直接作为参考）
 范例 1（定点范围法术：选定远距离目标及其邻近敌人、按施法属性缩放伤害、脆弱目标额外增伤并施加束缚）：

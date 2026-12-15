@@ -136,7 +136,7 @@ describe('MapPanel numbered tools, 1-4 shortcuts, and unified eraser', () => {
       await import('../desktop/vfx/VfxPickerDialog')
       await new Promise(resolve => setTimeout(resolve, 20))
     })
-    expect(container.querySelector('[role="dialog"][aria-label="选择地面特效"]')).toBeTruthy()
+    expect(document.body.querySelector('dialog[aria-label="选择地面特效"]')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
   })
 })

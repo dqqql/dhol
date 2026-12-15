@@ -234,7 +234,16 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
         return `${termZh(ACTION_MODE_ZH, b.mode)}倒计时「${b.clockName}」${maxLabel}${deltaLabel}`
       }
       case 'broadcast_log': return `${b.title ? `${b.title}：` : ''}${b.text}`
-      case 'play_vfx': return `在${b.anchor === 'self' ? '自身' : b.anchor === 'map_point' ? '地图落点' : b.targetMode === 'each' ? '每个已选目标' : '已选目标'}播放「${VFX_BY_ID[b.fxId].nameZh}」${b.scale !== undefined ? `（${b.scale} 倍）` : ''}`
+      case 'play_vfx': {
+        const effect = VFX_BY_ID[b.fxId]
+        const scaleText = b.scale !== undefined ? `（${b.scale} 倍）` : ''
+        if (effect.spatial === 'line' || effect.spatial === 'cone') {
+          const dest = b.anchor === 'map_point' ? '地图落点' : '目标'
+          return `从自身向${dest}播放「${effect.nameZh}」${scaleText}`
+        }
+        const origin = b.anchor === 'self' ? '自身' : b.anchor === 'map_point' ? '地图落点' : '目标'
+        return `在${origin}播放「${effect.nameZh}」${scaleText}`
+      }
       case 'if_else': return `如果${conditionLabel(b.condition)}`
       case 'prompt_choice': return `选择：${b.title}${b.skippable ? `（可${b.skipLabel ?? '跳过'}）` : ''}`
     } })()

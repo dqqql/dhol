@@ -681,7 +681,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const sourceAnchor = asAnchor(source)
           const destinations: Array<VfxAnchor | undefined> = block.anchor === 'self' ? [sourceAnchor]
             : block.anchor === 'map_point' ? [{ kind: 'point', point: block.point! }]
-              : (block.targetMode === 'each' ? targets : targets.slice(0, 1)).map(target => asAnchor(room.map?.tokens.find(token => token.id === target.actor?.tokenId)))
+              : (block.targetMode === 'first' ? targets.slice(0, 1) : targets).map(target => asAnchor(room.map?.tokens.find(token => token.id === target.actor?.tokenId)))
           const spatial = VFX_BY_ID[block.fxId].spatial
           const valid = destinations.filter((anchor): anchor is VfxAnchor => !!anchor && (spatial !== 'line' && spatial !== 'cone' || !!sourceAnchor))
           if (!valid.length) { step.text = '未找到特效落点'; break }

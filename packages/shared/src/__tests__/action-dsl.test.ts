@@ -6,8 +6,10 @@ import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '.
 describe('player action contract', () => {
   it('validates one-shot VFX blocks and renders their Chinese summary', () => {
     const base = PLAYER_ACTION_PRESETS[0]
-    const block = { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'selected_target', targetMode: 'each', color: '#ff4400', scale: 1.5 }
-    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [block] })).join(' ')).toContain('每个已选目标')
+    const block = { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'selected_target', color: '#ff4400', scale: 1.5 }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [block] })).join(' ')).toContain('在目标播放「火球术」（1.5 倍）')
+    const lineBlock = { kind: 'play_vfx', id: 'fx-line', fxId: 'arrow', anchor: 'selected_target' }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [lineBlock] })).join(' ')).toContain('从自身向目标播放「火焰箭」')
     for (const invalid of [{ ...block, fxId: 'fire' }, { ...block, anchor: 'map_point' }, { ...block, scale: 4 }, { ...block, color: 'red' }, { ...block, fxId: 'icewall', anchor: 'self' }]) {
       expect(() => validateActionScript({ ...base, body: [invalid] })).toThrow()
     }
