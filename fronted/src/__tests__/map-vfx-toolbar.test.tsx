@@ -139,4 +139,66 @@ describe('MapPanel numbered tools, 1-4 shortcuts, and unified eraser', () => {
     expect(document.body.querySelector('dialog[aria-label="选择地面特效"]')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('renders GM scene toggle inside map header window actions and hides it for non-GM players', async () => {
+    const onToggleScene = vi.fn()
+    const sync = {
+      options: { roomId: 'test-room' },
+      getState: () => ({ save: 'saved', reason: null }),
+      submit: vi.fn(),
+      playVfx: vi.fn(),
+      subscribeVfx: vi.fn(() => () => undefined),
+      mapFailures: vi.fn(() => new Map()),
+      clearMapFailure: vi.fn(),
+      ui: { setNotice: vi.fn() },
+    } as unknown as RoomSync
+    const map: RoomMap = { tokens: [], strokes: [], groundVfx: [] }
+
+    await act(async () => {
+      root.render(
+        <MapPanel
+          map={map}
+          sync={sync}
+          pending={[]}
+          connected
+          onClose={vi.fn()}
+          automation={normalizeRoomAutomation({ mapEnabled: true })}
+          isGm={true}
+          sceneActive={false}
+          onToggleScene={onToggleScene}
+          enemyHand={[]}
+          characters={[]}
+          onMapAttack={vi.fn()}
+        />,
+      )
+    })
+
+    const headerActions = container.querySelector('.room-map-window-actions')
+    const sceneBtn = Array.from(headerActions?.querySelectorAll('button') ?? []).find(btn => btn.textContent?.includes('开始场景'))
+    expect(sceneBtn).toBeTruthy()
+    await act(async () => { sceneBtn?.click() })
+    expect(onToggleScene).toHaveBeenCalledTimes(1)
+
+    // Non-GM does not see scene toggle
+    await act(async () => {
+      root.render(
+        <MapPanel
+          map={map}
+          sync={sync}
+          pending={[]}
+          connected
+          onClose={vi.fn()}
+          automation={normalizeRoomAutomation({ mapEnabled: true })}
+          isGm={false}
+          sceneActive={true}
+          onToggleScene={onToggleScene}
+          enemyHand={[]}
+          characters={[]}
+          onMapAttack={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent).not.toContain('结束场景')
+    expect(container.textContent).not.toContain('开始场景')
+  })
 })

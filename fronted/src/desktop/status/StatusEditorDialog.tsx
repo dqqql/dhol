@@ -45,10 +45,10 @@ const PREVIEW_TOKEN: MapToken = {
   y: 0,
 }
 
-const TRIGGER_BLOCK_LABELS: Record<StatusTriggerBlock['kind'], string> = {
-  deal_damage: '造成伤害',
-  modify_resource: '增减资源',
-  adjust_clock: '调整倒计时',
+const TRIGGER_BLOCK_META: Record<StatusTriggerBlock['kind'], { label: string; category: 'red' | 'blue' | 'slate' }> = {
+  deal_damage: { label: '造成伤害', category: 'red' },
+  modify_resource: { label: '增减资源', category: 'blue' },
+  adjust_clock: { label: '调整倒计时', category: 'slate' },
 }
 
 function createBlankStatusDef(existingCount: number): RoomStatusDef {
@@ -62,7 +62,10 @@ function createBlankStatusDef(existingCount: number): RoomStatusDef {
   }
 }
 
-function createModifierByKind(kind: StatusModifier['kind'], id = `mod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`): StatusModifier {
+function createModifierByKind(
+  kind: StatusModifier['kind'],
+  id = `mod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+): StatusModifier {
   if (kind === 'rollBonus') return { id, kind: 'rollBonus', value: 1, rollScope: 'all' }
   if ((STATUS_NUMERIC_MODIFIER_KINDS as readonly string[]).includes(kind)) {
     return { id, kind: kind as (typeof STATUS_NUMERIC_MODIFIER_KINDS)[number], value: 1 }
@@ -87,7 +90,7 @@ export default function StatusEditorDialog({
 }) {
   const dialogRef = useModalDialog()
   const [selectedId, setSelectedId] = useState<string | null>(() => statusDefs[0]?.id ?? null)
-  const [draft, setDraft] = useState<RoomStatusDef | null>(() => statusDefs[0] ? structuredClone(statusDefs[0]) : null)
+  const [draft, setDraft] = useState<RoomStatusDef | null>(() => (statusDefs[0] ? structuredClone(statusDefs[0]) : null))
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
@@ -155,7 +158,7 @@ export default function StatusEditorDialog({
     const copy: RoomStatusDef = {
       ...structuredClone(source),
       id: `status_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      name: Array.from(`${source.name} 副本`).slice(0, 32).join(''),
+      name: `${source.name} 副本`.slice(0, 32),
       modifiers: source.modifiers.map((m, idx) => ({ ...m, id: `mod_${Date.now().toString(36)}_${idx}` })),
       triggers: source.triggers.map((t, tIdx) => ({
         ...t,
@@ -215,10 +218,66 @@ export default function StatusEditorDialog({
     setFeedback(null)
   }
 
+  const addModifier = (kind: StatusModifier['kind'] = 'evasion') => {
+    if (isBuiltinSelected || !activeDef || activeDef.modifiers.length >= MAX_STATUS_MODIFIERS) return
+    updateDraft(curr => ({
+      ...curr,
+      modifiers: [...curr.modifiers, createModifierByKind(kind)],
+    }))
+  }
+
+  const duplicateModifier = (mod: StatusModifier) => {
+    if (isBuiltinSelected || !activeDef || activeDef.modifiers.length >= MAX_STATUS_MODIFIERS) return
+    updateDraft(curr => {
+      const idx = curr.modifiers.findIndex(item => item.id === mod.id)
+      if (idx < 0) return curr
+      const copy: StatusModifier = {
+        ...mod,
+        id: `mod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      }
+      const next = [...curr.modifiers]
+      next.splice(idx + 1, 0, copy)
+      return { ...curr, modifiers: next }
+    })
+  }
+
+  const addTrigger = () => {
+    if (isBuiltinSelected || !activeDef || activeDef.triggers.length >= MAX_STATUS_TRIGGERS) return
+    updateDraft(curr => ({
+      ...curr,
+      triggers: [
+        ...curr.triggers,
+        {
+          id: `trg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          when: 'spotlight_start',
+          blocks: [],
+        },
+      ],
+    }))
+  }
+
+  const duplicateTrigger = (trigger: StatusTrigger) => {
+    if (isBuiltinSelected || !activeDef || activeDef.triggers.length >= MAX_STATUS_TRIGGERS) return
+    updateDraft(curr => {
+      const idx = curr.triggers.findIndex(item => item.id === trigger.id)
+      if (idx < 0) return curr
+      const stamp = Date.now().toString(36)
+      const copy: StatusTrigger = {
+        ...structuredClone(trigger),
+        id: `trg_${stamp}_${Math.random().toString(36).slice(2, 6)}`,
+        blocks: trigger.blocks.map((block, bIdx) => ({ ...structuredClone(block), id: `blk_${stamp}_${bIdx}_${Math.random().toString(36).slice(2, 5)}` })),
+      }
+      const next = [...curr.triggers]
+      next.splice(idx + 1, 0, copy)
+      return { ...curr, triggers: next }
+    })
+  }
+
   return (
     <dialog
       ref={dialogRef}
       className="ae-dialog"
+      data-mobile-tab={mobileTab}
       aria-labelledby="status-editor-title"
       onCancel={event => {
         event.preventDefault()
@@ -251,23 +310,37 @@ export default function StatusEditorDialog({
               {saving ? '保存中…' : isDirty ? '保存状态 *' : '保存状态'}
             </button>
           )}
-          <button type="button" className="ae-btn" onClick={onClose}>关闭</button>
+          <button type="button" className="ae-btn" aria-label="关闭状态编辑器" onClick={onClose}>
+            ✕
+          </button>
         </div>
       </header>
 
-      <div className="ae-mobile-tabs">
-        <button type="button" className={mobileTab === 'editor' ? 'is-active' : ''} onClick={() => setMobileTab('editor')}>
-          状态编辑
+      <div className="ae-mobile-tabs" role="tablist" aria-label="状态编辑器视图切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === 'editor'}
+          className={mobileTab === 'editor' ? 'is-active' : ''}
+          onClick={() => setMobileTab('editor')}
+        >
+          积木编辑
         </button>
-        <button type="button" className={mobileTab === 'preview' ? 'is-active' : ''} onClick={() => setMobileTab('preview')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === 'preview'}
+          className={mobileTab === 'preview' ? 'is-active' : ''}
+          onClick={() => setMobileTab('preview')}
+        >
           中文转译与预览
         </button>
       </div>
 
-      <div className="ae-layout" data-mobile-tab={mobileTab}>
-        {/* 左栏：状态库列表 */}
+      <div className="ae-body">
+        {/* 左栏：房间状态库（与行动编辑器完全一致的 .ae-sidebar / .ae-zone 结构） */}
         <aside className="ae-sidebar" aria-label="房间状态库">
-          <div className="ae-sidebar__top">
+          <div className="ae-sidebar__tools">
             <button
               type="button"
               className="ae-btn ae-btn--primary"
@@ -278,18 +351,20 @@ export default function StatusEditorDialog({
               + 新建状态
             </button>
           </div>
-          <div className="ae-sidebar__section">
-            <div className="ae-sidebar__heading">房间自定义状态 ({statusDefs.length})</div>
+
+          <section className="ae-zone" aria-label="房间自定义状态">
+            <div className="ae-zone__head">
+              <h3>房间自定义状态 ({statusDefs.length})</h3>
+              <p>房间共享，可在角色卡、地图与行动中选用</p>
+            </div>
             {statusDefs.length === 0 ? (
-              <p className="ae-muted" style={{ padding: '8px 4px', margin: 0 }}>
-                暂无自定义状态，点击上方「+ 新建状态」创建。
-              </p>
+              <div className="ae-zone__empty">暂无自定义状态，点击上方「+ 新建状态」创建</div>
             ) : (
               <ul className="ae-action-list">
                 {statusDefs.map(def => (
                   <li
                     key={def.id}
-                    className={`ae-action-item se-list-item se-list-item--${def.polarity} ${selectedId === def.id ? 'is-selected' : ''}`}
+                    className={`ae-action-item se-item--${def.polarity} ${selectedId === def.id ? 'is-selected' : ''}`}
                     onClick={() => selectCustom(def)}
                   >
                     <button
@@ -333,14 +408,18 @@ export default function StatusEditorDialog({
                 ))}
               </ul>
             )}
-          </div>
-          <div className="ae-sidebar__section">
-            <div className="ae-sidebar__heading">内置标准状态（只读）</div>
+          </section>
+
+          <section className="ae-zone" aria-label="内置标准状态">
+            <div className="ae-zone__head">
+              <h3>内置标准状态 ({BUILTIN_ROOM_STATUS_DEFS.length})</h3>
+              <p>只读参考，可一键复制为自定义状态</p>
+            </div>
             <ul className="ae-action-list">
               {BUILTIN_ROOM_STATUS_DEFS.map(def => (
                 <li
                   key={def.id}
-                  className={`ae-action-item se-list-item se-list-item--${def.polarity} ${selectedId === def.id ? 'is-selected' : ''}`}
+                  className={`ae-action-item se-item--${def.polarity} ${selectedId === def.id ? 'is-selected' : ''}`}
                   onClick={() => selectBuiltin(def.id)}
                 >
                   <button
@@ -354,7 +433,9 @@ export default function StatusEditorDialog({
                     <span className="ae-action-item__name">{def.name}</span>
                   </button>
                   <div className="ae-action-item__meta">
-                    <span className="se-readonly-badge">内置只读</span>
+                    <span className="ae-action-item__tags">
+                      <span className="ae-tag">内置只读</span>
+                    </span>
                     <div className="ae-action-item__ops">
                       <button
                         type="button"
@@ -370,349 +451,407 @@ export default function StatusEditorDialog({
                 </li>
               ))}
             </ul>
-          </div>
+          </section>
         </aside>
 
-        {/* 中栏：极简积木画布 */}
-        <section className="ae-canvas" aria-label="状态积木编辑区">
+        {/* 中栏：行动编辑器同款 .ae-center + 顶部彩色快捷积木条 .ae-palette + .ae-block 积木栈 */}
+        <section className="ae-center" aria-label="状态积木编辑区">
           {!activeDef ? (
-            <div className="se-empty-guide">
-              <h3>创建你的第一条房间状态</h3>
-              <p>
-                状态由「基础信息 + 常驻修正 + 触发器」三块积木构成。在自动化设置中开启「状态自动化」后，状态会自动派生角色卡数值、响应检定/命中/受伤/聚焦/场景触发。
-              </p>
-              <button type="button" className="ae-btn ae-btn--primary" onClick={handleCreate}>
-                + 新建状态
-              </button>
+            <div className="ae-empty-canvas">
+              <div className="se-empty-guide">
+                <h3>创建你的第一条房间状态</h3>
+                <p>
+                  状态由「主积木 + 常驻修正 + 触发器」构成。开启「状态自动化」后，状态会自动派生角色卡数值、响应检定/命中/受伤/聚焦/场景触发。
+                </p>
+                <button type="button" className="ae-btn ae-btn--primary" onClick={handleCreate}>
+                  + 新建状态
+                </button>
+              </div>
             </div>
           ) : (
             <>
-              {/* 1. 固定主积木（不可删） */}
-              <div className={`se-main-block se-main-block--${activeDef.polarity}`}>
-                <div className="se-main-block__head">
-                  <strong>主积木 · 基础信息</strong>
-                  <span className="se-main-block__pin">{isBuiltinSelected ? '内置标准状态（只读）' : '固定 · 不可删除'}</span>
-                </div>
-                <div className="ae-field-row">
-                  <label className="ae-field ae-field--grow">
-                    <span>状态名称</span>
-                    <input
-                      value={activeDef.name}
-                      maxLength={32}
-                      disabled={isBuiltinSelected}
-                      placeholder="例如：奥术护盾、燃烧、祈祷"
-                      onChange={e => updateDraft(curr => ({ ...curr, name: e.target.value }))}
-                    />
-                  </label>
-                  <div className="ae-field">
-                    <span>性质</span>
-                    <div className="se-segmented" role="group" aria-label="状态性质">
-                      {([
-                        ['buff', '增益'],
-                        ['debuff', '负面'],
-                        ['neutral', '中性'],
-                      ] as const).map(([value, label]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          data-polarity={value}
-                          className={activeDef.polarity === value ? 'is-active' : ''}
-                          aria-pressed={activeDef.polarity === value}
-                          disabled={isBuiltinSelected}
-                          onClick={() => updateDraft(curr => ({ ...curr, polarity: value as StatusPolarity }))}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div className="ae-field-row" style={{ marginTop: 10 }}>
-                  <label className="ae-field">
-                    <span>解除方式</span>
-                    <select
-                      value={activeDef.clearOn}
-                      disabled={isBuiltinSelected}
-                      onChange={e => {
-                        const clearOn = e.target.value as StatusClearOn
-                        updateDraft(curr => ({
-                          ...curr,
-                          clearOn,
-                          clearCount: clearOn === 'manual' ? undefined : (curr.clearCount ?? 1),
-                        }))
-                      }}
-                    >
-                      {STATUS_CLEAR_ON_VALUES.map(value => (
-                        <option key={value} value={value}>{STATUS_CLEAR_ON_ZH[value]}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {activeDef.clearOn !== 'manual' && (
-                    <label className="ae-field">
-                      <span>解除次数</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={20}
-                        step={1}
-                        disabled={isBuiltinSelected}
-                        value={activeDef.clearCount ?? 1}
-                        onChange={e => {
-                          const parsed = Number.parseInt(e.target.value, 10)
-                          updateDraft(curr => ({
-                            ...curr,
-                            clearCount: Number.isFinite(parsed) ? Math.max(1, Math.min(20, parsed)) : 1,
-                          }))
-                        }}
-                      />
-                    </label>
-                  )}
-                  <label className="ae-field ae-field--grow">
-                    <span>提醒文本（可选）</span>
-                    <input
-                      value={activeDef.reminderText ?? ''}
-                      maxLength={160}
-                      disabled={isBuiltinSelected}
-                      placeholder="悬停或查看标签时的简短规则提示"
-                      onChange={e => updateDraft(curr => ({ ...curr, reminderText: e.target.value }))}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {/* 添加按钮栏 */}
               {!isBuiltinSelected && (
-                <div className="se-add-bar">
-                  <button
-                    type="button"
-                    className="se-add-btn se-add-btn--mod"
-                    disabled={activeDef.modifiers.length >= MAX_STATUS_MODIFIERS}
-                    onClick={() => updateDraft(curr => ({
-                      ...curr,
-                      modifiers: [...curr.modifiers, createModifierByKind('evasion')],
-                    }))}
-                  >
-                    + 添加常驻修正
-                  </button>
-                  <button
-                    type="button"
-                    className="se-add-btn se-add-btn--trigger"
-                    disabled={activeDef.triggers.length >= MAX_STATUS_TRIGGERS}
-                    onClick={() => updateDraft(curr => ({
-                      ...curr,
-                      triggers: [
-                        ...curr.triggers,
-                        {
-                          id: `trg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-                          when: 'spotlight_start',
-                          blocks: [],
-                        },
-                      ],
-                    }))}
-                  >
-                    + 添加触发器
-                  </button>
+                <div className="ae-palette" aria-label="状态积木面板">
+                  <div className="ae-palette__group">
+                    <button
+                      type="button"
+                      className="ae-palette-chip ae-palette-chip--blue"
+                      disabled={activeDef.modifiers.length >= MAX_STATUS_MODIFIERS}
+                      onClick={() => addModifier('evasion')}
+                    >
+                      + 添加常驻修正
+                    </button>
+                    <button
+                      type="button"
+                      className="ae-palette-chip ae-palette-chip--slate"
+                      disabled={activeDef.modifiers.length >= MAX_STATUS_MODIFIERS}
+                      onClick={() => addModifier('rollBonus')}
+                    >
+                      + 检定加值
+                    </button>
+                  </div>
+                  <div className="ae-palette__group">
+                    <button
+                      type="button"
+                      className="ae-palette-chip ae-palette-chip--yellow"
+                      disabled={activeDef.triggers.length >= MAX_STATUS_TRIGGERS}
+                      onClick={addTrigger}
+                    >
+                      + 添加触发器
+                    </button>
+                  </div>
+                  <span className="se-palette-hint">
+                    修正 {activeDef.modifiers.length}/{MAX_STATUS_MODIFIERS} · 触发器 {activeDef.triggers.length}/{MAX_STATUS_TRIGGERS}
+                  </span>
                 </div>
               )}
 
-              {/* 2. 常驻修正积木列表（蓝卡） */}
-              <div className="se-card-stack">
-                {activeDef.modifiers.map((mod, index) => (
-                  <div key={mod.id} className="se-mod-card">
-                    <div className="se-mod-card__head">
-                      <span className="se-mod-card__badge">常驻修正 #{index + 1}</span>
-                      {!isBuiltinSelected && (
-                        <button
-                          type="button"
-                          className="ae-btn-sm is-danger"
-                          onClick={() => updateDraft(curr => ({
-                            ...curr,
-                            modifiers: curr.modifiers.filter(item => item.id !== mod.id),
-                          }))}
-                        >
-                          删除
-                        </button>
-                      )}
+              <div className="ae-canvas-scroll">
+                <div className="ae-block-list">
+                  {/* 1. 主积木（固定、不可删） */}
+                  <div className={`ae-block se-block--${activeDef.polarity}`}>
+                    <div className="ae-block__head">
+                      <span className="ae-block__title">主积木 · 基础信息</span>
+                      <span className="ae-block__cat">
+                        {isBuiltinSelected ? '内置标准状态（只读）' : '固定 · 不可删除'}
+                      </span>
                     </div>
-                    <div className="ae-field-row">
-                      <label className="ae-field">
-                        <span>修正项</span>
-                        <select
-                          aria-label={`修正项 ${index + 1}`}
-                          value={mod.kind}
-                          disabled={isBuiltinSelected}
-                          onChange={e => {
-                            const nextKind = e.target.value as StatusModifier['kind']
-                            updateDraft(curr => ({
-                              ...curr,
-                              modifiers: curr.modifiers.map(item => item.id === mod.id ? createModifierByKind(nextKind, mod.id) : item),
-                            }))
-                          }}
-                        >
-                          <optgroup label="数值加减">
-                            {STATUS_NUMERIC_MODIFIER_KINDS.map(kind => (
-                              <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
-                            ))}
-                            <option value="rollBonus">{STATUS_MODIFIER_ZH.rollBonus}</option>
-                          </optgroup>
-                          <optgroup label="布尔开关">
-                            {STATUS_BOOLEAN_MODIFIER_KINDS.map(kind => (
-                              <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
-                            ))}
-                          </optgroup>
-                        </select>
-                      </label>
-                      {'value' in mod && (
-                        <label className="ae-field">
-                          <span>修正值（-20 ~ +20）</span>
+                    <div className="ae-block__body">
+                      <div className="ae-field-row">
+                        <label className="ae-field ae-field--grow">
+                          <span>状态名称</span>
                           <input
-                            type="number"
-                            min={-20}
-                            max={20}
-                            step={1}
+                            value={activeDef.name}
+                            maxLength={32}
                             disabled={isBuiltinSelected}
-                            value={mod.value}
-                            onChange={e => {
-                              const parsed = Number.parseInt(e.target.value, 10)
-                              const clamped = Number.isFinite(parsed) ? Math.max(-20, Math.min(20, parsed)) : 0
-                              updateDraft(curr => ({
-                                ...curr,
-                                modifiers: curr.modifiers.map(item => item.id === mod.id && 'value' in item ? { ...item, value: clamped } : item),
-                              }))
-                            }}
+                            placeholder="例如：奥术护盾、燃烧、祈祷"
+                            onChange={e => updateDraft(curr => ({ ...curr, name: e.target.value }))}
                           />
                         </label>
-                      )}
-                      {mod.kind === 'rollBonus' && (
+                        <div className="ae-field">
+                          <span>性质</span>
+                          <div className="se-segmented" role="group" aria-label="状态性质">
+                            {([
+                              ['buff', '增益'],
+                              ['debuff', '负面'],
+                              ['neutral', '中性'],
+                            ] as const).map(([value, label]) => (
+                              <button
+                                key={value}
+                                type="button"
+                                data-polarity={value}
+                                className={activeDef.polarity === value ? 'is-active' : ''}
+                                aria-pressed={activeDef.polarity === value}
+                                disabled={isBuiltinSelected}
+                                onClick={() => updateDraft(curr => ({ ...curr, polarity: value as StatusPolarity }))}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="ae-field-row">
                         <label className="ae-field">
-                          <span>作用域</span>
+                          <span>解除方式</span>
                           <select
-                            aria-label="检定作用域"
-                            value={mod.rollScope}
+                            value={activeDef.clearOn}
                             disabled={isBuiltinSelected}
                             onChange={e => {
-                              const rollScope = e.target.value as StatusRollScope
+                              const clearOn = e.target.value as StatusClearOn
                               updateDraft(curr => ({
                                 ...curr,
-                                modifiers: curr.modifiers.map(item => item.id === mod.id && item.kind === 'rollBonus' ? { ...item, rollScope } : item),
+                                clearOn,
+                                clearCount: clearOn === 'manual' ? undefined : (curr.clearCount ?? 1),
                               }))
                             }}
                           >
-                            {STATUS_ROLL_SCOPES.map(scope => (
-                              <option key={scope} value={scope}>{STATUS_ROLL_SCOPE_ZH[scope]}</option>
+                            {STATUS_CLEAR_ON_VALUES.map(value => (
+                              <option key={value} value={value}>{STATUS_CLEAR_ON_ZH[value]}</option>
                             ))}
                           </select>
                         </label>
-                      )}
-                    </div>
-                  </div>
-                ))}
-
-                {/* 3. 触发器积木列表（黄卡） */}
-                {activeDef.triggers.map((trigger: StatusTrigger, tIndex) => (
-                  <div key={trigger.id} className="se-trigger-card">
-                    <div className="se-trigger-card__head">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="se-trigger-card__badge">触发器 #{tIndex + 1}</span>
-                        <select
-                          aria-label={`触发时机 ${tIndex + 1}`}
-                          value={trigger.when}
-                          disabled={isBuiltinSelected}
-                          onChange={e => {
-                            const when = e.target.value as StatusTriggerWhen
-                            updateDraft(curr => ({
-                              ...curr,
-                              triggers: curr.triggers.map(item => item.id === trigger.id ? { ...item, when } : item),
-                            }))
-                          }}
-                        >
-                          {STATUS_TRIGGER_WHEN_VALUES.map(when => (
-                            <option key={when} value={when}>{STATUS_TRIGGER_WHEN_ZH[when]}</option>
-                          ))}
-                        </select>
-                      </div>
-                      {!isBuiltinSelected && (
-                        <button
-                          type="button"
-                          className="ae-btn-sm is-danger"
-                          onClick={() => updateDraft(curr => ({
-                            ...curr,
-                            triggers: curr.triggers.filter(item => item.id !== trigger.id),
-                          }))}
-                        >
-                          删除触发器
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="se-trigger-blocks">
-                      {trigger.blocks.map((block, bIndex) => (
-                        <div key={block.id} className="se-trigger-block-item">
-                          <div className="se-trigger-block-item__head">
-                            <span>{TRIGGER_BLOCK_LABELS[block.kind]}</span>
-                            {!isBuiltinSelected && (
-                              <button
-                                type="button"
-                                className="ae-btn-sm is-danger"
-                                onClick={() => updateDraft(curr => ({
+                        {activeDef.clearOn !== 'manual' && (
+                          <label className="ae-field ae-field--num">
+                            <span>解除次数</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={20}
+                              step={1}
+                              disabled={isBuiltinSelected}
+                              value={activeDef.clearCount ?? 1}
+                              onChange={e => {
+                                const parsed = Number.parseInt(e.target.value, 10)
+                                updateDraft(curr => ({
                                   ...curr,
-                                  triggers: curr.triggers.map(item => item.id === trigger.id
-                                    ? { ...item, blocks: item.blocks.filter(b => b.id !== block.id) }
-                                    : item),
-                                }))}
-                              >
-                                移除
-                              </button>
-                            )}
-                          </div>
-                          <TriggerLeafBlockFields
-                            block={block}
-                            onChange={updated => {
-                              if (isBuiltinSelected) return
-                              updateDraft(curr => ({
-                                ...curr,
-                                triggers: curr.triggers.map(item => item.id === trigger.id
-                                  ? { ...item, blocks: item.blocks.map((b, idx) => idx === bIndex ? updated : b) }
-                                  : item),
-                              }))
-                            }}
+                                  clearCount: Number.isFinite(parsed) ? Math.max(1, Math.min(20, parsed)) : 1,
+                                }))
+                              }}
+                            />
+                          </label>
+                        )}
+                        <label className="ae-field ae-field--grow">
+                          <span>提醒文本（可选）</span>
+                          <input
+                            value={activeDef.reminderText ?? ''}
+                            maxLength={160}
+                            disabled={isBuiltinSelected}
+                            placeholder="悬停或查看标签时的简短规则提示"
+                            onChange={e => updateDraft(curr => ({ ...curr, reminderText: e.target.value }))}
                           />
-                        </div>
-                      ))}
-                    </div>
-
-                    {!isBuiltinSelected && (
-                      <div className="se-trigger-add-row">
-                        {(['deal_damage', 'modify_resource', 'adjust_clock'] as const).map(kind => (
-                          <button
-                            key={kind}
-                            type="button"
-                            className="ae-btn-sm"
-                            disabled={trigger.blocks.length >= MAX_STATUS_TRIGGER_BLOCKS}
-                            onClick={() => {
-                              const newBlock = createDefaultBlock(kind) as StatusTriggerBlock
-                              updateDraft(curr => ({
-                                ...curr,
-                                triggers: curr.triggers.map(item => item.id === trigger.id
-                                  ? { ...item, blocks: [...item.blocks, newBlock] }
-                                  : item),
-                              }))
-                            }}
-                          >
-                            + {TRIGGER_BLOCK_LABELS[kind]}
-                          </button>
-                        ))}
+                        </label>
                       </div>
-                    )}
+                    </div>
                   </div>
-                ))}
+
+                  {/* 2. 常驻修正积木卡片（蓝条，同款 .ae-block ae-block--blue） */}
+                  {activeDef.modifiers.map((mod, index) => (
+                    <div key={mod.id} className="ae-block ae-block--blue">
+                      <div className="ae-block__head">
+                        <span className="ae-block__title">常驻修正</span>
+                        <span className="ae-block__cat">#{index + 1} · 挂上即生效</span>
+                        {!isBuiltinSelected && (
+                          <div className="ae-block__controls">
+                            <button
+                              type="button"
+                              title="复制修正"
+                              disabled={activeDef.modifiers.length >= MAX_STATUS_MODIFIERS}
+                              onClick={() => duplicateModifier(mod)}
+                            >
+                              复制
+                            </button>
+                            <button
+                              type="button"
+                              className="is-danger"
+                              aria-label={`删除常驻修正 ${index + 1}`}
+                              onClick={() => updateDraft(curr => ({
+                                ...curr,
+                                modifiers: curr.modifiers.filter(item => item.id !== mod.id),
+                              }))}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="ae-block__body">
+                        <div className="ae-field-row">
+                          <label className="ae-field">
+                            <span>修正项</span>
+                            <select
+                              aria-label={`修正项 ${index + 1}`}
+                              value={mod.kind}
+                              disabled={isBuiltinSelected}
+                              onChange={e => {
+                                const nextKind = e.target.value as StatusModifier['kind']
+                                updateDraft(curr => ({
+                                  ...curr,
+                                  modifiers: curr.modifiers.map(item => (item.id === mod.id ? createModifierByKind(nextKind, mod.id) : item)),
+                                }))
+                              }}
+                            >
+                              <optgroup label="数值加减">
+                                {STATUS_NUMERIC_MODIFIER_KINDS.map(kind => (
+                                  <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
+                                ))}
+                                <option value="rollBonus">{STATUS_MODIFIER_ZH.rollBonus}</option>
+                              </optgroup>
+                              <optgroup label="布尔开关">
+                                {STATUS_BOOLEAN_MODIFIER_KINDS.map(kind => (
+                                  <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          </label>
+                          {'value' in mod && (
+                            <label className="ae-field ae-field--num">
+                              <span>修正值</span>
+                              <input
+                                type="number"
+                                min={-20}
+                                max={20}
+                                step={1}
+                                disabled={isBuiltinSelected}
+                                value={mod.value}
+                                onChange={e => {
+                                  const parsed = Number.parseInt(e.target.value, 10)
+                                  const clamped = Number.isFinite(parsed) ? Math.max(-20, Math.min(20, parsed)) : 0
+                                  updateDraft(curr => ({
+                                    ...curr,
+                                    modifiers: curr.modifiers.map(item => (item.id === mod.id && 'value' in item ? { ...item, value: clamped } : item)),
+                                  }))
+                                }}
+                              />
+                            </label>
+                          )}
+                          {mod.kind === 'rollBonus' && (
+                            <label className="ae-field">
+                              <span>作用域</span>
+                              <select
+                                aria-label="检定作用域"
+                                value={mod.rollScope}
+                                disabled={isBuiltinSelected}
+                                onChange={e => {
+                                  const rollScope = e.target.value as StatusRollScope
+                                  updateDraft(curr => ({
+                                    ...curr,
+                                    modifiers: curr.modifiers.map(item => (item.id === mod.id && item.kind === 'rollBonus' ? { ...item, rollScope } : item)),
+                                  }))
+                                }}
+                              >
+                                {STATUS_ROLL_SCOPES.map(scope => (
+                                  <option key={scope} value={scope}>{STATUS_ROLL_SCOPE_ZH[scope]}</option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* 3. 触发器积木卡片（黄条 + 同款 .ae-cblock__branch 内嵌积木） */}
+                  {activeDef.triggers.map((trigger: StatusTrigger, tIndex) => (
+                    <div key={trigger.id} className="ae-block ae-block--yellow">
+                      <div className="ae-block__head">
+                        <span className="ae-block__title">触发器</span>
+                        <span className="ae-block__cat">#{tIndex + 1} · {STATUS_TRIGGER_WHEN_ZH[trigger.when]}</span>
+                        {!isBuiltinSelected && (
+                          <div className="ae-block__controls">
+                            <button
+                              type="button"
+                              title="复制触发器"
+                              disabled={activeDef.triggers.length >= MAX_STATUS_TRIGGERS}
+                              onClick={() => duplicateTrigger(trigger)}
+                            >
+                              复制
+                            </button>
+                            <button
+                              type="button"
+                              className="is-danger"
+                              aria-label={`删除触发器 ${tIndex + 1}`}
+                              onClick={() => updateDraft(curr => ({
+                                ...curr,
+                                triggers: curr.triggers.filter(item => item.id !== trigger.id),
+                              }))}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="ae-block__body">
+                        <div className="ae-field-row">
+                          <label className="ae-field">
+                            <span>触发时机</span>
+                            <select
+                              aria-label={`触发时机 ${tIndex + 1}`}
+                              value={trigger.when}
+                              disabled={isBuiltinSelected}
+                              onChange={e => {
+                                const when = e.target.value as StatusTriggerWhen
+                                updateDraft(curr => ({
+                                  ...curr,
+                                  triggers: curr.triggers.map(item => (item.id === trigger.id ? { ...item, when } : item)),
+                                }))
+                              }}
+                            >
+                              {STATUS_TRIGGER_WHEN_VALUES.map(when => (
+                                <option key={when} value={when}>{STATUS_TRIGGER_WHEN_ZH[when]}</option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="ae-cblock__branch">
+                          {trigger.blocks.length === 0 ? (
+                            <div className="ae-block-empty">尚未添加触发效果积木，点击下方按钮添加</div>
+                          ) : (
+                            <div className="ae-block-list">
+                              {trigger.blocks.map((block, bIndex) => {
+                                const meta = TRIGGER_BLOCK_META[block.kind]
+                                return (
+                                  <div key={block.id} className={`ae-block ae-block--${meta.category}`}>
+                                    <div className="ae-block__head">
+                                      <span className="ae-block__title">{meta.label}</span>
+                                      <span className="ae-block__cat">效果 #{bIndex + 1}</span>
+                                      {!isBuiltinSelected && (
+                                        <div className="ae-block__controls">
+                                          <button
+                                            type="button"
+                                            className="is-danger"
+                                            aria-label={`移除${meta.label}`}
+                                            onClick={() => updateDraft(curr => ({
+                                              ...curr,
+                                              triggers: curr.triggers.map(item => (item.id === trigger.id
+                                                ? { ...item, blocks: item.blocks.filter(b => b.id !== block.id) }
+                                                : item)),
+                                            }))}
+                                          >
+                                            ×
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="ae-block__body">
+                                      <TriggerLeafBlockFields
+                                        block={block}
+                                        onChange={updated => {
+                                          if (isBuiltinSelected) return
+                                          updateDraft(curr => ({
+                                            ...curr,
+                                            triggers: curr.triggers.map(item => (item.id === trigger.id
+                                              ? { ...item, blocks: item.blocks.map((b, idx) => (idx === bIndex ? updated : b)) }
+                                              : item)),
+                                          }))
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+
+                          {!isBuiltinSelected && (
+                            <div className="se-trigger-add-row">
+                              {(['deal_damage', 'modify_resource', 'adjust_clock'] as const).map(kind => {
+                                const meta = TRIGGER_BLOCK_META[kind]
+                                return (
+                                  <button
+                                    key={kind}
+                                    type="button"
+                                    className={`ae-palette-chip ae-palette-chip--${meta.category}`}
+                                    disabled={trigger.blocks.length >= MAX_STATUS_TRIGGER_BLOCKS}
+                                    onClick={() => {
+                                      const newBlock = createDefaultBlock(kind) as StatusTriggerBlock
+                                      updateDraft(curr => ({
+                                        ...curr,
+                                        triggers: curr.triggers.map(item => (item.id === trigger.id
+                                          ? { ...item, blocks: [...item.blocks, newBlock] }
+                                          : item)),
+                                      }))
+                                    }}
+                                  >
+                                    + {meta.label}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </>
           )}
         </section>
 
-        {/* 右栏：实时中文转译 + Token 徽章预览 */}
-        <aside className="ae-preview" aria-label="中文转译与预览">
+        {/* 右栏：行动编辑器同款 .ae-right + .ae-card（实时中文转译 + Token 徽章预览） */}
+        <aside className="ae-right" aria-label="中文转译与预览">
           <div className="ae-card">
             <div className="ae-card__head">
               <h3>中文转译</h3>

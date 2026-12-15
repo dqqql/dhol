@@ -1049,8 +1049,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         onSetGm={targetPlayerId => submit({ type: 'room.setGm', targetPlayerId })}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
         automation={automation}
-        sceneActive={Boolean(room?.sceneActive)}
-        onToggleScene={isGm ? handleToggleScene : undefined}
         onStatusEditor={room ? () => setStatusEditorOpen(true) : undefined}
         onAutomation={isGm ? () => setAutomationOpen(true) : undefined}
         onExport={() => sync.ui.setDialog('backup')}

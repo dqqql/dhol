@@ -1221,16 +1221,6 @@ export default function MapPanel({
           </p>
         </div>
         <div className="room-map-status-bar">
-          {isGm && onToggleScene && (
-            <button
-              type="button"
-              className={`room-map-btn-sm ${sceneActive ? 'button--primary' : ''}`}
-              disabled={!connected}
-              onClick={onToggleScene}
-            >
-              {sceneActive ? '结束场景' : '开始场景'}
-            </button>
-          )}
           <p className="room-map-status" role="status">
             <span
               className={`room-map-sync-dot ${
@@ -1255,6 +1245,16 @@ export default function MapPanel({
           </p>
         </div>
         <div className="room-map-window-actions">
+          {isGm && onToggleScene && (
+            <button
+              type="button"
+              className={`room-map-close room-map-scene-btn ${sceneActive ? 'is-active' : ''}`}
+              disabled={!connected}
+              onClick={onToggleScene}
+            >
+              {sceneActive ? '结束场景' : '开始场景'}
+            </button>
+          )}
           <button type="button" className="room-map-close" onClick={minimizeMap}>最小化</button>
           <button type="button" className="room-map-close" onClick={closeMap}>关闭</button>
         </div>

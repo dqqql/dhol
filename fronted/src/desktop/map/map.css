@@ -1125,3 +1125,17 @@
   .room-map-close { grid-column: 2; grid-row: 1; }
   .room-map-window-actions { grid-column: 2; grid-row: 1; }
 }
+
+.room-map-scene-btn {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.room-map-scene-btn.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on-color);
+}
+.room-map-scene-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

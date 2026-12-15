@@ -9,11 +9,15 @@ it('shows the destructive room action only to the room creator', () => {
   expect(renderToStaticMarkup(<RoomToolbar {...common} />)).toContain('分享链接')
 })
 
-it('shows the automation entry only when the GM supplies its action', () => {
+it('shows the automation entry only when the GM supplies its action and keeps scene controls out of the room toolbar', () => {
   const common = { roomName: '测试房间', inviteCode: 'ABC123', status: 'ready', onExport: vi.fn(), onLeave: vi.fn() }
   expect(renderToStaticMarkup(<RoomToolbar {...common} />)).not.toContain('automation-entry')
   expect(renderToStaticMarkup(<RoomToolbar {...common} />)).not.toContain('自动化')
-  expect(renderToStaticMarkup(<RoomToolbar {...common} onAutomation={vi.fn()} />)).toContain('automation-entry')
+  const gmHtml = renderToStaticMarkup(<RoomToolbar {...common} currentPlayerId="gm" gmId="gm" onAutomation={vi.fn()} onStatusEditor={vi.fn()} />)
+  expect(gmHtml).toContain('automation-entry')
+  expect(gmHtml).toContain('状态库')
+  expect(gmHtml).not.toContain('开始场景')
+  expect(gmHtml).not.toContain('结束场景')
 })
 // @vitest-environment jsdom
 import { act } from 'react'

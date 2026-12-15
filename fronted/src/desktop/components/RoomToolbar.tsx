@@ -14,8 +14,6 @@ export default function RoomToolbar({
   onSetGm,
   xCardNode,
   automation = DEFAULT_ROOM_AUTOMATION,
-  sceneActive = false,
-  onToggleScene,
   onStatusEditor,
   onAutomation,
   onExport,
@@ -32,8 +30,6 @@ export default function RoomToolbar({
   onSetGm?: (targetPlayerId: string) => void
   xCardNode?: ReactNode
   automation?: RoomAutomationSettings
-  sceneActive?: boolean
-  onToggleScene?: () => void
   onStatusEditor?: () => void
   onAutomation?: () => void
   onExport: () => void
@@ -102,16 +98,6 @@ export default function RoomToolbar({
     <div className="room-toolbar__actions">
       <ThemeControl />
       {xCardNode}
-      {isGm && onToggleScene && (
-        <button
-          type="button"
-          className={`button ${sceneActive ? 'button--primary' : 'button--ghost'}`}
-          disabled={status !== 'ready'}
-          onClick={onToggleScene}
-        >
-          {sceneActive ? '结束场景' : '开始场景'}
-        </button>
-      )}
       {onStatusEditor && <button type="button" className="button button--ghost" onClick={onStatusEditor}>状态库</button>}
       {onAutomation && <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>}
       <div className="room-share">

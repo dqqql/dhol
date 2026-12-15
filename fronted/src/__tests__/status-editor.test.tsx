@@ -144,6 +144,11 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
       findButton(container, '+ 造成伤害').click()
     })
 
+    expect(container.querySelector('.ae-body')).toBeTruthy()
+    expect(container.querySelector('.ae-palette')).toBeTruthy()
+    expect(container.querySelector('.ae-block--blue')).toBeTruthy()
+    expect(container.querySelector('.ae-block--yellow')).toBeTruthy()
+    expect(container.querySelector('.ae-cblock__branch .ae-block--red')).toBeTruthy()
     expect(container.textContent).toContain('格式有效')
     await act(async () => {
       findButton(container, '保存状态').click()
