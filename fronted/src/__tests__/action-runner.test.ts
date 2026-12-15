@@ -129,6 +129,7 @@ describe('action runner', () => {
   })
   it('formats deal_damage trace concisely for zero, single, equal-multi, and unequal-multi targets while filtering room summary', async () => {
     const state = room()
+    state.automation = { ...state.automation!, statusAutomationEnabled: true }
     state.characters.push({ ...structuredClone(character), name: 'Other' })
     state.statuses = [{ id: 'v', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'resistance_magic' }] }]
     const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const, conditionalBonuses: [{ id: 'extra', formula: '1d8', condition: { kind: 'has_status' as const, target: 'target' as const, statusId: 'vulnerable' }, label: '脆弱增伤' }] }] }

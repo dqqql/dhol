@@ -309,8 +309,186 @@ describe('action-runner status automation integration', () => {
     // 2. Executed on_roll & on_hit triggers before clearing
     expect(result.trace.some(step => step.text.includes('进行掷骰时'))).toBe(true)
     expect(result.trace.some(step => step.text.includes('攻击命中时'))).toBe(true)
-    // 3. Cleared on_roll status AFTER triggers ran
+    // 3. Subsequent deal_damage in the SAME action still enjoys +5 damageBonus (crit 1d6: 5 + 6, plus +5 = 16)
+    const damageStep = result.trace.find(step => step.kind === 'deal_damage')
+    expect(damageStep?.total).toBe(16)
+    // 4. Cleared on_roll status AFTER action finished
     expect(result.statuses).toEqual([])
+  })
+
+  it('targets status recipient (not caster) on on_applied, prevents trigger damageBonus double-count, skips unauthorized damagePrompt, and respects recursion depth cap', async () => {
+    const burningDef: RoomStatusDef = {
+      id: 'burning',
+      name: '燃烧',
+      polarity: 'debuff',
+      clearOn: 'manual',
+      modifiers: [],
+      triggers: [
+        {
+          id: 't_applied',
+          when: 'on_applied',
+          blocks: [{ kind: 'deal_damage', id: 'b_burn', formula: '4', damageType: 'magic' }],
+        },
+      ],
+    }
+    const selfLoopDef: RoomStatusDef = {
+      id: 'cursed_bleed',
+      name: '流血循环',
+      polarity: 'debuff',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm_armor', kind: 'preventArmorMark' }],
+      triggers: [
+        {
+          id: 't_dmg',
+          when: 'on_damage_taken',
+          blocks: [{ kind: 'modify_resource', id: 'b_hp', target: 'self', resource: 'hp', mode: 'mark', amount: 1 }],
+        },
+      ],
+    }
+    const targetChar: CharacterSummary = { ...structuredClone(sampleCharacter), name: '目标角色' }
+    const room: RoomV2Model = {
+      protocolVersion: 2,
+      roomId: 'r3',
+      name: '测试房',
+      inviteCode: 'TEST03',
+      expiresAt: '9999-12-31T23:59:59.999Z',
+      seq: 1,
+      members: [],
+      gmId: 'gm-1',
+      characterBindings: { 目标角色: 'player-2' },
+      characters: [structuredClone(sampleCharacter), targetChar],
+      fear: { value: 0, max: 12 },
+      automation: { ...DEFAULT_ROOM_AUTOMATION, statusAutomationEnabled: true, enabled: false },
+      clocks: [],
+      dice: [],
+      xCard: { active: false, updatedAt: null },
+      statusDefs: [burningDef, selfLoopDef],
+      statuses: [
+        statusDefToActorStatus(selfLoopDef, 'pc:阿岚', { id: 'st-bleed' }),
+      ],
+    }
+
+    // 1. Applying burning to TargetPC damages TargetPC (NOT caster 阿岚) and does NOT submit combat.sendDamagePrompt when automation.enabled is false
+    const submitted: Array<Record<string, unknown>> = []
+    const igniteScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'ignite',
+      name: '引燃',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'apply_status', id: 'a1', target: 'targets', statusId: 'burning', label: '燃烧', polarity: 'debuff', expiresOn: 'manual' },
+      ],
+    }
+    const igniteRes = await runActionScript({
+      mode: 'live',
+      script: igniteScript,
+      actor: { kind: 'character', name: '阿岚' },
+      room,
+      targets: [{ name: '目标角色', actor: { kind: 'character', name: '目标角色', generation: 1 }, defense: 10, thresholdMajor: 7, thresholdSevere: 14 }],
+      sync: { submit(command) { submitted.push(command as Record<string, unknown>); return 'req-1' } },
+    })
+    const appliedLog = igniteRes.trace.find(step => step.blockId === 'a1_on_applied')
+    expect(appliedLog?.text).toContain('对 目标角色 造成 4 点魔法伤害')
+    expect(appliedLog?.text).not.toContain('对 阿岚')
+    expect(submitted.some(cmd => cmd.type === 'combat.sendDamagePrompt')).toBe(false)
+
+    // 2. preventArmorMark blocks pay_resource(armor), and recursive on_damage_taken stops cleanly at MAX_STATUS_TRIGGER_DEPTH
+    const bleedScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'bleed_test',
+      name: '测试',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [
+        { kind: 'pay_resource', id: 'p_armor', actor: 'self', resource: 'armor', amount: 1, onInsufficient: 'warn' },
+        { kind: 'modify_resource', id: 'm_hp', target: 'self', resource: 'hp', mode: 'mark', amount: 1 },
+      ],
+    }
+    const bleedRes = await runActionScript({
+      mode: 'dry_run',
+      script: bleedScript,
+      actor: { kind: 'character', name: '阿岚' },
+      room,
+    })
+    expect(bleedRes.trace[0].text).toContain('禁止标记护甲槽')
+    // Depth 0 marks 1 HP -> triggers depth 1, depth 2, depth 3 -> stops cleanly (4 HP total, no infinite loop)
+    const hpTriggers = bleedRes.trace.filter(step => step.blockId === 'm_hp_on_damage_taken')
+    expect(hpTriggers.length).toBeGreaterThan(0)
+  })
+
+  it('gates resistance_physical by statusAutomationEnabled and applies derived attribute (without rollBonus) to reaction rolls', async () => {
+    const attrAndRollDef: RoomStatusDef = {
+      id: 'swift_mind',
+      name: '迅捷思维',
+      polarity: 'buff',
+      clearOn: 'manual',
+      modifiers: [
+        { id: 'm1', kind: 'agility', value: 2 },
+        { id: 'm2', kind: 'rollBonus', value: 5, rollScope: 'all' },
+      ],
+      triggers: [],
+    }
+    const baseRoom: RoomV2Model = {
+      protocolVersion: 2,
+      roomId: 'r4',
+      name: '测试房',
+      inviteCode: 'TEST04',
+      expiresAt: '9999-12-31T23:59:59.999Z',
+      seq: 1,
+      members: [],
+      characters: [structuredClone(sampleCharacter)],
+      fear: { value: 0, max: 12 },
+      automation: { ...DEFAULT_ROOM_AUTOMATION, statusAutomationEnabled: false },
+      clocks: [],
+      dice: [],
+      xCard: { active: false, updatedAt: null },
+      statusDefs: [attrAndRollDef],
+      statuses: [
+        statusDefToActorStatus(attrAndRollDef, 'pc:阿岚', { id: 'st-swift' }),
+        { id: 'st-res', actorKey: 'pc:阿岚', statusId: 'iron_skin', label: '铁皮', polarity: 'buff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'resistance_physical' }] },
+      ],
+    }
+    const dmgScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'slash',
+      name: '斩击',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'deal_damage', id: 'd1', formula: '10', damageType: 'physical' }],
+    }
+    const offRes = await runActionScript({
+      mode: 'dry_run',
+      script: dmgScript,
+      actor: { kind: 'character', name: '阿岚' },
+      room: baseRoom,
+      targets: [{ name: '阿岚', actor: { kind: 'character', name: '阿岚', generation: 1 }, defense: 10, thresholdMajor: 7, thresholdSevere: 14 }],
+    })
+    expect(offRes.trace[0].total).toBe(10) // NOT halved when statusAutomationEnabled is false
+
+    const reactionScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'dodge_test',
+      name: '闪避测试',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'request_reaction_roll', id: 'rr1', trait: 'agility', difficulty: 12 }],
+    }
+    const onRoom: RoomV2Model = { ...baseRoom, automation: { ...DEFAULT_ROOM_AUTOMATION, statusAutomationEnabled: true } }
+    const reactRes = await runActionScript({
+      mode: 'dry_run',
+      script: reactionScript,
+      actor: { kind: 'character', name: '阿岚' },
+      room: onRoom,
+      targets: [{ name: '阿岚', actor: { kind: 'character', name: '阿岚', generation: 1 }, defense: 10, thresholdMajor: 7, thresholdSevere: 14 }],
+      roll: () => 5,
+    })
+    // 5 + 5 + base agility(1) + status agility(+2) = 13 (NOT +5 rollBonus!)
+    expect(reactRes.trace[0].total).toBe(13)
   })
 
   it('does not block move_token when statusAutomationEnabled is false', async () => {

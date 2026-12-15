@@ -102,6 +102,8 @@ describe('status-dsl validation', () => {
     expect(validated.clearCount).toBe(1)
 
     expect(() => validateRoomStatusDef({ ...arcaneShieldDef, id: 'vulnerable' })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, id: 'a'.repeat(65) })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, reminderText: '🔥'.repeat(81) })).toThrow('INVALID_STATUS_DEF')
     expect(() => validateRoomStatusDef({ ...arcaneShieldDef, name: '   ' })).toThrow('INVALID_STATUS_DEF')
     expect(() => validateRoomStatusDef({ ...arcaneShieldDef, clearCount: 21 })).toThrow('INVALID_STATUS_DEF')
     expect(() => validateRoomStatusDef({

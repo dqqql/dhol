@@ -295,9 +295,11 @@ export const BlockListEditor = memo(function BlockListEditor({
 
 function ConditionEditor({
   condition,
+  statusDefs,
   onChange,
 }: {
   condition: ActionCondition
+  statusDefs?: readonly RoomStatusDef[]
   onChange: (next: ActionCondition) => void
 }) {
   return (
@@ -342,9 +344,24 @@ function ConditionEditor({
           </label>
           <label className="ae-field">
             <span>状态</span>
-            <select value={['vulnerable','restrained','hidden'].includes(condition.statusId)?condition.statusId:'custom'} onChange={e=>onChange({...condition,statusId:e.target.value==='custom'?'custom_status':e.target.value})}><option value="vulnerable">脆弱</option><option value="restrained">束缚</option><option value="hidden">隐匿</option><option value="custom">自定义状态</option></select>
+            <select
+              value={BUILTIN_STATUS_PRESETS.some(p => p.statusId === condition.statusId) || statusDefs?.some(d => d.id === condition.statusId) ? condition.statusId : 'custom'}
+              onChange={e => onChange({ ...condition, statusId: e.target.value === 'custom' ? 'custom_status' : e.target.value })}
+            >
+              {statusDefs && statusDefs.length > 0 && (
+                <optgroup label="房间自定义状态">
+                  {statusDefs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="内置标准状态">
+                {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              </optgroup>
+              <option value="custom">自定义状态</option>
+            </select>
           </label>
-          {!['vulnerable','restrained','hidden'].includes(condition.statusId) && <label className="ae-field"><span>自定义状态</span><input value={condition.statusId} maxLength={64} onChange={e=>onChange({...condition,statusId:e.target.value})} /></label>}
+          {!BUILTIN_STATUS_PRESETS.some(p => p.statusId === condition.statusId) && !statusDefs?.some(d => d.id === condition.statusId) && (
+            <label className="ae-field"><span>自定义状态</span><input value={condition.statusId} maxLength={64} onChange={e=>onChange({...condition,statusId:e.target.value})} /></label>
+          )}
           <label className="ae-check">
             <input type="checkbox" checked={Boolean(condition.negated)} onChange={e => onChange({ ...condition, negated: e.target.checked })} />
             <span>取反(不具有)</span>
@@ -854,7 +871,7 @@ function BlockFields({
     case 'if_else':
       return (
         <div className="ae-cblock">
-          <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
+          <ConditionEditor condition={block.condition} statusDefs={statusDefs} onChange={condition => onChange({ ...block, condition })} />
           <div className={`ae-cblock__branch ae-cblock__branch--depth-${depth+1}`}>
             <button type="button" className="ae-cblock__label" aria-label={collapsedBranches.includes('then')?'展开分支':'收起分支'} onClick={()=>toggleBranch('then')}>{collapsedBranches.includes('then')?'▸':'▾'} 满足条件时执行 <small>{depth+1}层{depth+1===MAX_DEPTH?'·最深':''}</small></button>
             {collapsedBranches.includes('then') ? <div className="ae-branch-summary">{block.thenBlocks.length} 步：{block.thenBlocks.slice(0,2).map(item=>BLOCK_META_MAP[item.kind].label).join(' → ')}</div> :
@@ -863,6 +880,7 @@ function BlockFields({
               container={{ kind: 'if_then', blockId: block.id }}
               depth={depth + 1}
               character={character}
+              statusDefs={statusDefs}
               actionRange={actionRange}
               draggingBlockId={draggingBlockId}
               dropIndicator={dropIndicator}
@@ -879,6 +897,7 @@ function BlockFields({
               container={{ kind: 'if_else', blockId: block.id }}
               depth={depth + 1}
               character={character}
+              statusDefs={statusDefs}
               actionRange={actionRange}
               draggingBlockId={draggingBlockId}
               dropIndicator={dropIndicator}
@@ -939,6 +958,7 @@ function BlockFields({
                 container={{ kind: 'choice_option', blockId: block.id, optionId: opt.id }}
                 depth={depth + 1}
                 character={character}
+                statusDefs={statusDefs}
                 actionRange={actionRange}
                 draggingBlockId={draggingBlockId}
                 dropIndicator={dropIndicator}

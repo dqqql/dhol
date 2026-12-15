@@ -294,7 +294,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       void runStatusTriggers({
         when: resource === 'armor' ? 'on_armor_marked' : 'on_damage_taken',
         actorKeys: [actorKey],
-        room,
+        room: sync.getState().room ?? room,
         sync,
       })
     }
@@ -357,21 +357,21 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       void (async () => {
         const prevKey = prevToken ? tokenActorKey(prevToken) : null
         if (prevKey) {
-          await runStatusTriggers({ when: 'spotlight_end', actorKeys: [prevKey], room, sync, statusesOverride: preStatuses })
+          await runStatusTriggers({ when: 'spotlight_end', actorKeys: [prevKey], room: sync.getState().room ?? room, sync, statusesOverride: preStatuses })
         }
         const nextKey = nextToken ? tokenActorKey(nextToken) : null
         if (nextKey) {
-          await runStatusTriggers({ when: 'spotlight_start', actorKeys: [nextKey], room, sync, statusesOverride: preStatuses })
+          await runStatusTriggers({ when: 'spotlight_start', actorKeys: [nextKey], room: sync.getState().room ?? room, sync, statusesOverride: preStatuses })
         }
       })()
     }
   }
 
-  function executeDualRollWithStatuses(request: DiceRollRequest, characterName?: string) {
+  function executeDualRollWithStatuses(request: DiceRollRequest, characterName?: string): number {
     const isReaction = Boolean(request.reaction)
     if (!room || request.mode !== 'dual' || isReaction || !automation.statusAutomationEnabled || !characterName) {
       submit({ type: 'dice.roll', payload: request })
-      return
+      return request.modifier
     }
     const actorKey: ActorKey = `pc:${characterName}`
     const preStatuses = [...(room.statuses ?? [])]
@@ -382,24 +382,29 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       if (mods.flags.rollAdvantage && !mods.flags.rollDisadvantage) modifierMode = 'advantage'
       else if (mods.flags.rollDisadvantage && !mods.flags.rollAdvantage) modifierMode = 'disadvantage'
     }
+    const finalModifier = request.modifier + rollBonus
     const finalPayload: DiceRollRequest = {
       ...request,
       source_character_name: characterName,
-      modifier: request.modifier + rollBonus,
+      modifier: finalModifier,
       modifier_mode: modifierMode,
       ...(modifierMode !== 'normal' && !request.advantage_count ? { advantage_count: 1 } : {}),
     }
     submit({ type: 'dice.roll', payload: finalPayload })
-    void (async () => {
-      await runStatusTriggers({
-        when: 'on_roll',
-        actorKeys: [actorKey],
-        room,
-        sync,
-        statusesOverride: preStatuses,
-      })
-      submit({ type: 'status.tickClear', actorKey, clearOn: 'on_roll' })
-    })()
+    const canEditActor = isGm || room.characterBindings?.[characterName] === session.playerId
+    if (canEditActor) {
+      void (async () => {
+        await runStatusTriggers({
+          when: 'on_roll',
+          actorKeys: [actorKey],
+          room: sync.getState().room ?? room,
+          sync,
+          statusesOverride: preStatuses,
+        })
+        submit({ type: 'status.tickClear', actorKey, clearOn: 'on_roll' })
+      })()
+    }
+    return finalModifier
   }
 
   function quickRollStat(character: CharacterSummary, statName: string, statVal: string) {
@@ -409,11 +414,11 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     const isReaction = Boolean(automation.enabled && automation.reactionRollToggle && reactionMode)
     setDiceTab('dual')
     dicePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    executeDualRollWithStatuses(
+    const finalModifier = executeDualRollWithStatuses(
       { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [], source_character_name: character.name, ...(isReaction ? { reaction: true } : {}) },
       character.name,
     )
-    addRoomLog(`${character.name} 掷${statName}（${modifier >= 0 ? '+' : ''}${modifier}）`)
+    addRoomLog(`${character.name} 掷${statName}（${finalModifier >= 0 ? '+' : ''}${finalModifier}）`)
   }
 
   async function exportBackup() {
@@ -723,6 +728,31 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       const advSuffix = effectiveAdvantage === 'advantage' ? '(优势)' : effectiveAdvantage === 'disadvantage' ? '(劣势)' : ''
       const hitFormulaText = `1d20${advSuffix}[${naturalD20 ?? '?'}] ${formatSignedModifier(attackBonus)} = ${hitTotal}`
 
+      const enemyActorKey: ActorKey = `enemy:${enemy.instanceId}`
+      const finishEnemyRollStatuses = async (hit: boolean) => {
+        const latestRoom = sync.getState().room
+        if (!latestRoom || !automation.statusAutomationEnabled) return
+        const preEnemyStatuses = [...(latestRoom.statuses ?? [])]
+        await runStatusTriggers({
+          when: 'on_roll',
+          actorKeys: [enemyActorKey],
+          room: latestRoom,
+          sync,
+          statusesOverride: preEnemyStatuses,
+        })
+        if (hit) {
+          await runStatusTriggers({
+            when: 'on_hit',
+            actorKeys: [enemyActorKey],
+            room: sync.getState().room ?? latestRoom,
+            sync,
+            statusesOverride: preEnemyStatuses,
+            targetRefs: [{ kind: 'character', name: target.name, generation: target.generation }],
+          })
+        }
+        submit({ type: 'status.tickClear', actorKey: enemyActorKey, clearOn: 'on_roll' })
+      }
+
       if (evasion !== null && !isHit) {
         addRoomLog(`${enemy.name} 攻击 ${target.name}：${hitFormulaText} < 闪避 ${evasion}（未命中）`, '战斗')
         showToast({
@@ -735,6 +765,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           evasion,
           outcome: 'miss',
         })
+        await finishEnemyRollStatuses(false)
         setSelectedEnemyId(null)
         setSelectedTargetKey(null)
         return
@@ -768,6 +799,12 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         damageDetail = `${termsText}${modText} = ${damageTotal}`
       }
 
+      const enemyDamageBonus = enemyMods?.numeric.damageBonus.total ?? 0
+      if (enemyDamageBonus !== 0) {
+        damageTotal = Math.max(0, damageTotal + enemyDamageBonus)
+        damageDetail = `${damageDetail}（状态修正 ${enemyDamageBonus >= 0 ? `+${enemyDamageBonus}` : enemyDamageBonus} → ${damageTotal}）`
+      }
+
       const outcome: CombatToastData['outcome'] = evasion === null ? 'unverified' : isCrit ? 'crit' : 'hit'
       const outcomeLabel = outcome === 'crit' ? '暴击命中' : outcome === 'hit' ? '命中' : '未填闪避·直接掷伤'
       addRoomLog(
@@ -790,11 +827,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       })
 
       const boundPlayerId = sync.getState().room?.characterBindings?.[target.name]
-      const enemyDamageBonus = enemyMods?.numeric.damageBonus.total ?? 0
-      if (enemyDamageBonus !== 0) {
-        damageTotal = Math.max(0, damageTotal + enemyDamageBonus)
-        damageDetail = `${damageDetail}（状态修正 ${enemyDamageBonus >= 0 ? `+${enemyDamageBonus}` : enemyDamageBonus}）`
-      }
       if (isGm && automation.enabled && automation.mapEnabled && automation.enemyEnabled && automation.damagePromptOnHit && damageTotal > 0 && boundPlayerId) {
         const majorThreshold = targetEffective?.majorThreshold.effective ?? target.minorThreshold
         const severeThreshold = targetEffective?.severeThreshold.effective ?? target.majorThreshold
@@ -805,6 +837,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           damageTotal, damageDetail, ...severity,
         } })
       }
+      await finishEnemyRollStatuses(true)
 
       setSelectedEnemyId(null)
       setSelectedTargetKey(null)
@@ -926,7 +959,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
 
   async function handleReactionRoll(prompt: ActionInteractionPrompt) {
     const targetChar = room?.characters.find(c => c.name === prompt.targetCharacterName)
-    const modifier = Number(targetChar?.attributes[prompt.trait]) || 0
+    const effectiveTarget = room && targetChar
+      ? computeEffectiveCharacter(targetChar, room.statuses ?? [], automation.statusAutomationEnabled, room.statusDefs)
+      : null
+    const modifier = effectiveTarget?.attributes[prompt.trait]?.effective ?? (Number(targetChar?.attributes[prompt.trait]) || 0)
     const reqId = sync.submit({
       type: 'dice.roll',
       payload: {
@@ -1309,17 +1345,27 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           preventArmorMarkSources={effectiveTarget.flagSources.preventArmorMark}
           onResolve={(action, hpMarks, armorMarks) => {
             try {
-              sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
+              const requestId = sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
               const resolvedName = damagePrompt.targetCharacterName
               setDamagePrompt(null)
-              if (automation.statusAutomationEnabled) {
+              if (automation.statusAutomationEnabled && (hpMarks > 0 || armorMarks > 0)) {
                 const actorKey: ActorKey = `pc:${resolvedName}`
                 void (async () => {
+                  try {
+                    await sync.waitForEvent(
+                      event => event.type === 'combat.damageResolved' && event.requestId === requestId,
+                      { requestId, timeoutMs: 10_000 },
+                    )
+                  } catch {
+                    return
+                  }
                   if (hpMarks > 0) {
-                    await runStatusTriggers({ when: 'on_damage_taken', actorKeys: [actorKey], room, sync })
+                    const current = sync.getState().room
+                    if (current) await runStatusTriggers({ when: 'on_damage_taken', actorKeys: [actorKey], room: current, sync })
                   }
                   if (armorMarks > 0) {
-                    await runStatusTriggers({ when: 'on_armor_marked', actorKeys: [actorKey], room, sync })
+                    const current = sync.getState().room
+                    if (current) await runStatusTriggers({ when: 'on_armor_marked', actorKeys: [actorKey], room: current, sync })
                   }
                 })()
               }

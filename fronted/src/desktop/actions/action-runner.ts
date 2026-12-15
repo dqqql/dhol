@@ -105,7 +105,7 @@ export interface ActionRunOptions {
   script: ActionScript
   actor: ActorRef
   room: RoomV2Model
-  sync?: Pick<RoomSync, 'submit'> & Partial<Pick<RoomSync, 'waitForEvent' | 'playVfx'>>
+  sync?: Pick<RoomSync, 'submit'> & Partial<Pick<RoomSync, 'waitForEvent' | 'playVfx' | 'options'>>
   targets?: ActionTarget[]
   selectTargets?: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<ActionTarget[] | null>
   mockTarget?: ActionTarget
@@ -190,6 +190,23 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   const statusAutomationEnabled = Boolean(room.automation?.statusAutomationEnabled)
   const triggerDepth = options.triggerDepth ?? 0
   const actorKey = toActorKey(options.actor)
+  let pendingOnRollTick = false
+  const flushPendingOnRollTick = () => {
+    if (!pendingOnRollTick) return
+    pendingOnRollTick = false
+    let tickedAny = false
+    for (let i = statuses.length - 1; i >= 0; i--) {
+      const s = statuses[i]
+      if (s.actorKey !== actorKey || effectiveStatusClearOn(s) !== 'on_roll') continue
+      tickedAny = true
+      const rem = (s.remainingCount ?? 1) - 1
+      if (rem > 0) statuses[i] = { ...s, remainingCount: rem }
+      else statuses.splice(i, 1)
+    }
+    if (tickedAny) {
+      submit({ type: 'status.tickClear', actorKey, clearOn: 'on_roll' })
+    }
+  }
   const getEffectiveActor = () => actor ? computeEffectiveCharacter(actor, statuses, statusAutomationEnabled, room.statusDefs) : undefined
   const getActorMods = () => resolveActorStatusModifiers(actorKey, statuses, statusAutomationEnabled, room.statusDefs)
   const effectiveTargetDefense = (target: ActionTarget): number => {
@@ -215,7 +232,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     resource: 'hp' | 'stress',
     amount: number,
     marked: boolean,
-  ): { status: 'applied' | 'no_track' | 'not_enemy'; note?: string } => {
+  ): { status: 'applied' | 'no_track' | 'not_enemy'; note?: string; hpMarkedDelta?: number } => {
     const token = findEnemyToken(target)
     if (!token || token.binding?.kind === 'character') return { status: 'not_enemy' }
     if (!token.enemyStatus) return { status: 'no_track' }
@@ -250,12 +267,13 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
       : overflowed
         ? `${token.name}(压力已满，溢出至生命 ${next.hpMarked}/${next.hpMax})`
         : `${token.name}(${next.stressMarked}/${next.stressMax})`
-    return { status: 'applied', note }
+    return { status: 'applied', note, hpMarkedDelta: next.hpMarked - prev.hpMarked }
   }
-  const applyTrack = (name: string, resource: 'hp'|'stress'|'armor', amount: number, marked: boolean) => {
+  const applyTrack = (name: string, resource: 'hp'|'stress'|'armor', amount: number, marked: boolean): number => {
     const character = room.characters.find(item => item.name === name)
-    if (!character) return
+    if (!character) return 0
     const track = [...character.resources[resource]]
+    let applied = 0
     for (let n=0;n<amount;n++) {
       const index = marked ? track.findIndex(value => !value) : track.findLastIndex(value => value)
       if (index < 0) {
@@ -263,10 +281,12 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         break
       }
       track[index] = marked
+      applied++
       undo.push({name,resource,delta:marked ? -1 : 1,index})
       submit({type:'character.setMark',name,generation:character.generation,resource,index,marked})
     }
     character.resources[resource] = track
+    return applied
   }
   const applyCharacterIndicator = (
     characterName: string,
@@ -336,12 +356,36 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'pay_resource': {
           const amount = resolveDynamicInt(block.amount, actor, 0, 99, getEffectiveActor())
           if (amount.value <= 0) { step.text = `无需支付${amount.detail ? `（${amount.detail}）` : ''}`; break }
+          if (statusAutomationEnabled && block.actor !== 'room' && block.resource === 'armor' && getActorMods().flags.preventArmorMark) {
+            step.text = block.onInsufficient === 'abort' ? '当前状态禁止标记护甲槽，已中止' : '当前状态禁止标记护甲槽'
+            if (block.onInsufficient === 'abort') aborted = true
+            break
+          }
           const current = block.actor === 'room' ? room.fear.value : block.resource === 'hope' ? actor?.resources.hope ?? 0 : block.resource === 'indicator' ? actor?.resources.indicators?.find(item => item.name === block.indicatorName)?.value ?? 0 : block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor' ? actor?.resources[block.resource].filter(value => !value).length ?? 0 : 0
           if (current < amount.value) { step.text = block.onInsufficient === 'abort' ? '资源不足，已中止' : '资源不足'; if (block.onInsufficient === 'abort') aborted = true; break }
           step.text = `支付 ${amount.value} 点${resourceLabel(block.resource, block.indicatorName)}${amount.detail ? `（${amount.detail}）` : ''}`
           if (block.actor === 'room' && block.resource === 'fear') { for(let n=0;n<amount.value;n++) submit({type:'room.adjustFear',delta:-1}); room.fear.value -= amount.value; undo.push({name:'room',resource:'fear',delta:amount.value}) }
           else if (actor && block.resource === 'hope') { for(let n=0;n<amount.value;n++) submit({type:'character.adjustHope',name:actor.name,generation:actor.generation,delta:-1}); actor.resources.hope -= amount.value; undo.push({name:actor.name,resource:'hope',delta:amount.value}) }
-          else if (actor && (block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor')) applyTrack(actor.name,block.resource,amount.value,true)
+          else if (actor && (block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor')) {
+            const applied = applyTrack(actor.name, block.resource, amount.value, true)
+            if (applied > 0 && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && (block.resource === 'hp' || block.resource === 'armor')) {
+              flush()
+              room.statuses = [...statuses]
+              const payTriggers = await runStatusTriggers({
+                when: block.resource === 'armor' ? 'on_armor_marked' : 'on_damage_taken',
+                actorKeys: [actorKey],
+                room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: statuses,
+                depth: triggerDepth,
+                roll: options.roll,
+              })
+              for (const log of payTriggers.logs) {
+                trace.push({ blockId: `${block.id}_${block.resource}`, kind: 'broadcast_log', text: log })
+              }
+            }
+          }
           else if (actor && block.resource === 'indicator') { const indicator=actor.resources.indicators?.find(item=>item.name===block.indicatorName); if(indicator) { for(let n=0;n<amount.value;n++) submit({type:'character.adjustIndicator',name:actor.name,generation:actor.generation,id:indicator.id,delta:-1}); indicator.value-=amount.value; undo.push({name:actor.name,resource:`indicator:${indicator.name}`,delta:amount.value}) } }
           break
         }
@@ -374,6 +418,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           break
         }
         case 'roll_action_check': {
+          flushPendingOnRollTick()
           const effectiveActor = getEffectiveActor()
           const actorMods = getActorMods()
           const modifier = block.modifier === undefined ? { value: 0, detail: '' } : resolveDynamicInt(block.modifier, actor, -99, 99, effectiveActor)
@@ -480,18 +525,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 trace.push({ blockId: `${block.id}_on_hit`, kind: 'broadcast_log', text: log })
               }
             }
-            let tickedAny = false
-            for (let i = statuses.length - 1; i >= 0; i--) {
-              const s = statuses[i]
-              if (s.actorKey !== actorKey || effectiveStatusClearOn(s) !== 'on_roll') continue
-              tickedAny = true
-              const rem = (s.remainingCount ?? 1) - 1
-              if (rem > 0) statuses[i] = { ...s, remainingCount: rem }
-              else statuses.splice(i, 1)
-            }
-            if (tickedAny) {
-              submit({ type: 'status.tickClear', actorKey, clearOn: 'on_roll' })
-            }
+            // Defer on_roll clear until after subsequent deal_damage in the same action (or before a second roll / self apply_status)
+            pendingOnRollTick = true
           }
           break
         }
@@ -501,7 +536,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const traitZh = termZh(ACTION_TRAIT_ZH, block.trait)
           if (options.mode === 'dry_run') {
             const targetChar = target ? room.characters.find(c => c.name === target.name) : undefined
-            const traitBonus = targetChar ? number(targetChar.attributes[block.trait]) : 0
+            const effectiveTarget = targetChar ? computeEffectiveCharacter(targetChar, statuses, statusAutomationEnabled, room.statusDefs) : undefined
+            const traitBonus = targetChar ? (effectiveTarget?.attributes[block.trait]?.effective ?? number(targetChar.attributes[block.trait])) : 0
             const a = roll(12), b = roll(12)
             const total = a + b + traitBonus
             const succeeded = a === b || total >= difficulty
@@ -544,7 +580,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const weaponDamage = block.useWeapon === 'primary' ? actor?.primaryWeaponDamage : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage : null
           const weapon = weaponDamage ? parseWeaponFormula(weaponDamage) : null
           const base = rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block)
-          const statusDamageBonus = actorMods.numeric.damageBonus.total
+          const statusDamageBonus = triggerDepth === 0 ? actorMods.numeric.damageBonus.total : 0
           const baseTotal = Math.max(0, base.total + statusDamageBonus)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()
           const targetDamages: Array<{ name: string; total: number; hpNote?: string }> = []
@@ -565,21 +601,32 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             }
             if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
             const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
-            if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
+            if (statusAutomationEnabled && [...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
             const thresholds = effectiveTargetThresholds(target)
             const severity = damageSeverity(total, thresholds.major, thresholds.severe)
             let enemyHpNote = ''
             let damagedDirectly = false
             if (block.mode === 'direct_hp_marks') {
-              if (room.characters.some(item => item.name === target.name)) { applyTrack(target.name,'hp',Math.max(0,total),true); damagedDirectly = total > 0 }
-              else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage) { enemyHpNote = applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true).note ?? ''; damagedDirectly = total > 0 }
+              if (room.characters.some(item => item.name === target.name)) { damagedDirectly = applyTrack(target.name,'hp',Math.max(0,total),true) > 0 }
+              else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage) { const res = applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true); enemyHpNote = res.note ?? ''; damagedDirectly = (res.hpMarkedDelta ?? 0) > 0 }
             }
             else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage && findEnemyToken(target)?.enemyStatus) {
               const marks = total > 0 || severity.severity !== 'minor' ? severity.suggestedHp : 0
-              if (marks) { enemyHpNote = applyEnemyTokenTrack(target, 'hp', marks, true).note ?? ''; damagedDirectly = true }
+              if (marks) { const res = applyEnemyTokenTrack(target, 'hp', marks, true); enemyHpNote = res.note ?? ''; damagedDirectly = (res.hpMarkedDelta ?? 0) > 0 }
             }
-            else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:effectiveTargetDefense(target),critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),...severity,...(block.bypassArmor ? { bypassArmor: true } : {})}}) }
+            else if (options.mode === 'live') {
+              const character = room.characters.find(item => item.name === target.name)
+              const playerId = room.characterBindings?.[target.name]
+              const canSendTriggerPrompt = triggerDepth === 0 || (
+                Boolean(room.automation?.enabled && room.automation.mapEnabled && room.automation.enemyEnabled && room.automation.damagePromptOnHit) &&
+                (!options.sync?.options?.actorId || !room.gmId || options.sync.options.actorId === room.gmId)
+              )
+              if (character && playerId && canSendTriggerPrompt) {
+                submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:effectiveTargetDefense(target),critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),...severity,...(block.bypassArmor ? { bypassArmor: true } : {})}})
+              }
+            }
             if (damagedDirectly && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
+              flush()
               room.statuses = [...statuses]
               const dmgTriggers = await runStatusTriggers({
                 when: 'on_damage_taken',
@@ -622,16 +669,45 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           let missingTrackCount = 0
           const recipients = block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets
           const delta = marked ? -1 : 1
+          let blockedArmorCount = 0
           for (const target of recipients) {
             const { name } = target
             const resource = block.resource
+            const targetKey = target.actor ? toActorKey(target.actor) : `pc:${name}` as const
             if (resource === 'hp' || resource === 'stress' || resource === 'armor') {
+              let triggeredWhen: 'on_damage_taken' | 'on_armor_marked' | null = null
               if (block.target === 'self' || resource === 'armor' || room.characters.some(c => c.name === name)) {
-                applyTrack(name, resource, amount.value, marked)
+                if (resource === 'armor' && marked && statusAutomationEnabled && resolveActorStatusModifiers(targetKey, statuses, true, room.statusDefs).flags.preventArmorMark) {
+                  blockedArmorCount++
+                } else {
+                  const applied = applyTrack(name, resource, amount.value, marked)
+                  if (applied > 0 && marked && (resource === 'hp' || resource === 'armor')) {
+                    triggeredWhen = resource === 'armor' ? 'on_armor_marked' : 'on_damage_taken'
+                  }
+                }
               } else {
                 const result = applyEnemyTokenTrack(target, resource, amount.value, marked)
                 if (result.note) enemyNotes.push(result.note)
                 if (result.status === 'no_track') missingTrackCount++
+                if (marked && (result.hpMarkedDelta ?? 0) > 0) triggeredWhen = 'on_damage_taken'
+              }
+              if (triggeredWhen && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
+                flush()
+                room.statuses = [...statuses]
+                const resTriggers = await runStatusTriggers({
+                  when: triggeredWhen,
+                  actorKeys: [targetKey],
+                  room,
+                  sync: options.sync,
+                  mode: options.mode,
+                  statusesOverride: statuses,
+                  targetRefs: block.target === 'targets' ? [options.actor] : undefined,
+                  depth: triggerDepth,
+                  roll: options.roll,
+                })
+                for (const log of resTriggers.logs) {
+                  trace.push({ blockId: `${block.id}_${triggeredWhen}`, kind: 'broadcast_log', text: log })
+                }
               }
             } else if (resource === 'hope') {
               const character = room.characters.find(c => c.name === name)
@@ -651,19 +727,22 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           }
           const enemySuffix = enemyNotes.length > 0 ? `：${enemyNotes.join('、')}` : ''
           const noTrackSuffix = missingTrackCount > 0 ? '（部分敌人未配置生命/压力槽，需主持人手动记录）' : ''
-          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${amount.value}${enemySuffix}${noTrackSuffix}${amount.detail ? `（${amount.detail}）` : ''}`; break
+          const blockedArmorSuffix = blockedArmorCount > 0 ? '（当前状态禁止标记护甲槽，已拦截）' : ''
+          step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${amount.value}${enemySuffix}${noTrackSuffix}${blockedArmorSuffix}${amount.detail ? `（${amount.detail}）` : ''}`; break
         }
         case 'apply_status': {
           const stacks = resolveDynamicInt(block.stacks ?? 1, actor, 1, 99, getEffectiveActor())
           const matchedDef = findStatusDef(block.statusId, room.statusDefs)
           for (const target of block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets) {
             const targetKey = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
+            if (targetKey === actorKey) flushPendingOnRollTick()
             const status: ActorStatus = matchedDef
               ? statusDefToActorStatus(matchedDef, targetKey, { stacks: stacks.value, visibility: block.visibility ?? 'public' })
               : { id: crypto.randomUUID(), actorKey: targetKey, statusId: block.statusId, label: block.label, polarity: block.polarity, stacks: stacks.value, visibility: block.visibility ?? 'public', expiresOn: block.expiresOn, effects: block.effects }
             statuses.push(status)
             submit({ type: 'status.apply', status })
             if (statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
+              flush()
               room.statuses = [...statuses]
               const appliedTriggers = await runStatusTriggers({
                 when: 'on_applied',
@@ -672,7 +751,6 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 sync: options.sync,
                 mode: options.mode,
                 statusesOverride: [status],
-                targetRefs: [options.actor],
                 depth: triggerDepth,
                 roll: options.roll,
               })
@@ -809,7 +887,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const clock=room.clocks.find(item=>item.name===block.clockName)
           let detail=''
           if(block.mode==='create'&&!clock) {
-            const max=resolveDynamicInt(block.max??4,actor,2,12)
+            const max=resolveDynamicInt(block.max??4,actor,2,12,getEffectiveActor())
             const created={id:crypto.randomUUID(),name:block.clockName,value:0,max:max.value}
             submit({type:'clock.create',id:created.id,name:created.name,max:created.max})
             room.clocks.push(created)
@@ -821,7 +899,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             submit({type:'clock.delete',id:clock.id})
             room.clocks.splice(room.clocks.indexOf(clock),1)
           } else if(clock&&block.mode==='tick') {
-            const delta=resolveDynamicInt(block.delta??1,actor,-12,12)
+            const delta=resolveDynamicInt(block.delta??1,actor,-12,12,getEffectiveActor())
             for(let n=0;n<Math.abs(delta.value);n++) submit({type:'clock.adjust',id:clock.id,delta:delta.value>0?1:-1})
             clock.value=Math.max(0,Math.min(clock.max,clock.value+delta.value))
             detail=` ${delta.value} 格${delta.detail ? `（${delta.detail}）` : ''}`
@@ -856,6 +934,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     }
   }
   await execute(script.body)
+  flushPendingOnRollTick()
   flush()
   return {trace,undo,statuses,targets,aborted,mapTokens:room.map?.tokens}
 }

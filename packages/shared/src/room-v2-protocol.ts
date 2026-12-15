@@ -181,7 +181,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         return { type: command.type, protocolVersion: 2, requestId: command.requestId, def: validateRoomStatusDef(command.def) }
       } catch { break }
     case 'statusDef.delete':
-      if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id) && !BUILTIN_STATUS_ID_SET.has(command.id)) {
+      if (typeof command.id === 'string' && /^[\w-]{1,64}$/.test(command.id) && !BUILTIN_STATUS_ID_SET.has(command.id)) {
         return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id }
       }
       break

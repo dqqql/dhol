@@ -1084,4 +1084,73 @@ describe('Room V2 workerd integration', () => {
     gmSocket.close()
     playerSocket.close()
   })
+
+  it('keeps status.tickClear no-op when unmatched, enforces preventArmorMark on character.setMark, and restores legacy backups without status fields', async () => {
+    const { stub, room } = await createRoom('STS456')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const sendAs = async (socket: WebSocket, requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(socket, 'operation.ack', requestId)
+      socket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack as Promise<{ seq: number }>
+    }
+
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const sheet = { ruleSetId: 'daggerheart' as const, name: 'Hero', hope: 2, hp: [false, false], stress: [false], armorBoxes: [false, false], cards: [] }
+      const resources = { hope: 2, hopeMax: 6, hp: [false, false], stress: [false], armor: [false, false] }
+      db.saveCharacter('Hero', 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+    })
+
+    const noArmorDef = {
+      id: 'shattered',
+      name: '破甲',
+      polarity: 'debuff',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'preventArmorMark' }],
+      triggers: [],
+    }
+    await sendAs(gmSocket, 'save-shattered', { type: 'statusDef.save', def: noArmorDef })
+    await sendAs(gmSocket, 'apply-shattered', {
+      type: 'status.apply',
+      status: { id: 'st-shattered', actorKey: 'pc:Hero', statusId: 'shattered', label: '破甲', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', clearOn: 'manual' },
+    })
+
+    // statusAutomationEnabled is OFF: marking armor slot succeeds
+    const ackBefore = await sendAs(gmSocket, 'armor-mark-off', { type: 'character.setMark', name: 'Hero', generation: 1, resource: 'armor', index: 0, marked: true })
+
+    // Turn ON statusAutomationEnabled
+    const ackAuto = await sendAs(gmSocket, 'enable-auto', { type: 'room.updateAutomation', patch: { statusAutomationEnabled: true } })
+
+    // status.tickClear with no matching on_roll statuses must be a no-op (seq does NOT advance)
+    const ackNoop = await sendAs(gmSocket, 'tick-noop', { type: 'status.tickClear', actorKey: 'pc:Hero', clearOn: 'on_roll' })
+    expect(ackNoop.seq).toBe(ackAuto.seq)
+
+    // Marking armor slot 1 is now rejected server-side while preventArmorMark is active
+    const armorDenied = nextMessage(gmSocket, 'operation.error', 'armor-mark-on')
+    gmSocket.send(JSON.stringify({ type: 'character.setMark', name: 'Hero', generation: 1, resource: 'armor', index: 1, marked: true, protocolVersion: 2, requestId: 'armor-mark-on' }))
+    await expect(armorDenied).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+
+    // Clearing an already-marked armor slot (marked: false) is still allowed
+    const ackClear = await sendAs(gmSocket, 'armor-clear-on', { type: 'character.setMark', name: 'Hero', generation: 1, resource: 'armor', index: 0, marked: false })
+    expect(ackClear.seq).toBeGreaterThan(ackBefore.seq)
+
+    // Legacy backup without statusDefs, sceneActive, spotlightTokenId restores cleanly
+    const gmExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { schemaVersion: number; room: Record<string, unknown>; characters: unknown[] }
+    const legacyRoom = { ...gmExport.room }
+    delete legacyRoom.statusDefs
+    delete legacyRoom.sceneActive
+    delete legacyRoom.spotlightTokenId
+    const restoredResponse = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': 'legacy-backup-restore' },
+      body: JSON.stringify({ nickname: '甲', backup: { ...gmExport, room: legacyRoom } }),
+    }), env)
+    expect(restoredResponse?.status).toBe(200)
+    const restoredPayload = await restoredResponse!.json() as { room: { statusDefs: unknown[]; sceneActive: boolean; spotlightTokenId: string | null } }
+    expect(restoredPayload.room.statusDefs).toEqual([])
+    expect(restoredPayload.room.sceneActive).toBe(false)
+    expect(restoredPayload.room.spotlightTokenId).toBeNull()
+
+    gmSocket.close()
+  })
 })

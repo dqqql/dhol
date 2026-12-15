@@ -173,6 +173,7 @@ export const BUILTIN_ROOM_STATUS_DEFS: readonly RoomStatusDef[] = [
 export const BUILTIN_STATUS_ID_SET = new Set<string>(BUILTIN_ROOM_STATUS_DEFS.map(def => def.id))
 
 const identifier = /^[\w-]{1,128}$/
+const statusIdPattern = /^[\w-]{1,64}$/
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const isEnum = <T extends string>(value: unknown, options: readonly T[]): value is T => options.includes(value as T)
 const isInt = (value: unknown, min: number, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
@@ -210,7 +211,7 @@ function validateTrigger(input: unknown): StatusTrigger {
 }
 
 export function validateRoomStatusDef(input: unknown): RoomStatusDef {
-  if (!isRecord(input) || typeof input.id !== 'string' || !identifier.test(input.id) || BUILTIN_STATUS_ID_SET.has(input.id)) {
+  if (!isRecord(input) || typeof input.id !== 'string' || !statusIdPattern.test(input.id) || BUILTIN_STATUS_ID_SET.has(input.id)) {
     throw new Error('INVALID_STATUS_DEF')
   }
   if (typeof input.name !== 'string') throw new Error('INVALID_STATUS_DEF')
@@ -219,7 +220,7 @@ export function validateRoomStatusDef(input: unknown): RoomStatusDef {
   if (!isEnum(input.polarity, ['buff', 'debuff', 'neutral'] as const)) throw new Error('INVALID_STATUS_DEF')
   let reminderText: string | undefined
   if (input.reminderText !== undefined) {
-    if (typeof input.reminderText !== 'string' || [...input.reminderText].length > 160) throw new Error('INVALID_STATUS_DEF')
+    if (typeof input.reminderText !== 'string' || input.reminderText.length > 160) throw new Error('INVALID_STATUS_DEF')
     const trimmed = input.reminderText.trim()
     if (trimmed) reminderText = trimmed
   }

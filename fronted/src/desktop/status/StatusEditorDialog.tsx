@@ -155,7 +155,7 @@ export default function StatusEditorDialog({
     const copy: RoomStatusDef = {
       ...structuredClone(source),
       id: `status_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      name: `${source.name} 副本`.slice(0, 32),
+      name: Array.from(`${source.name} 副本`).slice(0, 32).join(''),
       modifiers: source.modifiers.map((m, idx) => ({ ...m, id: `mod_${Date.now().toString(36)}_${idx}` })),
       triggers: source.triggers.map((t, tIdx) => ({
         ...t,
