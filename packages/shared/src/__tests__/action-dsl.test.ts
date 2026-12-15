@@ -4,6 +4,16 @@ import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
+  it('validates one-shot VFX blocks and renders their Chinese summary', () => {
+    const base = PLAYER_ACTION_PRESETS[0]
+    const block = { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'selected_target', color: '#ff4400', scale: 1.5, speed: 2 }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [block] })).join(' ')).toContain('在目标播放「火球术」（1.5 倍 · 2 倍速）')
+    const lineBlock = { kind: 'play_vfx', id: 'fx-line', fxId: 'arrow', anchor: 'selected_target' }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [lineBlock] })).join(' ')).toContain('从自身向目标播放「火焰箭」')
+    for (const invalid of [{ ...block, fxId: 'fire' }, { ...block, anchor: 'map_point' }, { ...block, scale: 4 }, { ...block, speed: 4 }, { ...block, color: 'red' }, { ...block, fxId: 'icewall', anchor: 'self' }]) {
+      expect(() => validateActionScript({ ...base, body: [invalid] })).toThrow()
+    }
+  })
   it('renders choice and condition steps as indented groups without repeating option labels', () => {
     const script = validateActionScript({ ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'prompt_choice', id: 'choice', title: '发射数量', skippable: true, options: [{ id: 'one', label: '发射 1 发 (1d10)', blocks: [{ kind: 'if_else', id: 'hit', condition: { kind: 'last_roll', outcome: 'hit' }, thenBlocks: [{ kind: 'deal_damage', id: 'damage', formula: '1d10', damageType: 'magic' }] }] }] }] })
     const lines = renderActionSummaryZh(script)

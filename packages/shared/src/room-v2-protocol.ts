@@ -2,6 +2,8 @@ import type { DiceRollRecord, DiceRollRequest } from './dice-types'
 import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
+import { MAP_SIZE, type MapPoint } from './room-map'
+import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
 import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusPolarity } from './action-dsl'
 
@@ -94,7 +96,30 @@ export type RoomEvent = EventBase & (
 export interface RoomSnapshot { type: 'room.snapshot'; protocolVersion: 2; room: RoomV2Model; receipts: MutationAck[] }
 export interface RoomSynced { type: 'room.synced'; protocolVersion: 2; seq: number; ackedRequestIds: string[] }
 export interface RoomPresence { type: 'room.presence'; protocolVersion: 2; members: RoomMember[] }
-export type RoomServerMessage = RoomSnapshot | RoomSynced | RoomPresence | RoomEvent | MutationAck | MutationError
+export type VfxAnchor = { kind: 'point'; point: MapPoint } | { kind: 'token'; tokenId: string }
+export interface VfxPlayRequest { type: 'vfx.play'; protocolVersion: 2; playId: string; fxId: VfxId; anchors: { self?: VfxAnchor; start?: VfxAnchor; end?: VfxAnchor }; color?: string; scale?: number; speed?: number }
+export interface VfxPlayMessage extends VfxPlayRequest { createdBy: string }
+export type RoomServerMessage = RoomSnapshot | RoomSynced | RoomPresence | RoomEvent | MutationAck | MutationError | VfxPlayMessage
+
+export function parseVfxPlayRequest(value: unknown): VfxPlayRequest {
+  const invalid = (): never => { throw new Error('INVALID_VFX') }
+  const record = (item: unknown): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item)
+  const id = (item: unknown): item is string => typeof item === 'string' && /^[\w-]{1,128}$/.test(item)
+  const anchor = (item: unknown): VfxAnchor => {
+    if (!record(item)) return invalid()
+    if (item.kind === 'token' && id(item.tokenId)) return { kind: 'token', tokenId: item.tokenId }
+    if (item.kind === 'point' && Array.isArray(item.point) && item.point.length === 2 && item.point.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= MAP_SIZE)) return { kind: 'point', point: [item.point[0], item.point[1]] }
+    return invalid()
+  }
+  if (!record(value) || value.type !== 'vfx.play' || value.protocolVersion !== 2 || !id(value.playId) || !isOneShotVfxId(value.fxId) || !record(value.anchors)) return invalid()
+  if (value.color !== undefined && !isValidHexColor(value.color)
+    || value.scale !== undefined && (typeof value.scale !== 'number' || !Number.isFinite(value.scale) || value.scale < 0.25 || value.scale > 3)
+    || value.speed !== undefined && (typeof value.speed !== 'number' || !Number.isFinite(value.speed) || value.speed < 0.25 || value.speed > 3)) return invalid()
+  const shape = VFX_BY_ID[value.fxId].spatial
+  const anchors = Object.fromEntries(Object.entries(value.anchors).map(([key, item]) => [key, anchor(item)])) as VfxPlayRequest['anchors']
+  if (Object.keys(anchors).some(key => key !== 'self' && key !== 'start' && key !== 'end') || shape === 'self' && !anchors.self || shape === 'point' && !anchors.end || (shape === 'line' || shape === 'cone') && (!anchors.start || !anchors.end)) return invalid()
+  return { type: 'vfx.play', protocolVersion: 2, playId: value.playId, fxId: value.fxId, anchors, ...(value.color === undefined ? {} : { color: value.color }), ...(value.scale === undefined ? {} : { scale: value.scale }), ...(value.speed === undefined ? {} : { speed: value.speed }) }
+}
 
 export function parseSyncRequest(value: unknown): SyncRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_COMMAND')

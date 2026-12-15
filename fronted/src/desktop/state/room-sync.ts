@@ -1,4 +1,4 @@
-import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model } from '@dhgc/shared/desktop'
+import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model, type VfxPlayMessage, type VfxPlayRequest } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -15,7 +15,7 @@ export interface RoomSyncOptions {
   client?: Partial<Pick<RoomClientOptions, 'socketFactory' | 'setTimer' | 'clearTimer' | 'visibilityTarget'>>
 }
 
-function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
+function project(room: RoomV2Model, pending: PendingOperation[], actorId: string): RoomV2Model {
   let view = room
   for (const entry of pending) {
     const command = entry.command
@@ -57,6 +57,8 @@ function project(room: RoomV2Model, pending: PendingOperation[]): RoomV2Model {
     else if (command.type === 'room.updateAutomation') view = { ...view, automation: mergeRoomAutomation(normalizeRoomAutomation(view.automation), command.patch) }
     else if (command.type === 'room.setGm') view = { ...view, gmId: command.targetPlayerId }
     else if (command.type === 'map.token.update' && view.map) view = { ...view, map: { ...view.map, tokens: view.map.tokens.map(token => token.id === command.id ? fitMapToken({ ...token, ...command.patch }) : token) } }
+    else if (command.type === 'map.vfx.create' && view.map) view = { ...view, map: { ...view.map, groundVfx: [...(view.map.groundVfx ?? []).filter(item => item.id !== command.vfx.id), { ...command.vfx, createdBy: actorId }] } }
+    else if (command.type === 'map.vfx.delete' && view.map) view = { ...view, map: { ...view.map, groundVfx: (view.map.groundVfx ?? []).filter(item => item.id !== command.id) } }
     else if (command.type === 'clock.create') view = { ...view, clocks: [...view.clocks, { id: command.id, name: command.name, value: command.value ?? 0, max: command.max }] }
     else if (command.type === 'clock.delete') view = { ...view, clocks: view.clocks.filter(clock => clock.id !== command.id) }
     else if (command.type === 'clock.adjust' || command.type === 'clock.reset') view = { ...view, clocks: view.clocks.map(clock => clock.id === command.id ? { ...clock, value: command.type === 'clock.reset' ? 0 : Math.max(0, Math.min(clock.max, clock.value + command.delta)) } : clock) }
@@ -82,6 +84,7 @@ export class RoomSync {
   readonly client: RoomClient
   private subscribers = new Set<() => void>()
   private eventSubscribers = new Set<(event: RoomEvent) => void>()
+  private vfxSubscribers = new Set<(event: VfxPlayMessage) => void>()
   private errorSubscribers = new Set<(error: MutationError) => void>()
   private connection: ConnectionStatus = 'disconnected'
   private reason: string | null = null
@@ -117,6 +120,11 @@ export class RoomSync {
   start(): void { this.client.connect() }
   subscribe(listener: () => void): () => void { this.subscribers.add(listener); return () => { this.subscribers.delete(listener) } }
   subscribeEvent(listener: (event: RoomEvent) => void): () => void { this.eventSubscribers.add(listener); return () => { this.eventSubscribers.delete(listener) } }
+  subscribeVfx(listener: (event: VfxPlayMessage) => void): () => void { this.vfxSubscribers.add(listener); return () => { this.vfxSubscribers.delete(listener) } }
+  playVfx(request: Omit<VfxPlayRequest, 'type' | 'protocolVersion' | 'playId'>): boolean {
+    if (!this.getState().room?.automation?.mapVfxEnabled) return false
+    return this.client.send({ ...request, type: 'vfx.play', protocolVersion: 2, playId: crypto.randomUUID() })
+  }
   waitForEvent<T extends RoomEvent = RoomEvent>(
     match: (event: RoomEvent) => event is T,
     options?: { requestId?: string; timeoutMs?: number; timeoutMessage?: string },
@@ -156,7 +164,7 @@ export class RoomSync {
   }
   private emit(): void {
     const room = this.confirmed.getState().room
-    let projected = room ? project(room, this.outbox.list()) : null
+    let projected = room ? project(room, this.outbox.list(), this.options.actorId) : null
     const previous = this.viewState.room
     if (projected && previous?.roomId === projected.roomId) {
       projected = { ...projected, characters: projected.characters.map(character => {
@@ -280,6 +288,7 @@ export class RoomSync {
 
   receive(message: RoomServerMessage): void {
     if (this.destroyed) return
+    if (message.type === 'vfx.play') { for (const listener of this.vfxSubscribers) listener(message); return }
     if (message.type === 'room.snapshot') { this.receiveSnapshot(message); return }
     if (message.type === 'room.synced') { this.receiveSynced(message); return }
     if (message.type === 'room.presence') {
@@ -353,6 +362,7 @@ export class RoomSync {
     this.ui.destroy()
     this.detailCache.clear()
     this.eventSubscribers.clear()
+    this.vfxSubscribers.clear()
     this.errorSubscribers.clear()
     this.subscribers.clear()
   }

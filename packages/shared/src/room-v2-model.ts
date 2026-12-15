@@ -56,6 +56,7 @@ export interface PlayerTokenStatusConfig { enabled: boolean; hope: TokenResource
 export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlotConfig; stress: TokenResourceSlotConfig; visibleToPlayers: boolean }
 export interface RoomAutomationSettings {
   mapEnabled: boolean
+  mapVfxEnabled: boolean
   enemyEnabled: boolean
   actionEditor: boolean
   autoEnemyDamage: boolean
@@ -70,6 +71,7 @@ export interface RoomAutomationSettings {
 }
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
   mapEnabled: true,
+  mapVfxEnabled: false,
   enemyEnabled: true,
   actionEditor: false,
   autoEnemyDamage: false,
@@ -97,6 +99,7 @@ export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings
   const e = DEFAULT_ROOM_AUTOMATION.enemyTokenStatus
   return {
     mapEnabled: asBoolean(input.mapEnabled, true),
+    mapVfxEnabled: asBoolean(input.mapVfxEnabled, false),
     enemyEnabled: asBoolean(input.enemyEnabled, true),
     actionEditor: asBoolean(input.actionEditor, false),
     autoEnemyDamage: asBoolean(input.autoEnemyDamage, false),

@@ -1056,3 +1056,37 @@
   border-color: var(--blue);
   color: var(--surface);
 }
+
+.ae-vfx-pick-btn,
+.ae-vfx-direction {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ae-vfx-pick-btn {
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.ae-vfx-pick-btn:hover {
+  background: var(--surface-subtle);
+}
+.ae-vfx-swatch {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1px solid var(--border);
+}
+.ae-vfx-direction {
+  background: var(--surface-subtle);
+  color: var(--ink);
+}

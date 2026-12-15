@@ -85,6 +85,40 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 }
 
 describe('Room V2 workerd integration', () => {
+  it('gates transient and ground VFX, broadcasts without a sequence, and restores ground backup', async () => {
+    const { stub, room } = await createRoom('WRKVFX')
+    const gm = await socketFor(stub, room, room.players[0])
+    const player = await socketFor(stub, room, room.players[1])
+    try {
+      const transient = { type: 'vfx.play', protocolVersion: 2, playId: 'spell-1', fxId: 'fireball', anchors: { end: { kind: 'point', point: [4, 5] } } }
+      const denied = nextMessage(player, 'operation.error')
+      player.send(JSON.stringify(transient))
+      await expect(denied).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+      const enableAck = nextMessage(gm, 'operation.ack', 'enable-vfx')
+      gm.send(JSON.stringify({ type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable-vfx', patch: { mapVfxEnabled: true } }))
+      expect(await enableAck).toMatchObject({ type: 'operation.ack' })
+      const before = await runInDurableObject(stub, async (_, state) => new RoomV2Storage(state.storage).metaRow()?.seq)
+      const played = nextMessage(gm, 'vfx.play')
+      player.send(JSON.stringify(transient))
+      await expect(played).resolves.toMatchObject({ ...transient, createdBy: 'player-b' })
+      const after = await runInDurableObject(stub, async (_, state) => new RoomV2Storage(state.storage).metaRow()?.seq)
+      expect(after).toBe(before)
+      const rateError = nextMessage(player, 'operation.error')
+      for (let index = 0; index < 16; index++) player.send(JSON.stringify({ ...transient, playId: `burst-${index}` }))
+      await expect(rateError).resolves.toMatchObject({ code: 'INVALID_COMMAND', message: '特效播放过于频繁' })
+      const vfx = { id: 'ground-1', fxId: 'fog', geometry: { kind: 'point', point: [8, 9] }, color: '#ff4400', scale: 1.25 }
+      const createAck = nextMessage(player, 'operation.ack', 'ground-create')
+      player.send(JSON.stringify({ type: 'map.vfx.create', protocolVersion: 2, requestId: 'ground-create', vfx }))
+      await createAck
+      const authorization = `Bearer ${await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: room.players[0].id, nickname: room.players[0].nickname })}`
+      const backup = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: authorization } }))).json() as { room: { map: { groundVfx: unknown[] } } }
+      expect(JSON.stringify(backup)).not.toContain('spell-1')
+      expect(backup.room.map.groundVfx).toMatchObject([{ ...vfx, createdBy: 'player-b' }])
+      const restored = await routeRoomV2(new Request('https://worker.test/api/v2/rooms/restore', { method: 'POST', body: JSON.stringify({ nickname: '恢复', backup }) }), env)
+      expect(restored?.status).toBe(200)
+      expect(await restored?.json()).toMatchObject({ room: { map: { groundVfx: [{ ...vfx, createdBy: 'player-b' }] } } })
+    } finally { gm.close(); player.close() }
+  })
   it('serves global feedback with rate limits and admin-only room management', async () => {
     const call = (path: string, init?: RequestInit) => routeAdminHub(new Request(`https://test.example/api/v2${path}`, init), env)
     const preflight = await call('/admin/feedback/test', { method: 'OPTIONS', headers: { Origin: 'https://screenol.pages.dev' } })
@@ -360,7 +394,7 @@ describe('Room V2 workerd integration', () => {
       for (const socket of [a, b]) {
         const snapshot = nextMessage(socket, 'room.snapshot')
         socket.send(JSON.stringify(sync))
-        expect((await snapshot).room.map).toEqual({ tokens: [], strokes: [] })
+        expect((await snapshot).room.map).toEqual({ tokens: [], strokes: [], groundVfx: [] })
       }
       const send = (socket: WebSocket, requestId: string, operation: object) => {
         const ack = nextMessage(socket, 'operation.ack', requestId)
@@ -432,7 +466,7 @@ describe('Room V2 workerd integration', () => {
       await send(a, 'late-move', { type: 'map.token.update', id: token.id, patch: { x: 2, y: 4 } })
       const final = nextMessage(b, 'room.snapshot')
       b.send(JSON.stringify(sync))
-      expect((await final).room.map).toEqual({ tokens: [], strokes: [] })
+      expect((await final).room.map).toEqual({ tokens: [], strokes: [], groundVfx: [] })
     } finally {
       a.close()
       b.close()

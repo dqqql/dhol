@@ -1,4 +1,4 @@
-import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -12,7 +12,7 @@ export class CommandFailure extends Error {
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
 export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
-type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
+type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'mapHasVfx' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') }
 
@@ -163,13 +163,14 @@ export class RoomV2Commands {
     return result
   }
 
-  private applyMap(command: MapCommand, seq: number): { event: RoomEvent | null; write: () => void } {
+  private applyMap(command: MapCommand, seq: number, actor: string): { event: RoomEvent | null; write: () => void } {
     const db = this.db
     if (!db.mapToken || !db.mapHasStroke || !db.saveMapItem || !db.deleteMapItem) throw new Error('地图存储不可用')
+    if ((command.type === 'map.vfx.create' || command.type === 'map.vfx.delete') && !db.mapHasVfx) throw new Error('地图特效存储不可用')
     const map = db as CommandStorage & MapStorage
     const change = (event: MapChange, write: () => void) => ({ event: { ...event, seq, requestId: command.requestId }, write })
     const unchanged = { event: null, write: () => undefined }
-    const save = (kind: 'token' | 'stroke', item: Parameters<MapStorage['saveMapItem']>[1]) => {
+    const save = (kind: 'token' | 'stroke' | 'vfx', item: Parameters<MapStorage['saveMapItem']>[1]) => {
       if (!map.saveMapItem(kind, item)) throw new CommandFailure('INVALID_COMMAND', '地图已达容量上限，请先擦除笔迹或删除 Token')
     }
     switch (command.type) {
@@ -191,6 +192,14 @@ export class RoomV2Commands {
         return change({ type: 'map.stroke.added', stroke: command.stroke }, () => save('stroke', command.stroke))
       case 'map.stroke.delete':
         return map.mapHasStroke(command.id) ? change({ type: 'map.stroke.deleted', id: command.id }, () => map.deleteMapItem('stroke', command.id)) : unchanged
+      case 'map.vfx.create': {
+        if (map.mapHasVfx(command.vfx.id)) throw new CommandFailure('INVALID_COMMAND', '特效 ID 已存在')
+        const vfx = { ...command.vfx, createdBy: actor }
+        if (utf8Bytes(JSON.stringify(vfx)) > MAP_VFX_ITEM_BYTES) throw new CommandFailure('INVALID_COMMAND', '特效数据超过大小限制')
+        return change({ type: 'map.vfx.created', vfx }, () => save('vfx', vfx))
+      }
+      case 'map.vfx.delete':
+        return map.mapHasVfx(command.id) ? change({ type: 'map.vfx.deleted', id: command.id }, () => map.deleteMapItem('vfx', command.id)) : unchanged
     }
   }
 
@@ -266,7 +275,10 @@ export class RoomV2Commands {
       if (!stored || stored.resolved || (stored.interaction.targetPlayerId !== actor && actor !== gmId) || Date.now() - Date.parse(stored.interaction.createdAt) > 5 * 60 * 1000 || !Number.isFinite(Date.parse(stored.interaction.createdAt))) throw new CommandFailure('INVALID_COMMAND','交互已失效')
       return {event:{type:'action.interactionResolved',requestId,seq,interactionId:command.interactionId,outcome:command.outcome,...(command.rollTotal === undefined ? {} : {rollTotal:command.rollTotal})},write:()=>this.db.resolveActionInteraction?.(command.interactionId)}
     }
-    if (isMapCommand(command)) return this.applyMap(command, seq)
+    if (isMapCommand(command)) {
+      if ((command.type === 'map.vfx.create' || command.type === 'map.vfx.delete') && !automation.mapVfxEnabled) throw new CommandFailure('INVALID_COMMAND', '地图特效未开启')
+      return this.applyMap(command, seq, actor)
+    }
     if (command.type === 'character.adjustHope' || command.type === 'character.setMark' || command.type === 'character.addIndicator' || command.type === 'character.adjustIndicator' || command.type === 'character.delete') {
       const row = this.db.characterHeader(command.name)
       if (!row || row.generation !== command.generation) throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，旧修改未应用')

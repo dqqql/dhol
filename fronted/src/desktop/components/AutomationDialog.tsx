@@ -115,6 +115,10 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <div><strong>{option.title}</strong><p>{option.description}</p></div>
           {toggle(automation[option.key], () => onChange({ [option.key]: !automation[option.key] }), option.title)}
         </div>)}
+        <div className="automation-row">
+          <div><strong>地图法术特效</strong><p>开启后，所有房间成员可即兴播放、在行动中触发特效，并放置或清除地面持续特效。</p></div>
+          {toggle(automation.mapVfxEnabled, () => onChange({ mapVfxEnabled: !automation.mapVfxEnabled }), '地图法术特效')}
+        </div>
       </section>
       <section className="automation-section" aria-labelledby="automation-dice-title">
         <div className="automation-section__head">

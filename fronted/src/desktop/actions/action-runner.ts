@@ -16,6 +16,7 @@ import {
   MAP_SIZE,
   mapTokenSize,
   MOVE_RANGE_RADIUS,
+  VFX_BY_ID,
   type ActionBlock,
   type ActionCondition,
   type ActionScript,
@@ -28,6 +29,7 @@ import {
   type MapToken,
   type RoomEvent,
   type RoomV2Model,
+  type VfxAnchor,
 } from '@dhgc/shared/desktop'
 import { tokenTouchesRange } from '../map/map-geometry'
 import { parseDamageFormula, parseWeaponFormula, type ParsedDamageFormula } from '../combat/damage-formula'
@@ -86,7 +88,7 @@ export interface ActionRunOptions {
   script: ActionScript
   actor: ActorRef
   room: RoomV2Model
-  sync?: Pick<RoomSync, 'submit'> & Partial<Pick<RoomSync, 'waitForEvent'>>
+  sync?: Pick<RoomSync, 'submit'> & Partial<Pick<RoomSync, 'waitForEvent' | 'playVfx'>>
   targets?: ActionTarget[]
   selectTargets?: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<ActionTarget[] | null>
   mockTarget?: ActionTarget
@@ -147,6 +149,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   let aborted = false
   let allowMissDamage = false
   let steps = 0
+  let vfxCount = 0
   const roll = (sides: number) => Math.max(1,Math.min(sides,Math.floor(options.roll?.(sides) ?? (Math.floor(Math.random()*sides)+1))))
   type Draft = Parameters<NonNullable<ActionRunOptions['sync']>['submit']>[0]
   const pending: Draft[] = []
@@ -671,6 +674,28 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           break
         }
         case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.title?`${block.title}：${block.text}`:block.text; break
+        case 'play_vfx': {
+          if (options.mode === 'live' && !room.automation?.mapVfxEnabled) { step.text = '地图特效未开启，已跳过'; break }
+          const source = findSourceToken()
+          const asAnchor = (token: MapToken | undefined): VfxAnchor | undefined => token ? { kind: 'token', tokenId: token.id } : undefined
+          const sourceAnchor = asAnchor(source)
+          const destinations: Array<VfxAnchor | undefined> = block.anchor === 'self' ? [sourceAnchor]
+            : block.anchor === 'map_point' ? [{ kind: 'point', point: block.point! }]
+              : (block.targetMode === 'first' ? targets.slice(0, 1) : targets).map(target => asAnchor(room.map?.tokens.find(token => token.id === target.actor?.tokenId)))
+          const spatial = VFX_BY_ID[block.fxId].spatial
+          const valid = destinations.filter((anchor): anchor is VfxAnchor => !!anchor && (spatial !== 'line' && spatial !== 'cone' || !!sourceAnchor))
+          if (!valid.length) { step.text = '未找到特效落点'; break }
+          const available = Math.max(0, 12 - vfxCount)
+          const selected = valid.slice(0, available)
+          if (!selected.length) { step.text = '已达到单次行动特效上限'; break }
+          step.text = `播放「${VFX_BY_ID[block.fxId].nameZh}」${selected.length > 1 ? ` × ${selected.length}` : ''}`
+          vfxCount += selected.length
+          if (options.mode === 'live' && room.automation?.mapVfxEnabled && options.sync?.playVfx) {
+            flush()
+            for (const end of selected) options.sync.playVfx({ fxId: block.fxId, anchors: { self: end, start: sourceAnchor ?? end, end }, color: block.color, scale: block.scale, speed: block.speed })
+          }
+          break
+        }
       }
     }
   }

@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import { resolveDynamicInt } from '../actions/action-runner'
@@ -15,7 +15,11 @@ import MiniMap from './MiniMap'
 import TokenStatusBars from './TokenStatusBars'
 import TokenStatusBadges from './TokenStatusBadges'
 import { animateMapWindow } from './map-window-animation'
+import MapVfxLayer from './MapVfxLayer'
+import type { VfxSelection } from '../vfx/VfxPickerDialog'
 import './map.css'
+
+const VfxPickerDialog = lazy(() => import('../vfx/VfxPickerDialog'))
 
 const RANGE_TO_INDEX: Partial<Record<ActionRange, number>> = {
   melee: 1,
@@ -44,19 +48,20 @@ const imageLabels: Record<typeof MAP_IMAGES[number], string> = {
 }
 
 const TOOLS = [
-  ['select', '选择', '🖱️'],
-  ['pen', '画笔', '✏️'],
-  ['eraser', '橡皮擦', '🧹'],
+  ['select', '选择', '1'],
+  ['pen', '画笔', '2'],
+  ['eraser', '擦除', '3'],
 ] as const
 
 type View = typeof DEFAULT_VIEW
-type Tool = typeof TOOLS[number][0] | 'place' | 'shape'
+type Tool = typeof TOOLS[number][0] | 'place' | 'shape' | 'vfx_ground'
 type StrokeStatus = 'drawing' | 'confirmed' | 'pending' | 'failed' | 'erasing'
 type Gesture =
   | { type: 'pan'; pointer: number; from: MapPoint; view: View; button: number; startClient: MapPoint; tokenId: string | null; moved: boolean }
   | { type: 'pen'; pointer: number; stroke: MapStroke }
   | { type: 'shape'; pointer: number; stroke: MapStroke; from: MapPoint; shape: MapShape }
   | { type: 'token'; pointer: number; from: MapPoint; offset: MapPoint; id: string; origin: MapPoint }
+  | { type: 'vfx'; pointer: number; from: MapPoint }
 
 function moveView(view: View): View {
   const visibleW = VIEW_WIDTH / view.zoom
@@ -68,6 +73,35 @@ function moveView(view: View): View {
 
 function cellIndex(value: number) {
   return clamp(Math.floor(value), 0, MAP_SIZE - 1)
+}
+
+function groundVfxHitRadius(item: MapGroundVfx): number {
+  if (item.geometry.kind === 'line') return 0.65
+  const baseRadius = VFX_BY_ID[item.fxId].radiusCells * (item.scale ?? 1)
+  return clamp(baseRadius > 0 ? baseRadius * 0.5 : 0.75, 0.75, 2.0)
+}
+
+function groundVfxDistance(item: MapGroundVfx, point: MapPoint): number {
+  if (item.geometry.kind === 'point') {
+    return Math.hypot(point[0] - item.geometry.point[0], point[1] - item.geometry.point[1])
+  }
+  const [a, b] = [item.geometry.from, item.geometry.to]
+  const dx = b[0] - a[0], dy = b[1] - a[1]
+  const t = dx || dy ? clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy), 0, 1) : 0
+  return Math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dy)
+}
+
+function findGroundVfxAt(items: readonly MapGroundVfx[], point: MapPoint): MapGroundVfx | null {
+  let best: MapGroundVfx | null = null
+  let bestDist = Infinity
+  for (const item of items) {
+    const dist = groundVfxDistance(item, point)
+    if (dist <= groundVfxHitRadius(item) && dist < bestDist) {
+      best = item
+      bestDist = dist
+    }
+  }
+  return best
 }
 
 function projectMap(map: RoomMap, pending: PendingOperation[]) {
@@ -298,6 +332,9 @@ export default function MapPanel({
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [addMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
+  const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
+  const [vfxSelection, setVfxSelection] = useState<VfxSelection | null>(null)
+  const [hoverGroundVfxId, setHoverGroundVfxId] = useState<string | null>(null)
   const [shape, setShape] = useState<MapShape>('rectangle')
   const [image, setImage] = useState<typeof MAP_IMAGES[number]>('bard')
   const [color, setColor] = useState('#111111')
@@ -503,7 +540,9 @@ export default function MapPanel({
     setIsSpaceHeld(false)
     setHoverCell(null)
     setHoverStrokeId(null)
+    setHoverGroundVfxId(null)
     setAddMenuOpen(false)
+    setVfxPickerOpen(false)
     setContextMenu(null)
     setAiming(null)
     cancelActionAiming()
@@ -523,11 +562,32 @@ export default function MapPanel({
 
   useEffect(() => {
     if (minimized) return
+    const isTextEditable = (el: EventTarget | null) =>
+      el instanceof HTMLInputElement
+      || el instanceof HTMLSelectElement
+      || el instanceof HTMLTextAreaElement
+      || (el instanceof HTMLElement && el.isContentEditable)
     const isInput = (el: EventTarget | null) =>
-      el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement
+      isTextEditable(el) || el instanceof HTMLButtonElement
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (aiming || actionAiming || contextMenu)) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
+      if (e.key === 'Escape') {
+        if (vfxPickerOpen) { e.preventDefault(); setVfxPickerOpen(false); return }
+        if (aiming || actionAiming || contextMenu) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
+        if (tool === 'vfx_ground' || tool === 'eraser') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
+      }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !vfxPickerOpen && !isTextEditable(e.target) && !dialog.current?.querySelector('dialog[open]')) {
+        if (e.key === '1') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
+        if (e.key === '2') { e.preventDefault(); setTool('pen'); setHoverGroundVfxId(null); return }
+        if (e.key === '3') { e.preventDefault(); setTool('eraser'); return }
+        if (e.key === '4' && automation.mapVfxEnabled) {
+          e.preventDefault()
+          setHoverGroundVfxId(null)
+          if (vfxSelection) setTool('vfx_ground')
+          else setVfxPickerOpen(true)
+          return
+        }
+      }
       if (isInput(e.target)) return
 
       if (e.code === 'Space' && !e.repeat) {
@@ -551,7 +611,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, automation.mapVfxEnabled, vfxSelection])
 
   useEffect(() => {
     if (minimized) return
@@ -581,6 +641,33 @@ export default function MapPanel({
       frame.x + ((event.clientX - bounds.left) / bounds.width) * (VIEW_WIDTH / frame.zoom),
       frame.y + ((event.clientY - bounds.top) / bounds.height) * (VIEW_HEIGHT / frame.zoom),
     ]
+  }
+
+  function placeGroundVfx(from: MapPoint, to: MapPoint) {
+    if (!vfxSelection || !automation.mapVfxEnabled) return
+    const fx = VFX_BY_ID[vfxSelection.fxId]
+    if (!fx.groundPlaceable) return
+    const end = mapPoint(to)
+    const start = mapPoint(from)
+    submit({
+      type: 'map.vfx.create',
+      vfx: {
+        id: crypto.randomUUID(),
+        fxId: vfxSelection.fxId,
+        geometry: fx.spatial === 'line' ? { kind: 'line', from: start, to: end } : { kind: 'point', point: end },
+        color: vfxSelection.color,
+        scale: vfxSelection.scale,
+        speed: vfxSelection.speed,
+      },
+    })
+  }
+
+  function eraseGroundVfx(point: MapPoint) {
+    const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+    if (hit) {
+      submit({ type: 'map.vfx.delete', id: hit.id })
+      setHoverGroundVfxId(null)
+    }
   }
 
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
@@ -624,10 +711,16 @@ export default function MapPanel({
     if (isPan) {
       gesture.current = { type: 'pan', pointer: event.pointerId, view, from: point, button: event.button, startClient: [event.clientX, event.clientY], tokenId: target.closest('[data-token-id]')?.getAttribute('data-token-id') ?? null, moved: false }
       if (event.button !== 2) setIsPanning(true)
+    } else if (tool === 'vfx_ground') {
+      if (!vfxSelection) return
+      const shape = VFX_BY_ID[vfxSelection.fxId].spatial
+      if (shape === 'line' || shape === 'cone') gesture.current = { type: 'vfx', pointer: event.pointerId, from: mapPoint(point) }
+      else placeGroundVfx(point, point)
     } else if (tool === 'eraser') {
       const id = target.closest('[data-stroke-id]')?.getAttribute('data-stroke-id')
       if (id && sync.mapFailures().has(id)) sync.clearMapFailure(id)
       else if (id) submit({ type: 'map.stroke.delete', id })
+      else eraseGroundVfx(point)
     } else if (tool === 'place') {
       const id = crypto.randomUUID()
       if (
@@ -705,8 +798,14 @@ export default function MapPanel({
       setHoverCell([cellIndex(point[0]), cellIndex(point[1])])
     }
     if (tool === 'eraser') {
-      const strokeNode = (event.target as Element).closest('[data-stroke-id]')
-      setHoverStrokeId(strokeNode?.getAttribute('data-stroke-id') ?? null)
+      const strokeId = (event.target as Element).closest('[data-stroke-id]')?.getAttribute('data-stroke-id') ?? null
+      setHoverStrokeId(strokeId)
+      if (strokeId) {
+        setHoverGroundVfxId(null)
+      } else {
+        const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+        setHoverGroundVfxId(hit?.id ?? null)
+      }
     }
 
     const active = gesture.current
@@ -730,7 +829,7 @@ export default function MapPanel({
     } else if (active.type === 'shape') {
       const points = shapePoints(active.shape, active.from, mapPoint(point))
       setDraft(points.length ? { ...active.stroke, points } : null)
-    } else {
+    } else if (active.type === 'token') {
       const [x, y] = dragPosition(active, point)
       setDragged({ id: active.id, position: [x + active.offset[0], y + active.offset[1]], anchor: [x, y] })
     }
@@ -764,6 +863,8 @@ export default function MapPanel({
         submit({ type: 'map.stroke.add', stroke: { ...active.stroke, points } })
         setTool('pen')
       }
+    } else if (!cancelled && active.type === 'vfx') {
+      placeGroundVfx(active.from, pointAt(event))
     } else if (!cancelled && active.type === 'token') {
       setRecentlyDraggedId(active.id)
       if (dragTransitionTimer.current !== null) window.clearTimeout(dragTransitionTimer.current)
@@ -802,6 +903,7 @@ export default function MapPanel({
           onPointerLeave={() => {
             setHoverCell(null)
             setHoverStrokeId(null)
+            setHoverGroundVfxId(null)
           }}
         >
           <defs>
@@ -822,6 +924,41 @@ export default function MapPanel({
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-minor)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="var(--theme-line)" strokeWidth=".1" />
+          {!minimized && (map.groundVfx ?? []).map(item => {
+            const isEraseMode = tool === 'eraser'
+            const isHovered = isEraseMode && hoverGroundVfxId === item.id
+            const strokeColor = isHovered ? 'var(--semantic-enemy)' : (item.color ?? VFX_BY_ID[item.fxId].color)
+            if (item.geometry.kind === 'point') {
+              const [cx, cy] = item.geometry.point
+              return (
+                <g key={`vfx-${item.id}`} data-ground-vfx-id={item.id} data-vfx-hovered={isHovered || undefined} pointerEvents="none">
+                  <circle cx={cx} cy={cy} r="0.25" fill="none" stroke={strokeColor} strokeWidth={isHovered ? '0.1' : '0.07'} />
+                  {isEraseMode && (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={groundVfxHitRadius(item)}
+                      fill={isHovered ? 'rgba(230, 51, 42, 0.14)' : 'transparent'}
+                      stroke={isHovered ? 'var(--semantic-enemy)' : strokeColor}
+                      strokeWidth={isHovered ? '0.09' : '0.05'}
+                      strokeDasharray="0.22 0.14"
+                      strokeOpacity={isHovered ? 0.95 : 0.45}
+                    />
+                  )}
+                </g>
+              )
+            }
+            const [x1, y1] = item.geometry.from
+            const [x2, y2] = item.geometry.to
+            return (
+              <g key={`vfx-${item.id}`} data-ground-vfx-id={item.id} data-vfx-hovered={isHovered || undefined} pointerEvents="none">
+                {isHovered && (
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--semantic-enemy)" strokeWidth="0.48" strokeOpacity="0.22" strokeLinecap="round" />
+                )}
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={strokeColor} strokeWidth={isHovered ? '0.14' : '0.08'} strokeDasharray="0.15 0.1" />
+              </g>
+            )
+          })}
 
           {/* 地图中心十字标记 (20, 20) */}
           <line x1="19.4" y1="20" x2="20.6" y2="20" stroke="var(--theme-mapGridMajor)" strokeWidth=".06" strokeLinecap="round" />
@@ -1018,7 +1155,9 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
+        if (vfxPickerOpen) { setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
+        if (tool === 'vfx_ground' || tool === 'eraser') { setTool('select'); setHoverGroundVfxId(null); return }
         void closeMap()
       }}
     >
@@ -1026,7 +1165,17 @@ export default function MapPanel({
       <header className="room-map-header">
         <div className="room-map-header-left">
           <h2 id="room-map-heading">房间地图</h2>
-          <p className="room-map-header-hint">{tool === 'shape' ? '按住左键拖动绘制图形' : '右键移动 左键选中 滚轮缩放'}</p>
+          <p className="room-map-header-hint">
+            {tool === 'shape'
+              ? '按住左键拖动绘制图形'
+              : tool === 'vfx_ground'
+                ? vfxSelection
+                  ? `点击或拖动放置「${VFX_BY_ID[vfxSelection.fxId].nameZh}」（Esc 退出）`
+                  : '点击地图放置地面特效（Esc 退出）'
+                : tool === 'eraser'
+                  ? '点击笔迹或地面特效直接擦除（Esc 退出）'
+                  : '右键移动 左键选中 滚轮缩放'}
+          </p>
         </div>
         <div className="room-map-status-bar">
           <p className="room-map-status" role="status">
@@ -1061,20 +1210,36 @@ export default function MapPanel({
       <div className="room-map-tools" role="group" aria-label="地图工具">
         <div className="room-map-tools-left">
           <div className="room-map-tool-group">
-            {TOOLS.map(([id, label, icon]) => (
+            {TOOLS.map(([id, label, shortcut]) => (
               <button
                 type="button"
                 key={id}
                 className={`room-map-btn ${tool === id ? 'is-active' : ''}`}
                 aria-label={label}
                 aria-pressed={tool === id}
-                onClick={() => setTool(id)}
-                title={label}
+                onClick={() => { setTool(id); setHoverGroundVfxId(null) }}
+                title={`${label} (${shortcut})`}
               >
-                <span className="room-map-tool-icon">{icon}</span>
+                <span className="room-map-tool-key" aria-hidden="true">{shortcut}</span>
                 <span>{label}</span>
               </button>
             ))}
+            <button
+              type="button"
+              className={`room-map-btn ${tool === 'vfx_ground' ? 'is-active' : ''}`}
+              aria-label="放置特效"
+              aria-pressed={tool === 'vfx_ground'}
+              disabled={!automation.mapVfxEnabled}
+              onClick={() => {
+                setAddMenuOpen(false)
+                setHoverGroundVfxId(null)
+                setVfxPickerOpen(true)
+              }}
+              title={automation.mapVfxEnabled ? '放置特效 (4)' : '当前房间未开启地图特效'}
+            >
+              <span className="room-map-tool-key" aria-hidden="true">4</span>
+              <span>放置特效</span>
+            </button>
           </div>
 
           <div className="room-map-divider" />
@@ -1212,8 +1377,27 @@ export default function MapPanel({
       </div>
 
       <div className="room-map-board-container">
-        {mapBoard}
+        <div className="room-map-vfx-stage">
+          {mapBoard}
+          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} />}
+        </div>
       </div>
+
+      {vfxPickerOpen && (
+        <Suspense fallback={null}>
+          <VfxPickerDialog
+            mode="ground"
+            value={vfxSelection ?? undefined}
+            onClose={() => setVfxPickerOpen(false)}
+            onChoose={selection => {
+              setVfxSelection(selection)
+              setTool('vfx_ground')
+              setHoverGroundVfxId(null)
+              setVfxPickerOpen(false)
+            }}
+          />
+        </Suspense>
+      )}
 
       {contextMenu && (
         <MapContextMenu

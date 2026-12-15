@@ -19,6 +19,27 @@ function harness(roomId = 'room-fixture') {
 }
 
 describe('Room V2 sync', () => {
+  it('dispatches transient VFX without advancing seq and projects ground VFX changes', () => {
+    const { sync, room, sent } = harness()
+    const received: unknown[] = []
+    const unsubscribe = sync.subscribeVfx(message => received.push(message))
+    expect(sync.playVfx({ fxId: 'fireball', anchors: { end: { kind: 'point', point: [4, 5] } } })).toBe(false)
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, automation: normalizeRoomAutomation({ mapVfxEnabled: true }) }, receipts: [] })
+    expect(sync.playVfx({ fxId: 'fireball', anchors: { end: { kind: 'point', point: [4, 5] } } })).toBe(true)
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'vfx.play', fxId: 'fireball' }))
+    const before = sync.getConfirmed()?.seq
+    const play = { type: 'vfx.play' as const, protocolVersion: 2 as const, playId: 'play-1', fxId: 'fireball' as const, anchors: { end: { kind: 'point' as const, point: [4, 5] as [number, number] } }, createdBy: 'player-b' }
+    sync.receive(play)
+    expect(received).toEqual([play])
+    expect(sync.getConfirmed()?.seq).toBe(before)
+    const vfx = { id: 'ground-1', fxId: 'fog' as const, geometry: { kind: 'point' as const, point: [3, 4] as [number, number] }, createdBy: 'player-b' }
+    sync.receive({ type: 'map.vfx.created', requestId: 'create', seq: 1, vfx })
+    expect(sync.getConfirmed()?.map?.groundVfx).toEqual([vfx])
+    sync.receive({ type: 'map.vfx.deleted', requestId: 'delete', seq: 2, id: vfx.id })
+    expect(sync.getConfirmed()?.map?.groundVfx).toEqual([])
+    unsubscribe()
+    sync.destroy()
+  })
   it('projects a GM transfer and confirms the authoritative event', () => {
     const { sync } = harness()
     const requestId = sync.submit({ type: 'room.setGm', targetPlayerId: 'player-b' })

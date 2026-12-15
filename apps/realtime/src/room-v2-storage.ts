@@ -1,5 +1,5 @@
 import { displayedResourceMax, normalizeRoomAutomation, resourcesFromSheet, summaryFromSheet, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomAutomationSettings, type RoomLogEntry, type RoomV2Model } from '@dhgc/shared/desktop'
-import { MAP_DATA_BYTES, MAP_STROKE_LIMIT, MAP_TOKEN_LIMIT, utf8Bytes, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
+import { MAP_DATA_BYTES, MAP_STROKE_LIMIT, MAP_TOKEN_LIMIT, MAP_VFX_LIMIT, utf8Bytes, type MapGroundVfx, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
 
 export interface StoredMeta {
   roomId: string
@@ -123,6 +123,7 @@ export class RoomV2Storage {
       for (const [name, actions] of Object.entries(state.characterActions ?? {})) if (state.characters.some(item => item.sheet.name === name)) this.saveCharacterActions(name, actions)
       state.map?.tokens.forEach(item => this.writeMapItem('token', item))
       state.map?.strokes.forEach(item => this.writeMapItem('stroke', item))
+      state.map?.groundVfx?.forEach(item => this.writeMapItem('vfx', item))
       if (state.map?.overlay) this.setMapOverlay(state.map.overlay)
       const seq = Math.max(1, state.characters.length, state.dice.length)
       this.storage.sql.exec('UPDATE panel_v2_meta SET seq = ?, fear = ?, xcard_json = ?, automation_json = ?, character_bindings_json = ? WHERE id = 1', seq, state.fear, JSON.stringify(state.xCard), JSON.stringify(normalizeRoomAutomation(state.automation)), JSON.stringify(state.characterBindings ?? {}))
@@ -289,30 +290,33 @@ export class RoomV2Storage {
   mapHasStroke(id: string): boolean {
     return this.storage.sql.exec('SELECT 1 FROM panel_v2_map WHERE kind = ? AND id = ?', 'stroke', id).toArray().length > 0
   }
+  mapHasVfx(id: string): boolean {
+    return this.storage.sql.exec('SELECT 1 FROM panel_v2_map WHERE kind = ? AND id = ?', 'vfx', id).toArray().length > 0
+  }
 
   private mapItem<T>(kind: 'token' | 'stroke', id: string): T | null {
     const row = this.storage.sql.exec<{ item_json: string }>('SELECT item_json FROM panel_v2_map WHERE kind = ? AND id = ?', kind, id).toArray()[0]
     return row ? JSON.parse(row.item_json) as T : null
   }
 
-  private writeMapItem(kind: 'token' | 'stroke', item: MapToken | MapStroke, json = JSON.stringify(item), bytes = utf8Bytes(json)): void {
+  private writeMapItem(kind: 'token' | 'stroke' | 'vfx', item: MapToken | MapStroke | MapGroundVfx, json = JSON.stringify(item), bytes = utf8Bytes(json)): void {
     this.storage.sql.exec(`INSERT INTO panel_v2_map (kind, id, item_json, bytes) VALUES (?, ?, ?, ?)
       ON CONFLICT (kind, id) DO UPDATE SET item_json = excluded.item_json, bytes = excluded.bytes`, kind, item.id, json, bytes)
   }
 
-  saveMapItem(kind: 'token' | 'stroke', item: MapToken | MapStroke): boolean {
+  saveMapItem(kind: 'token' | 'stroke' | 'vfx', item: MapToken | MapStroke | MapGroundVfx): boolean {
     const json = JSON.stringify(item)
     const bytes = utf8Bytes(json)
     const totals = this.storage.sql.exec<{ bytes: number; count: number }>(`
       SELECT COALESCE(SUM(bytes), 0) AS bytes, COUNT(CASE WHEN kind = ? THEN 1 END) AS count
       FROM panel_v2_map WHERE kind != ? OR id != ?
     `, kind, kind, item.id).one()
-    if (totals.bytes + bytes > MAP_DATA_BYTES || totals.count >= (kind === 'token' ? MAP_TOKEN_LIMIT : MAP_STROKE_LIMIT)) return false
+    if (totals.bytes + bytes > MAP_DATA_BYTES || totals.count >= (kind === 'token' ? MAP_TOKEN_LIMIT : kind === 'stroke' ? MAP_STROKE_LIMIT : MAP_VFX_LIMIT)) return false
     this.writeMapItem(kind, item, json, bytes)
     return true
   }
 
-  deleteMapItem(kind: 'token' | 'stroke', id: string): void {
+  deleteMapItem(kind: 'token' | 'stroke' | 'vfx', id: string): void {
     this.storage.sql.exec('DELETE FROM panel_v2_map WHERE kind = ? AND id = ?', kind, id)
   }
 
@@ -324,10 +328,11 @@ export class RoomV2Storage {
 
   private roomMap(): RoomMap {
     const overlay = this.storage.sql.exec<{ image: string }>('SELECT image FROM panel_v2_map_overlay WHERE id = 1').toArray()[0]?.image
-    const map: RoomMap = { tokens: [], strokes: [], ...(overlay ? { overlay } : {}) }
+    const map: RoomMap = { tokens: [], strokes: [], groundVfx: [], ...(overlay ? { overlay } : {}) }
     for (const row of this.storage.sql.exec<{ kind: string; item_json: string }>('SELECT kind, item_json FROM panel_v2_map ORDER BY rowid')) {
       if (row.kind === 'token') map.tokens.push(JSON.parse(row.item_json) as MapToken)
-      else map.strokes.push(JSON.parse(row.item_json) as MapStroke)
+      else if (row.kind === 'stroke') map.strokes.push(JSON.parse(row.item_json) as MapStroke)
+      else if (row.kind === 'vfx') map.groundVfx!.push(JSON.parse(row.item_json) as MapGroundVfx)
     }
     return map
   }

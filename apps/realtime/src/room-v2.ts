@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, parseMutationCommand, parseSyncRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot, type RoomSynced } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -30,6 +30,7 @@ function eventForPlayers(event: RoomEvent): RoomEvent {
 }
 
 export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
+  private readonly vfxRate = new Map<string, { windowStart: number; count: number }>()
   private readonly db: RoomV2Storage
   private readonly commands: RoomV2Commands
   private adminReport?: { state: string; pending: Promise<void> }
@@ -290,6 +291,25 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         }
       }
       catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '同步请求无效' }) }
+      return
+    }
+    if (type === 'vfx.play') {
+      try {
+        if (messageLength > 2048) throw new Error('特效消息超过大小限制')
+        const row = this.db.metaRow()
+        if (!row || !normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) : null).mapVfxEnabled) throw new Error('地图特效未开启')
+        const now = Date.now()
+        const rate = this.vfxRate.get(session.playerId)
+        if (rate && now - rate.windowStart < 1000) {
+          if (rate.count >= 16) throw new Error('特效播放过于频繁')
+          rate.count++
+        } else this.vfxRate.set(session.playerId, { windowStart: now, count: 1 })
+        const message: VfxPlayMessage = { ...parseVfxPlayRequest(input), createdBy: session.playerId }
+        const json = JSON.stringify(message)
+        for (const recipient of this.ctx.getWebSockets()) try { recipient.send(json) } catch { /* closed socket */ }
+      } catch (error) {
+        this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: error instanceof Error ? error.message : '特效消息无效' })
+      }
       return
     }
     try {

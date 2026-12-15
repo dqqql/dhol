@@ -29,6 +29,19 @@ describe('map token binding', () => {
   })
 })
 
+describe('ground VFX', () => {
+  const base = { id: 'vfx-1', fxId: 'fog', geometry: { kind: 'point', point: [4, 5] }, color: '#ff4400', scale: 1.2 }
+  it('validates the shared placement whitelist and restores legacy maps', () => {
+    expect(parseRoomMap({ tokens: [], strokes: [] }).groundVfx).toEqual([])
+    expect(parseMapOperation({ type: 'map.vfx.create', vfx: base })).toMatchObject({ vfx: base })
+    expect(parseRoomMap({ tokens: [], strokes: [], groundVfx: [{ ...base, createdBy: 'player-1' }] }).groundVfx).toMatchObject([{ ...base, createdBy: 'player-1' }])
+    for (const fxId of ['fireball', 'tether', 'shield']) expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { ...base, fxId } })).toThrow()
+    expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { ...base, geometry: { kind: 'line', from: [1, 1], to: [2, 2] } } })).toThrow()
+    expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { ...base, color: 'red' } })).toThrow()
+    expect(() => parseRoomMap({ tokens: [], strokes: [], groundVfx: Array.from({ length: 65 }, (_, i) => ({ ...base, id: `vfx-${i}`, createdBy: 'player-1' })) })).toThrow()
+  })
+})
+
 describe('custom map avatars', () => {
   it.each(['square', 'circle'])('preserves a %s avatar in commands and backups', shape => {
     const image = `avatar-${shape}:data:image/webp;base64,UklGRg==`

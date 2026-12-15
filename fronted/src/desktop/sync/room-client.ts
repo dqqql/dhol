@@ -1,4 +1,4 @@
-import type { MutationCommand, RoomServerMessage, SyncRequest } from '@dhgc/shared/desktop'
+import type { MutationCommand, RoomServerMessage, SyncRequest, VfxPlayRequest } from '@dhgc/shared/desktop'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'synchronizing' | 'ready' | 'reconnecting' | 'expired'
 export type RoomSocket = Pick<WebSocket, 'readyState' | 'onopen' | 'onmessage' | 'onclose' | 'onerror' | 'send' | 'close'>
@@ -182,7 +182,7 @@ export class RoomClient {
     this.attempt = 0
     this.update('ready')
   }
-  send(command: MutationCommand): boolean {
+  send(command: MutationCommand | VfxPlayRequest): boolean {
     if (this.status !== 'ready' || !this.socket || this.socket.readyState !== 1) return false
     try { this.socket.send(JSON.stringify(command)); return true }
     catch { return false }

@@ -1,3 +1,5 @@
+import { VFX_BY_ID, isGroundPlaceableVfxId, isValidHexColor } from './vfx-catalog'
+
 export const MAP_SIZE = 40
 export const MAP_MESSAGE_BYTES = 16 * 1024
 export const MAP_OVERLAY_MESSAGE_BYTES = 256 * 1024
@@ -6,6 +8,8 @@ export const MAP_DATA_BYTES = 512 * 1024
 export const MAP_STROKE_POINTS = 512
 export const MAP_TOKEN_LIMIT = 128
 export const MAP_STROKE_LIMIT = 256
+export const MAP_VFX_LIMIT = 64
+export const MAP_VFX_ITEM_BYTES = 512
 export const MAP_CLASS_IMAGES = ['bard', 'druid', 'guardian', 'ranger', 'rogue', 'seraph', 'sorcerer', 'warrior', 'wizard'] as const
 export const MAP_MONSTER_IMAGES = ['dragon', 'golem', 'ghost', 'dark-mage', 'demon'] as const
 export const MAP_IMAGES = [...MAP_CLASS_IMAGES, ...MAP_MONSTER_IMAGES] as const
@@ -22,8 +26,10 @@ export type MapPoint = [number, number]
 export interface MapEnemyStatus { hpMarked: number; hpMax: number; stressMarked: number; stressMax: number }
 export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
-export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; overlay?: string | null }
-export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [] }
+export type MapVfxGeometry = { kind: 'point'; point: MapPoint } | { kind: 'line'; from: MapPoint; to: MapPoint }
+export interface MapGroundVfx { id: string; fxId: import('./vfx-catalog').VfxId; geometry: MapVfxGeometry; color?: string; scale?: number; speed?: number; createdBy: string }
+export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; groundVfx?: MapGroundVfx[]; overlay?: string | null }
+export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [], groundVfx: [] }
 
 export type MapOperation =
   | { type: 'map.overlay.set'; image: string | null }
@@ -32,6 +38,8 @@ export type MapOperation =
   | { type: 'map.token.delete'; id: string }
   | { type: 'map.stroke.add'; stroke: MapStroke }
   | { type: 'map.stroke.delete'; id: string }
+  | { type: 'map.vfx.create'; vfx: Omit<MapGroundVfx, 'createdBy'> }
+  | { type: 'map.vfx.delete'; id: string }
 
 export type MapChange =
   | { type: 'map.overlay.changed'; image: string | null }
@@ -39,6 +47,8 @@ export type MapChange =
   | { type: 'map.token.deleted'; id: string }
   | { type: 'map.stroke.added'; stroke: MapStroke }
   | { type: 'map.stroke.deleted'; id: string }
+  | { type: 'map.vfx.created'; vfx: MapGroundVfx }
+  | { type: 'map.vfx.deleted'; id: string }
 
 const encoder = new TextEncoder()
 export function utf8Bytes(text: string): number { return encoder.encode(text).byteLength }
@@ -129,6 +139,27 @@ function stroke(value: unknown): MapStroke {
   return parsed
 }
 
+function point(value: unknown): MapPoint {
+  if (!Array.isArray(value) || value.length !== 2) invalid()
+  return [number(value[0], 0, MAP_SIZE), number(value[1], 0, MAP_SIZE)]
+}
+function groundVfx(value: unknown, createdBy?: string): MapGroundVfx {
+  const item = record(value)
+  if (!isGroundPlaceableVfxId(item.fxId)) invalid()
+  const geometry = record(item.geometry)
+  const shape: MapVfxGeometry = geometry.kind === 'point'
+    ? { kind: 'point', point: point(geometry.point) }
+    : geometry.kind === 'line' ? { kind: 'line', from: point(geometry.from), to: point(geometry.to) } : invalid()
+  if (VFX_BY_ID[item.fxId].spatial !== shape.kind) invalid()
+  if (item.color !== undefined && !isValidHexColor(item.color)) invalid()
+  if (item.scale !== undefined && (typeof item.scale !== 'number' || !Number.isFinite(item.scale) || item.scale < 0.25 || item.scale > 3)) invalid()
+  if (item.speed !== undefined && (typeof item.speed !== 'number' || !Number.isFinite(item.speed) || item.speed < 0.25 || item.speed > 3)) invalid()
+  const actor = createdBy ?? identifier(item.createdBy)
+  const result: MapGroundVfx = { id: identifier(item.id), fxId: item.fxId, geometry: shape, ...(item.color === undefined ? {} : { color: item.color }), ...(item.scale === undefined ? {} : { scale: item.scale }), ...(item.speed === undefined ? {} : { speed: item.speed }), createdBy: actor }
+  if (utf8Bytes(JSON.stringify(result)) > MAP_VFX_ITEM_BYTES) invalid()
+  return result
+}
+
 export function parseMapOperation(input: Record<string, unknown>): MapOperation {
   switch (input.type) {
     case 'map.overlay.set': return { type: input.type, image: overlayImage(input.image) }
@@ -148,6 +179,12 @@ export function parseMapOperation(input: Record<string, unknown>): MapOperation 
       return { type: input.type, id: identifier(input.id), patch }
     }
     case 'map.stroke.add': return { type: input.type, stroke: stroke(input.stroke) }
+    case 'map.vfx.create': {
+      const parsed = groundVfx(input.vfx, 'preview')
+      const { createdBy: _createdBy, ...vfx } = parsed
+      return { type: input.type, vfx }
+    }
+    case 'map.vfx.delete': return { type: input.type, id: identifier(input.id) }
     case 'map.token.delete':
     case 'map.stroke.delete': return { type: input.type, id: identifier(input.id) }
     default: return invalid()
@@ -157,11 +194,12 @@ export function parseMapOperation(input: Record<string, unknown>): MapOperation 
 export function parseRoomMap(value: unknown): RoomMap {
   if (value === undefined) return EMPTY_MAP
   const data = record(value)
-  if (!Array.isArray(data.tokens) || !Array.isArray(data.strokes) || data.tokens.length > MAP_TOKEN_LIMIT || data.strokes.length > MAP_STROKE_LIMIT) invalid()
+  if (!Array.isArray(data.tokens) || !Array.isArray(data.strokes) || (data.groundVfx !== undefined && !Array.isArray(data.groundVfx)) || data.tokens.length > MAP_TOKEN_LIMIT || data.strokes.length > MAP_STROKE_LIMIT || ((data.groundVfx as unknown[] | undefined)?.length ?? 0) > MAP_VFX_LIMIT) invalid()
   const tokens = data.tokens.map(token)
   const strokes = data.strokes.map(stroke)
-  if (new Set(tokens.map(item => item.id)).size !== tokens.length || new Set(strokes.map(item => item.id)).size !== strokes.length) invalid()
-  const bytes = [...tokens, ...strokes].reduce((total, item) => total + utf8Bytes(JSON.stringify(item)), 0)
+  const groundVfxItems = ((data.groundVfx ?? []) as unknown[]).map(item => groundVfx(item))
+  if (new Set(tokens.map(item => item.id)).size !== tokens.length || new Set(strokes.map(item => item.id)).size !== strokes.length || new Set(groundVfxItems.map(item => item.id)).size !== groundVfxItems.length) invalid()
+  const bytes = [...tokens, ...strokes, ...groundVfxItems].reduce((total, item) => total + utf8Bytes(JSON.stringify(item)), 0)
   if (bytes > MAP_DATA_BYTES) invalid()
-  return { tokens, strokes, ...(data.overlay === undefined ? {} : { overlay: overlayImage(data.overlay) }) }
+  return { tokens, strokes, groundVfx: groundVfxItems, ...(data.overlay === undefined ? {} : { overlay: overlayImage(data.overlay) }) }
 }
