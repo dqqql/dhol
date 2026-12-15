@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
+import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, resolveActorStatusModifiers, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap, type RoomStatusDef } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import { resolveDynamicInt } from '../actions/action-runner'
@@ -271,6 +271,11 @@ export default function MapPanel({
   characters,
   characterActions = {},
   statuses = [],
+  statusDefs = [],
+  sceneActive = false,
+  spotlightTokenId = null,
+  onToggleScene,
+  onSetSpotlight,
   onMapAttack,
   onExecuteAction,
   tokenMoveModes = {},
@@ -291,6 +296,11 @@ export default function MapPanel({
   characters: CharacterSummary[]
   characterActions?: Record<string, ActionScript[]>
   statuses?: ActorStatus[]
+  statusDefs?: readonly RoomStatusDef[]
+  sceneActive?: boolean
+  spotlightTokenId?: string | null
+  onToggleScene?: () => void
+  onSetSpotlight?: (tokenId: string | null) => void
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
   onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargets: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) => Promise<void>
   tokenMoveModes?: Record<string, 'knockback' | 'pull'>
@@ -755,6 +765,11 @@ export default function MapPanel({
       const token = projected.tokens.get(id)
       setSelectedId(id)
       if (token) {
+        const key = tokenActorKey(token)
+        if (automation.statusAutomationEnabled && key && resolveActorStatusModifiers(key, statuses, true, statusDefs).flags.preventMovement) {
+          sync.ui.setNotice(`「${token.name}」处于禁止移动状态，无法拖动`)
+          return
+        }
         const offset: MapPoint = [
           Number(node?.getAttribute('data-offset-x')),
           Number(node?.getAttribute('data-offset-y')),
@@ -841,13 +856,15 @@ export default function MapPanel({
     if (!active || active.pointer !== event.pointerId) return
     gesture.current = null
 
-    if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId && automation.enabled) {
+    if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId) {
       const token = projected.tokens.get(active.tokenId)
       const binding = token?.binding
-      if (binding?.kind === 'enemy' && automation.enemyEnabled && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
+      if (automation.enabled && binding?.kind === 'enemy' && automation.enemyEnabled && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
         openContextMenu({ kind: 'enemy', tokenId: active.tokenId, x: event.clientX, y: event.clientY })
-      } else if (binding?.kind === 'character' && automation.actionEditor && (isGm || binding.characterName === myBoundCharacterName)) {
+      } else if (automation.enabled && binding?.kind === 'character' && automation.actionEditor && (isGm || binding.characterName === myBoundCharacterName)) {
         openContextMenu({ kind: 'character', tokenId: active.tokenId, characterName: binding.characterName, x: event.clientX, y: event.clientY })
+      } else if (token && onSetSpotlight) {
+        openContextMenu({ kind: 'token', tokenId: active.tokenId, tokenName: token.name, x: event.clientX, y: event.clientY })
       }
     }
 
@@ -1060,6 +1077,7 @@ export default function MapPanel({
                   )
                 )
                 const isSelected = !minimized && selectedId === token.id
+                const isSpotlighted = spotlightTokenId === token.id
                 const isAttackTarget = Boolean((aiming && targetCharacter(token)) || actionAiming)
                 const isActionSelected = effectiveActionTargetIds.has(token.id)
                 const inRange = !minimized && !isSelected && rangeSource !== null && activeRange !== null && tokenTouchesRange(rangeSource, activeRange.radius, token)
@@ -1085,6 +1103,31 @@ export default function MapPanel({
                       {token.name}
                     </title>
 
+                    {/* 聚焦高亮环 */}
+                    {isSpotlighted && (
+                      <g className="room-map-spotlight-ring" data-spotlight-token={token.id} pointerEvents="none">
+                        <rect
+                          x={centerX - size / 2 - 0.1}
+                          y={centerY - size / 2 - 0.1}
+                          width={size + 0.2}
+                          height={size + 0.2}
+                          fill="none"
+                          stroke="var(--yellow)"
+                          strokeWidth="0.085"
+                        />
+                        <rect
+                          x={centerX - size / 2 - 0.15}
+                          y={centerY - size / 2 - 0.15}
+                          width={size + 0.3}
+                          height={size + 0.3}
+                          fill="none"
+                          stroke="var(--ink-strong)"
+                          strokeWidth="0.025"
+                          strokeDasharray="0.14 0.08"
+                        />
+                      </g>
+                    )}
+
                     {/* 选中高亮光环 */}
                     {isSelected && (
                       <g className="room-map-selection-halo">
@@ -1101,7 +1144,7 @@ export default function MapPanel({
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
                     {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
-                    {!minimized && automation.enabled && automation.actionEditor && tokenStatuses.length > 0 && (
+                    {!minimized && tokenStatuses.length > 0 && (
                       <TokenStatusBadges token={token} statuses={tokenStatuses} />
                     )}
                     {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id || isActionSelected ? 'var(--semantic-enemy)' : 'var(--theme-mapHighlight)'} strokeWidth={aiming?.targetId === token.id || isActionSelected ? '0.085' : '0.065'} pointerEvents="none" />}
@@ -1178,6 +1221,16 @@ export default function MapPanel({
           </p>
         </div>
         <div className="room-map-status-bar">
+          {isGm && onToggleScene && (
+            <button
+              type="button"
+              className={`room-map-btn-sm ${sceneActive ? 'button--primary' : ''}`}
+              disabled={!connected}
+              onClick={onToggleScene}
+            >
+              {sceneActive ? '结束场景' : '开始场景'}
+            </button>
+          )}
           <p className="room-map-status" role="status">
             <span
               className={`room-map-sync-dot ${
@@ -1403,6 +1456,11 @@ export default function MapPanel({
         <MapContextMenu
           menu={contextMenu}
           actions={contextMenu.kind === 'character' ? characterActions[contextMenu.characterName] : undefined}
+          isSpotlighted={spotlightTokenId === contextMenu.tokenId}
+          onToggleSpotlight={onSetSpotlight ? () => {
+            onSetSpotlight(spotlightTokenId === contextMenu.tokenId ? null : contextMenu.tokenId)
+            dismissContextMenu()
+          } : undefined}
           onDismiss={dismissContextMenu}
           onAttack={() => {
             const token = projected.tokens.get(contextMenu.tokenId)
@@ -1503,6 +1561,7 @@ export default function MapPanel({
               const key = tokenActorKey(selected)
               return key ? statuses.filter(s => s.actorKey === key) : []
             })()}
+            statusDefs={statusDefs}
             onApplyStatus={onApplyStatus}
             onRemoveStatus={onRemoveStatus}
           />

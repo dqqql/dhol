@@ -1227,3 +1227,47 @@
   color: var(--ink-muted);
   font-size: 12px;
 }
+
+/* ========================================================
+   STATUS DERIVED STAT HIGHLIGHT & ZERO-DELAY SWISS TOOLTIP
+   ======================================================== */
+.stat-tooltip-anchor {
+  position: relative;
+}
+.stat-modified.is-stat-buff dd,
+.stat-modified.is-stat-buff strong,
+span.stat-modified.is-stat-buff {
+  color: var(--semantic-hope);
+  font-weight: 900;
+}
+.stat-modified.is-stat-debuff dd,
+.stat-modified.is-stat-debuff strong,
+span.stat-modified.is-stat-debuff {
+  color: var(--red);
+  font-weight: 900;
+}
+.stat-mod-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border: 2px solid var(--border);
+  background: var(--ink-strong);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.25);
+}
+.stat-tooltip-anchor:hover > .stat-mod-tooltip,
+.stat-tooltip-anchor:focus-within > .stat-mod-tooltip {
+  opacity: 1;
+  visibility: visible;
+}

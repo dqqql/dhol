@@ -21,9 +21,24 @@ export type ActorKey = `pc:${string}` | `enemy:${string}`
 export const toActorKey = (ref: ActorRef): ActorKey => ref.kind === 'character' ? `pc:${ref.name}` : `enemy:${ref.instanceId}`
 export type StatusPolarity = 'buff' | 'debuff' | 'neutral'
 export type StatusExpiry = 'manual' | 'on_next_roll' | 'on_hp_cleared' | 'end_of_scene'
+export type StatusClearOn = 'manual' | 'scene_start' | 'scene_end' | 'spotlight_start' | 'spotlight_end' | 'on_roll'
 export type StatusEffectKind = 'grant_advantage_against' | 'impose_disadvantage_against' | 'resistance_physical' | 'resistance_magic' | 'prevent_movement' | 'evasion_mod'
 export interface StatusEffect { kind: StatusEffectKind; value?: number }
-export interface ActorStatus { id: string; actorKey: ActorKey; statusId: string; label: string; polarity: StatusPolarity; stacks: number; visibility: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[]; createdAt?: string }
+export interface ActorStatus {
+  id: string
+  actorKey: ActorKey
+  statusId: string
+  label: string
+  polarity: StatusPolarity
+  stacks: number
+  visibility: 'public' | 'gm_only'
+  expiresOn: StatusExpiry
+  clearOn?: StatusClearOn
+  remainingCount?: number
+  reminderText?: string
+  effects?: StatusEffect[]
+  createdAt?: string
+}
 export const BUILTIN_STATUS_PRESETS = [
   { statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', effects: [{ kind: 'grant_advantage_against' }] },
   { statusId: 'restrained', label: '束缚', polarity: 'debuff', effects: [{ kind: 'prevent_movement' }] },
@@ -80,11 +95,51 @@ const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as co
 const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
 const expiry = ['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as const
+const clearOnValues = ['manual', 'scene_start', 'scene_end', 'spotlight_start', 'spotlight_end', 'on_roll'] as const
 const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod'] as const
 const effectsValid = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8 && value.every(e => record(e) && enums(e.kind, effectKinds) && (e.value === undefined || int(e.value, -99, 99)))
 export function validateActorStatus(input: unknown): ActorStatus {
-  if (!record(input) || !str(input.id, 128) || !identifier.test(input.id) || !str(input.actorKey, 128) || !/^(pc|enemy):[^:]{1,120}$/.test(input.actorKey) || !str(input.statusId, 64) || !str(input.label, 64) || !enums(input.polarity, polarity) || !int(input.stacks, 1, 99) || !enums(input.visibility, ['public', 'gm_only']) || !enums(input.expiresOn, expiry) || !effectsValid(input.effects)) throw new Error('INVALID_STATUS')
+  if (
+    !record(input) || !str(input.id, 128) || !identifier.test(input.id) ||
+    !str(input.actorKey, 128) || !/^(pc|enemy):[^:]{1,120}$/.test(input.actorKey) ||
+    !str(input.statusId, 64) || !str(input.label, 64) || !enums(input.polarity, polarity) ||
+    !int(input.stacks, 1, 99) || !enums(input.visibility, ['public', 'gm_only']) ||
+    !enums(input.expiresOn, expiry) || !effectsValid(input.effects) ||
+    (input.clearOn !== undefined && !enums(input.clearOn, clearOnValues)) ||
+    (input.remainingCount !== undefined && !int(input.remainingCount, 1, 20)) ||
+    (input.reminderText !== undefined && !str(input.reminderText, 160, 0))
+  ) throw new Error('INVALID_STATUS')
   return input as unknown as ActorStatus
+}
+export type StatusTriggerBlock = Extract<ActionBlock, { kind: 'deal_damage' | 'modify_resource' | 'adjust_clock' }>
+export function validateStatusTriggerBlock(input: unknown): StatusTriggerBlock {
+  if (!record(input) || !str(input.id, 128) || !identifier.test(input.id)) throw new Error('INVALID_STATUS_TRIGGER_BLOCK')
+  const b = input
+  let valid = false
+  switch (b.kind) {
+    case 'deal_damage':
+      valid = diceFormulaValid(b.formula) && enums(b.damageType, ['physical', 'magic']) &&
+        (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon, ['primary', 'secondary'])) &&
+        (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') &&
+        (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat, dynamicStats)) &&
+        (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') &&
+        (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') &&
+        (b.mode === undefined || enums(b.mode, ['normal_threshold', 'direct_hp_marks'])) &&
+        (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id, 128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat, dynamicStats)) && (bonus.label === undefined || str(bonus.label, 32))))
+      break
+    case 'modify_resource':
+      valid = enums(b.target, ['self', 'targets']) && enums(b.resource, ['hp', 'stress', 'armor', 'hope', 'fear', 'indicator']) &&
+        enums(b.mode, ['heal', 'mark', 'add', 'subtract']) && dynamicIntValid(b.amount, 1, 99) &&
+        (b.resource !== 'indicator' || str(b.indicatorName, 32))
+      break
+    case 'adjust_clock':
+      valid = str(b.clockName, 60) && enums(b.mode, ['create', 'tick', 'reset', 'delete']) &&
+        (b.delta === undefined || dynamicIntValid(b.delta, -12, 12)) &&
+        (b.max === undefined || dynamicIntValid(b.max, 2, 12))
+      break
+  }
+  if (!valid) throw new Error('INVALID_STATUS_TRIGGER_BLOCK')
+  return input as unknown as StatusTriggerBlock
 }
 function conditionValid(c: unknown): boolean {
   if (!record(c)) return false

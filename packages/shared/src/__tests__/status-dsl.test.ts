@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest'
+import {
+  BUILTIN_ROOM_STATUS_DEFS,
+  MAX_ROOM_STATUS_DEFS,
+  computeEffectiveCharacter,
+  formatStatBreakdownTooltip,
+  parseMutationCommand,
+  renderStatusSummaryZh,
+  statusDefToActorStatus,
+  validateRoomStatusDef,
+  validateRoomStatusDefs,
+  type ActorStatus,
+  type CharacterSummary,
+  type RoomStatusDef,
+} from '../desktop'
+
+const baseCharacter: CharacterSummary = {
+  name: '阿岚',
+  ruleSetId: 'daggerheart',
+  generation: 1,
+  position: 0,
+  proficiency: 2,
+  spellcastTrait: 'knowledge',
+  level: '3',
+  profession: '法师',
+  evasion: '10',
+  armorValue: '3',
+  minorThreshold: '7',
+  majorThreshold: '14',
+  attributes: {
+    agility: '+1',
+    strength: '0',
+    finesse: '+1',
+    instinct: '-1',
+    presence: '0',
+    knowledge: '+2',
+  },
+  resources: {
+    hope: 3,
+    hopeMax: 6,
+    hp: [false, false, false, false, false, false],
+    stress: [false, false, false, false, false, false],
+    armor: [false, false, false],
+  },
+  primaryWeaponName: '法杖',
+  primaryWeaponTrait: 'knowledge',
+  primaryWeaponRange: '远距离',
+  primaryWeaponDamage: '1d8',
+  secondaryWeaponName: null,
+  secondaryWeaponTrait: null,
+  secondaryWeaponRange: null,
+  secondaryWeaponDamage: null,
+}
+
+const arcaneShieldDef: RoomStatusDef = {
+  id: 'arcane_shield',
+  name: '奥术护盾',
+  polarity: 'buff',
+  reminderText: '闪避提升并强化法术检定',
+  clearOn: 'scene_end',
+  clearCount: 1,
+  modifiers: [
+    { id: 'm1', kind: 'evasion', value: 2 },
+    { id: 'm2', kind: 'armorScore', value: 1 },
+    { id: 'm3', kind: 'majorThreshold', value: 2 },
+    { id: 'm4', kind: 'severeThreshold', value: 3 },
+    { id: 'm5', kind: 'proficiency', value: 1 },
+    { id: 'm6', kind: 'knowledge', value: 1 },
+    { id: 'm7', kind: 'damageBonus', value: 4 },
+    { id: 'm8', kind: 'rollBonus', value: 2, rollScope: 'spellcast' },
+    { id: 'm9', kind: 'rollBonus', value: 1, rollScope: 'all' },
+    { id: 'm10', kind: 'rollAdvantage' },
+  ],
+  triggers: [
+    {
+      id: 't1',
+      when: 'on_armor_marked',
+      blocks: [{ kind: 'modify_resource', id: 'b1', target: 'self', resource: 'hope', mode: 'add', amount: 1 }],
+    },
+  ],
+}
+
+const frostbiteDef: RoomStatusDef = {
+  id: 'frostbite',
+  name: '霜冻',
+  polarity: 'debuff',
+  clearOn: 'on_roll',
+  clearCount: 2,
+  modifiers: [
+    { id: 'f1', kind: 'evasion', value: -1 },
+    { id: 'f2', kind: 'rollBonus', value: -2, rollScope: 'weapon' },
+    { id: 'f3', kind: 'preventMovement' },
+    { id: 'f4', kind: 'preventArmorMark' },
+  ],
+  triggers: [],
+}
+
+describe('status-dsl validation', () => {
+  it('validates room status definitions and rejects invalid bounds or builtin IDs', () => {
+    const validated = validateRoomStatusDef(arcaneShieldDef)
+    expect(validated.id).toBe('arcane_shield')
+    expect(validated.clearCount).toBe(1)
+
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, id: 'vulnerable' })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, name: '   ' })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, clearCount: 21 })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({
+      ...arcaneShieldDef,
+      modifiers: [{ id: 'bad', kind: 'evasion', value: 25 }],
+    })).toThrow('INVALID_STATUS_MODIFIER')
+    expect(() => validateRoomStatusDef({
+      ...arcaneShieldDef,
+      triggers: [{ id: 'bad_t', when: 'on_roll', blocks: [{ kind: 'broadcast_log', id: 'x', text: 'nope' }] }],
+    })).toThrow('INVALID_STATUS_TRIGGER_BLOCK')
+
+    const tooMany = Array.from({ length: MAX_ROOM_STATUS_DEFS + 1 }, (_, i) => ({
+      ...arcaneShieldDef,
+      id: `status_${i}`,
+      name: `状态 ${i}`,
+    }))
+    expect(() => validateRoomStatusDefs(tooMany)).toThrow('INVALID_STATUS_DEFS')
+  })
+
+  it('parses statusDef, scene, spotlight, and tickClear mutation commands', () => {
+    const saveCmd = parseMutationCommand({ protocolVersion: 2, requestId: 'r1', type: 'statusDef.save', def: arcaneShieldDef })
+    expect(saveCmd.type).toBe('statusDef.save')
+    const sceneCmd = parseMutationCommand({ protocolVersion: 2, requestId: 'r2', type: 'room.setScene', active: true })
+    expect(sceneCmd.type).toBe('room.setScene')
+    const spotCmd = parseMutationCommand({ protocolVersion: 2, requestId: 'r3', type: 'map.setSpotlight', tokenId: 'tok_1' })
+    expect(spotCmd.type).toBe('map.setSpotlight')
+    const tickCmd = parseMutationCommand({ protocolVersion: 2, requestId: 'r4', type: 'status.tickClear', actorKey: 'pc:阿岚', clearOn: 'on_roll' })
+    expect(tickCmd.type).toBe('status.tickClear')
+    expect(() => parseMutationCommand({ protocolVersion: 2, requestId: 'r5', type: 'statusDef.delete', id: 'vulnerable' })).toThrow('INVALID_COMMAND')
+  })
+})
+
+describe('computeEffectiveCharacter', () => {
+  it('returns base unmodified values when statusAutomationEnabled is false', () => {
+    const active: ActorStatus[] = [
+      statusDefToActorStatus(arcaneShieldDef, 'pc:阿岚', { id: 's1' }),
+      statusDefToActorStatus(frostbiteDef, 'pc:阿岚', { id: 's2' }),
+    ]
+    const result = computeEffectiveCharacter(baseCharacter, active, false, [arcaneShieldDef, frostbiteDef])
+    expect(result.evasion.effective).toBe(10)
+    expect(result.evasion.modified).toBe(false)
+    expect(result.damageBonus.total).toBe(0)
+    expect(result.rollBonus.forScope('spellcast').total).toBe(0)
+    expect(result.flags.preventMovement).toBe(false)
+    expect(result.flags.preventArmorMark).toBe(false)
+  })
+
+  it('derives all stats, scoped roll bonuses, boolean flags, and tooltip breakdown without mutating character', () => {
+    const before = structuredClone(baseCharacter)
+    const active: ActorStatus[] = [
+      statusDefToActorStatus(arcaneShieldDef, 'pc:阿岚', { id: 's1' }),
+      statusDefToActorStatus(frostbiteDef, 'pc:阿岚', { id: 's2' }),
+      statusDefToActorStatus(BUILTIN_ROOM_STATUS_DEFS[0], 'pc:阿岚', { id: 's3' }),
+    ]
+    const result = computeEffectiveCharacter(baseCharacter, active, true, [arcaneShieldDef, frostbiteDef])
+
+    expect(baseCharacter).toEqual(before)
+    expect(result.evasion.effective).toBe(11) // 10 + 2 - 1
+    expect(result.evasion.modified).toBe(true)
+    expect(formatStatBreakdownTooltip(result.evasion)).toBe('基础 10 · 「奥术护盾」+2 · 「霜冻」-1')
+    expect(result.armorScore.effective).toBe(4) // 3 + 1
+    expect(result.majorThreshold.effective).toBe(9) // 7 + 2
+    expect(result.severeThreshold.effective).toBe(17) // 14 + 3
+    expect(result.proficiency.effective).toBe(3) // 2 + 1
+    expect(result.attributes.knowledge.effective).toBe(3) // +2 + 1
+    expect(formatStatBreakdownTooltip(result.attributes.knowledge, true)).toBe('基础 +2 · 「奥术护盾」+1')
+    expect(result.damageBonus.total).toBe(4)
+
+    // Scoped roll bonuses
+    expect(result.rollBonus.forScope('all').total).toBe(1)
+    expect(result.rollBonus.forScope('spellcast').total).toBe(3) // all(+1) + spellcast(+2)
+    expect(result.rollBonus.forScope('weapon').total).toBe(-1) // all(+1) + weapon(-2)
+
+    // Boolean flags (including builtin vulnerable)
+    expect(result.flags.rollAdvantage).toBe(true)
+    expect(result.flags.grantAdvantageAgainst).toBe(true)
+    expect(result.flags.preventMovement).toBe(true)
+    expect(result.flags.preventArmorMark).toBe(true)
+    expect(result.flagSources.preventArmorMark).toEqual(['霜冻'])
+  })
+
+  it('renders readable Chinese summary lines with hanging-indent tree prefixes', () => {
+    const lines = renderStatusSummaryZh(arcaneShieldDef)
+    expect(lines.some(line => line.includes('场景结束（1 次后解除）'))).toBe(true)
+    expect(lines.some(line => line.includes('施法检定 +2'))).toBe(true)
+    expect(lines.some(line => line.includes('标记护甲槽时'))).toBe(true)
+  })
+})

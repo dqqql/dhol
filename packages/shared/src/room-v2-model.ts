@@ -1,6 +1,7 @@
 import type { DiceRollRecord } from './dice-types'
 import type { RoomMap } from './room-map'
 import type { ActionScript, ActorStatus } from './action-dsl'
+import type { RoomStatusDef } from './status-dsl'
 import type { CharacterAttribute } from './character-panel'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
@@ -57,6 +58,7 @@ export interface EnemyTokenStatusConfig { enabled: boolean; hp: TokenResourceSlo
 export interface RoomAutomationSettings {
   mapEnabled: boolean
   mapVfxEnabled: boolean
+  statusAutomationEnabled: boolean
   enemyEnabled: boolean
   actionEditor: boolean
   autoEnemyDamage: boolean
@@ -72,6 +74,7 @@ export interface RoomAutomationSettings {
 export const DEFAULT_ROOM_AUTOMATION: RoomAutomationSettings = {
   mapEnabled: true,
   mapVfxEnabled: false,
+  statusAutomationEnabled: false,
   enemyEnabled: true,
   actionEditor: false,
   autoEnemyDamage: false,
@@ -100,6 +103,7 @@ export function normalizeRoomAutomation(value?: unknown): RoomAutomationSettings
   return {
     mapEnabled: asBoolean(input.mapEnabled, true),
     mapVfxEnabled: asBoolean(input.mapVfxEnabled, false),
+    statusAutomationEnabled: asBoolean(input.statusAutomationEnabled, false),
     enemyEnabled: asBoolean(input.enemyEnabled, true),
     actionEditor: asBoolean(input.actionEditor, false),
     autoEnemyDamage: asBoolean(input.autoEnemyDamage, false),
@@ -123,6 +127,9 @@ export function mergeRoomAutomation(previous: RoomAutomationSettings, patch: Roo
 }
 export interface RoomV2Model {
   statuses?: ActorStatus[]
+  statusDefs?: RoomStatusDef[]
+  sceneActive?: boolean
+  spotlightTokenId?: string | null
   characterActions?: Record<string, ActionScript[]>
   protocolVersion: 2
   roomId: string

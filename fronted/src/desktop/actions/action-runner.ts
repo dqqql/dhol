@@ -9,7 +9,12 @@ import {
   ACTION_RESOURCE_ZH,
   ACTION_STATUS_ZH,
   ACTION_TRAIT_ZH,
+  computeEffectiveCharacter,
   effectiveDamageScaleStat,
+  effectiveStatusClearOn,
+  findStatusDef,
+  resolveActorStatusModifiers,
+  statusDefToActorStatus,
   termZh,
   toActorKey,
   validateActionScript,
@@ -29,6 +34,7 @@ import {
   type MapToken,
   type RoomEvent,
   type RoomV2Model,
+  type StatusRollScope,
   type VfxAnchor,
 } from '@dhgc/shared/desktop'
 import { tokenTouchesRange } from '../map/map-geometry'
@@ -37,6 +43,7 @@ import { damageSeverity } from '../combat/damage-severity'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { matchesMapTokenFaction, resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from './action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
+import { MAX_STATUS_TRIGGER_DEPTH, runStatusTriggers } from '../status/status-triggers'
 
 export const MAX_STEPS = 120
 export const MAX_TARGETS = 12
@@ -52,10 +59,20 @@ export function formatActionRoomSummary(trace: readonly DryRunStep[]): string {
       .join(' · ') || '已执行'
   )
 }
-export function resolveDynamicInt(expr: DynamicInt, actor: CharacterSummary | undefined, minClamp: number, maxClamp: number): { value: number; detail: string } {
+export function resolveDynamicInt(
+  expr: DynamicInt,
+  actor: CharacterSummary | undefined,
+  minClamp: number,
+  maxClamp: number,
+  effective?: ReturnType<typeof computeEffectiveCharacter>,
+): { value: number; detail: string } {
   if (typeof expr === 'number') return { value: Math.max(minClamp, Math.min(maxClamp, expr)), detail: '' }
   const stat = expr.stat === 'spellcast' ? actor?.spellcastTrait : expr.stat
-  const raw = expr.stat === 'proficiency' ? actor?.proficiency ?? 0 : stat ? Number(actor?.attributes[stat as keyof CharacterSummary['attributes']]) || 0 : 0
+  const raw = expr.stat === 'proficiency'
+    ? (effective?.proficiency.effective ?? actor?.proficiency ?? 0)
+    : stat
+      ? (effective?.attributes[stat as keyof CharacterSummary['attributes']]?.effective ?? (Number(actor?.attributes[stat as keyof CharacterSummary['attributes']]) || 0))
+      : 0
   const shifted = raw + (expr.offset ?? 0)
   const value = Math.max(minClamp, Math.min(maxClamp, Math.max(expr.min ?? -99, Math.min(expr.max ?? 99, shifted))))
   const name = termZh(ACTION_DYNAMIC_STAT_ZH, expr.stat)
@@ -98,6 +115,7 @@ export interface ActionRunOptions {
   onTokenMove?: (tokenId: string, direction: 'knockback' | 'pull') => void
   mapSize?: number
   getImprovised?: () => { advantageCount: number; experienceBonus: number; experienceCount: number }
+  triggerDepth?: number
 }
 export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean; mapTokens?: MapToken[] }
 const number = (value: string | null | undefined): number => Number(value) || 0
@@ -169,14 +187,23 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
       : undefined)
   const resolveTokenTarget = (token: MapToken) =>
     targets.find(target => target.actor?.tokenId === token.id) ?? tokenToActionTarget(token, room.characters)
+  const statusAutomationEnabled = Boolean(room.automation?.statusAutomationEnabled)
+  const triggerDepth = options.triggerDepth ?? 0
+  const actorKey = toActorKey(options.actor)
+  const getEffectiveActor = () => actor ? computeEffectiveCharacter(actor, statuses, statusAutomationEnabled, room.statusDefs) : undefined
+  const getActorMods = () => resolveActorStatusModifiers(actorKey, statuses, statusAutomationEnabled, room.statusDefs)
   const effectiveTargetDefense = (target: ActionTarget): number => {
-    const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}`
-    const mod = [...statuses, ...(target.statuses ?? [])]
-      .filter(s => s.actorKey === key)
-      .flatMap(s => s.effects ?? [])
-      .filter(e => e.kind === 'evasion_mod')
-      .reduce((sum, e) => sum + (e.value ?? 0), 0)
-    return target.defense + mod
+    const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
+    const mods = resolveActorStatusModifiers(key, [...statuses, ...(target.statuses ?? [])], statusAutomationEnabled, room.statusDefs)
+    return target.defense + mods.numeric.evasion.total
+  }
+  const effectiveTargetThresholds = (target: ActionTarget): { major: number; severe: number } => {
+    const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
+    const mods = resolveActorStatusModifiers(key, [...statuses, ...(target.statuses ?? [])], statusAutomationEnabled, room.statusDefs)
+    return {
+      major: Math.max(0, target.thresholdMajor + mods.numeric.majorThreshold.total),
+      severe: Math.max(0, target.thresholdSevere + mods.numeric.severeThreshold.total),
+    }
   }
   const findEnemyToken = (target: Pick<ActionTarget, 'actor'>): MapToken | undefined =>
     room.map?.tokens.find(t =>
@@ -307,7 +334,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
       trace.push(step)
       switch (block.kind) {
         case 'pay_resource': {
-          const amount = resolveDynamicInt(block.amount, actor, 0, 99)
+          const amount = resolveDynamicInt(block.amount, actor, 0, 99, getEffectiveActor())
           if (amount.value <= 0) { step.text = `无需支付${amount.detail ? `（${amount.detail}）` : ''}`; break }
           const current = block.actor === 'room' ? room.fear.value : block.resource === 'hope' ? actor?.resources.hope ?? 0 : block.resource === 'indicator' ? actor?.resources.indicators?.find(item => item.name === block.indicatorName)?.value ?? 0 : block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor' ? actor?.resources[block.resource].filter(value => !value).length ?? 0 : 0
           if (current < amount.value) { step.text = block.onInsufficient === 'abort' ? '资源不足，已中止' : '资源不足'; if (block.onInsufficient === 'abort') aborted = true; break }
@@ -327,7 +354,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             if (selected === null) { aborted = true; step.text = '已取消选择目标'; break }
             targets = selected.slice(0, MAX_TARGETS)
           }
-          const maxCount = block.maxCount === undefined ? MAX_TARGETS : resolveDynamicInt(block.maxCount, actor, 1, 12).value
+          const maxCount = block.maxCount === undefined ? MAX_TARGETS : resolveDynamicInt(block.maxCount, actor, 1, 12, getEffectiveActor()).value
           const source = block.mode === 'area_around_self' ? findSourceToken() : undefined
           const primary = block.mode === 'area_around_target' && targets.length === 1
             ? room.map?.tokens.find(token => token.id === targets[0].actor?.tokenId)
@@ -342,18 +369,41 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             targets = targets.filter(({ actor }) => !actor || matchesMapTokenFaction({ binding: actor }, block.faction)).slice(0, block.mode === 'single' ? 1 : maxCount)
           }
           const namesText = targets.length > 0 ? `（${targets.map(t => t.name).join('、')}）` : ''
-          const dynamicText = block.maxCount && typeof block.maxCount !== 'number' ? `（${resolveDynamicInt(block.maxCount, actor, 1, 12).detail}）` : ''
+          const dynamicText = block.maxCount && typeof block.maxCount !== 'number' ? `（${resolveDynamicInt(block.maxCount, actor, 1, 12, getEffectiveActor()).detail}）` : ''
           step.text = `选择 ${targets.length} 个目标${namesText}${dynamicText}`
           break
         }
         case 'roll_action_check': {
-          const modifier = block.modifier === undefined ? { value: 0, detail: '' } : resolveDynamicInt(block.modifier, actor, -99, 99)
+          const effectiveActor = getEffectiveActor()
+          const actorMods = getActorMods()
+          const modifier = block.modifier === undefined ? { value: 0, detail: '' } : resolveDynamicInt(block.modifier, actor, -99, 99, effectiveActor)
           const improvised = options.getImprovised?.() ?? { advantageCount: 0, experienceBonus: 0, experienceCount: 0 }
-          const configuredAdvantage = block.advantage === 'auto' ? (targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'grant_advantage_against'))) ? 'advantage' : targets.some(t => (t.statuses ?? statuses).some(s => s.actorKey === (t.actor ? toActorKey(t.actor) : `pc:${t.name}`) && s.effects?.some(e => e.kind === 'impose_disadvantage_against'))) ? 'disadvantage' : 'normal') : block.advantage
+          const rollScope: StatusRollScope = block.trait === 'primary_weapon' || block.trait === 'secondary_weapon'
+            ? 'weapon'
+            : block.trait === 'spellcast'
+              ? 'spellcast'
+              : 'all'
+          const statusRollBonus = actorMods.rollBonus.forScope(rollScope).total
+          const configuredAdvantage = (() => {
+            if (block.advantage !== 'auto') return block.advantage
+            let hasAdv = actorMods.flags.rollAdvantage
+            let hasDisadv = actorMods.flags.rollDisadvantage
+            for (const t of targets) {
+              const key = t.actor ? toActorKey(t.actor) : `pc:${t.name}` as const
+              const targetMods = resolveActorStatusModifiers(key, [...statuses, ...(t.statuses ?? [])], statusAutomationEnabled, room.statusDefs)
+              if (targetMods.flags.grantAdvantageAgainst) hasAdv = true
+              if (targetMods.flags.imposeDisadvantageAgainst) hasDisadv = true
+            }
+            if (hasAdv && !hasDisadv) return 'advantage'
+            if (hasDisadv && !hasAdv) return 'disadvantage'
+            return 'normal'
+          })()
           const advantage = improvised.advantageCount > 0 ? 'advantage' : improvised.advantageCount < 0 ? 'disadvantage' : configuredAdvantage
           const advantageCount = improvised.advantageCount ? Math.abs(improvised.advantageCount) : 1
           const trait = block.trait === 'primary_weapon' ? actor?.primaryWeaponTrait : block.trait === 'secondary_weapon' ? actor?.secondaryWeaponTrait : block.trait === 'spellcast' ? actor?.spellcastTrait : block.trait
-          const traitBonus=number(trait ? actor?.attributes[trait as keyof typeof actor.attributes] : null)
+          const traitBonus = trait
+            ? (effectiveActor?.attributes[trait as keyof CharacterSummary['attributes']]?.effective ?? number(actor?.attributes[trait as keyof CharacterSummary['attributes']]))
+            : 0
           const resolveRollOutcome = (total: number, critical: boolean, hopeOrFear: 'critical' | 'hope' | 'fear') => {
             if (block.difficulty === 'target_defense' && targets.length > 0) {
               const hitTargets = targets.filter(t => critical || total >= effectiveTargetDefense(t))
@@ -374,7 +424,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             undo.push({ name: actor.name, resource: 'hope', delta: improvised.experienceCount })
             experienceHopeSpent = true
           }
-          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,...(advantage === 'normal' ? {} : { advantage_count: advantageCount }),repeat:1,modifier:traitBonus+modifier.value+improvised.experienceBonus,dice:[]}})
+          const totalRollModifier = traitBonus + modifier.value + statusRollBonus + improvised.experienceBonus
+          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,...(advantage === 'normal' ? {} : { advantage_count: advantageCount }),repeat:1,modifier:totalRollModifier,dice:[]}})
           let result: Pick<DiceRollResult, 'total' | 'critical' | 'outcome'>
           if (requestId && options.sync?.waitForEvent) {
             const event = await options.sync.waitForEvent(
@@ -386,7 +437,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const a = roll(12), b = roll(12)
             const bonus = advantage === 'normal' ? 0 : Math.max(...Array.from({ length: advantageCount }, () => roll(6))) * (advantage === 'advantage' ? 1 : -1)
             result = {
-              total: a + b + bonus + traitBonus + modifier.value + improvised.experienceBonus,
+              total: a + b + bonus + totalRollModifier,
               critical: a === b,
               outcome: a === b ? 'critical' : a > b ? 'hope' : 'fear',
             }
@@ -396,6 +447,52 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           step.total = outcome.total
           step.outcome = outcome.outcome
           step.text = text
+          // Strict order: 1. Enjoy modifiers (done above) -> 2. Run on_roll & on_hit triggers -> 3. Tick/clear on_roll statuses.
+          if (statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
+            room.statuses = [...statuses]
+            const rollTriggers = await runStatusTriggers({
+              when: 'on_roll',
+              actorKeys: [actorKey],
+              room,
+              sync: options.sync,
+              mode: options.mode,
+              statusesOverride: statuses,
+              depth: triggerDepth,
+              roll: options.roll,
+            })
+            for (const log of rollTriggers.logs) {
+              trace.push({ blockId: `${block.id}_on_roll`, kind: 'broadcast_log', text: log })
+            }
+            if (outcome.outcome === 'hit' || outcome.outcome === 'critical') {
+              const hitRefs = (outcome.hitTargets ?? targets).map(t => t.actor).filter((ref): ref is ActorRef => Boolean(ref))
+              const hitTriggers = await runStatusTriggers({
+                when: 'on_hit',
+                actorKeys: [actorKey],
+                room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: statuses,
+                targetRefs: hitRefs.length ? hitRefs : undefined,
+                depth: triggerDepth,
+                roll: options.roll,
+              })
+              for (const log of hitTriggers.logs) {
+                trace.push({ blockId: `${block.id}_on_hit`, kind: 'broadcast_log', text: log })
+              }
+            }
+            let tickedAny = false
+            for (let i = statuses.length - 1; i >= 0; i--) {
+              const s = statuses[i]
+              if (s.actorKey !== actorKey || effectiveStatusClearOn(s) !== 'on_roll') continue
+              tickedAny = true
+              const rem = (s.remainingCount ?? 1) - 1
+              if (rem > 0) statuses[i] = { ...s, remainingCount: rem }
+              else statuses.splice(i, 1)
+            }
+            if (tickedAny) {
+              submit({ type: 'status.tickClear', actorKey, clearOn: 'on_roll' })
+            }
+          }
           break
         }
         case 'request_reaction_roll': {
@@ -429,11 +526,13 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           break
         }
         case 'deal_damage': {
+          const effectiveActor = getEffectiveActor()
+          const actorMods = getActorMods()
           const rollDamage = (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }) => {
             if (formula.kind === 'error') throw new Error('INVALID_DICE_FORMULA')
             if (formula.kind === 'flat') return { total: formula.value, detail: '' }
             const stat = formula.dice.some(({ count }) => count > 0) ? effectiveDamageScaleStat(scale) : null
-            const multiplier = stat ? resolveDynamicInt({ kind: 'stat', stat, min: 1 }, actor, 1, 20) : null
+            const multiplier = stat ? resolveDynamicInt({ kind: 'stat', stat, min: 1 }, actor, 1, 20, effectiveActor) : null
             let total = formula.modifier
             for (const { count, sides } of formula.dice) {
               const scaledCount = multiplier ? Math.min(20, count * multiplier.value) : count
@@ -445,12 +544,16 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const weaponDamage = block.useWeapon === 'primary' ? actor?.primaryWeaponDamage : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage : null
           const weapon = weaponDamage ? parseWeaponFormula(weaponDamage) : null
           const base = rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block)
-          const baseTotal = base.total
+          const statusDamageBonus = actorMods.numeric.damageBonus.total
+          const baseTotal = Math.max(0, base.total + statusDamageBonus)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()
           const targetDamages: Array<{ name: string; total: number; hpNote?: string }> = []
           for (const target of allowMissDamage ? targets : lastRoll.hitTargets ?? targets) {
             let total=baseTotal
-            const parts=[`基础 ${block.formula}${base.detail ? `（${base.detail}）` : ''} = ${baseTotal}`]
+            const parts=[`基础 ${block.formula}${base.detail ? `（${base.detail}）` : ''} = ${base.total}`]
+            if (statusDamageBonus !== 0) {
+              parts.push(`状态伤害修正 ${statusDamageBonus >= 0 ? `+${statusDamageBonus}` : statusDamageBonus}`)
+            }
             for (const bonus of block.conditionalBonuses ?? []) {
               if (bonus.condition && !condition(bonus.condition,target)) continue
               if (!bonusRolls.has(bonus.id)) {
@@ -461,19 +564,38 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               parts.push(`${bonus.label ?? bonus.formula}${extra.detail ? `（${extra.detail}）` : ''} +${extra.total}`)
             }
             if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
-            const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}`
+            const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
             if ([...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
-            const severity = damageSeverity(total, target.thresholdMajor, target.thresholdSevere)
+            const thresholds = effectiveTargetThresholds(target)
+            const severity = damageSeverity(total, thresholds.major, thresholds.severe)
             let enemyHpNote = ''
+            let damagedDirectly = false
             if (block.mode === 'direct_hp_marks') {
-              if (room.characters.some(item => item.name === target.name)) applyTrack(target.name,'hp',Math.max(0,total),true)
-              else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage) enemyHpNote = applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true).note ?? ''
+              if (room.characters.some(item => item.name === target.name)) { applyTrack(target.name,'hp',Math.max(0,total),true); damagedDirectly = total > 0 }
+              else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage) { enemyHpNote = applyEnemyTokenTrack(target, 'hp', Math.max(0, total), true).note ?? ''; damagedDirectly = total > 0 }
             }
             else if (options.mode === 'live' && room.automation?.enabled && room.automation.actionEditor && room.automation.autoEnemyDamage && findEnemyToken(target)?.enemyStatus) {
               const marks = total > 0 || severity.severity !== 'minor' ? severity.suggestedHp : 0
-              if (marks) enemyHpNote = applyEnemyTokenTrack(target, 'hp', marks, true).note ?? ''
+              if (marks) { enemyHpNote = applyEnemyTokenTrack(target, 'hp', marks, true).note ?? ''; damagedDirectly = true }
             }
-            else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:target.defense,critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),...severity,...(block.bypassArmor ? { bypassArmor: true } : {})}}) }
+            else if (options.mode === 'live') { const character=room.characters.find(item=>item.name===target.name); const playerId=room.characterBindings?.[target.name]; if (character && playerId) submit({type:'combat.sendDamagePrompt',prompt:{id:crypto.randomUUID(),targetCharacterName:target.name,targetCharacterGeneration:character.generation,targetPlayerId:playerId,attackerName:actorName,hitTotal:lastRoll.total,evasion:effectiveTargetDefense(target),critical:lastRoll.critical,damageTotal:total,damageDetail:parts.join('，'),...severity,...(block.bypassArmor ? { bypassArmor: true } : {})}}) }
+            if (damagedDirectly && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
+              room.statuses = [...statuses]
+              const dmgTriggers = await runStatusTriggers({
+                when: 'on_damage_taken',
+                actorKeys: [key],
+                room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: statuses,
+                targetRefs: [options.actor],
+                depth: triggerDepth,
+                roll: options.roll,
+              })
+              for (const log of dmgTriggers.logs) {
+                trace.push({ blockId: `${block.id}_on_damage_taken`, kind: 'broadcast_log', text: log })
+              }
+            }
             targetDamages.push({ name: target.name, total, hpNote: enemyHpNote })
           }
           const damageLabel = `${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
@@ -493,7 +615,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           break
         }
         case 'modify_resource': {
-          const amount=resolveDynamicInt(block.amount,actor,0,99)
+          const amount=resolveDynamicInt(block.amount,actor,0,99,getEffectiveActor())
           if (amount.value<=0) { step.text=`无需调整资源${amount.detail ? `（${amount.detail}）` : ''}`; break }
           const marked = block.mode === 'mark' || block.mode === 'subtract'
           const enemyNotes: string[] = []
@@ -531,7 +653,37 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const noTrackSuffix = missingTrackCount > 0 ? '（部分敌人未配置生命/压力槽，需主持人手动记录）' : ''
           step.text=`${termZh(ACTION_MODE_ZH, block.mode)}${resourceLabel(block.resource, block.indicatorName)} ${amount.value}${enemySuffix}${noTrackSuffix}${amount.detail ? `（${amount.detail}）` : ''}`; break
         }
-        case 'apply_status': { const stacks=resolveDynamicInt(block.stacks??1,actor,1,99); for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const status: ActorStatus={id:crypto.randomUUID(),actorKey:target.actor?toActorKey(target.actor):`pc:${target.name}`,statusId:block.statusId,label:block.label,polarity:block.polarity,stacks:stacks.value,visibility:block.visibility??'public',expiresOn:block.expiresOn,effects:block.effects}; statuses.push(status); submit({type:'status.apply',status}) } step.text=`施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}`; break }
+        case 'apply_status': {
+          const stacks = resolveDynamicInt(block.stacks ?? 1, actor, 1, 99, getEffectiveActor())
+          const matchedDef = findStatusDef(block.statusId, room.statusDefs)
+          for (const target of block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets) {
+            const targetKey = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
+            const status: ActorStatus = matchedDef
+              ? statusDefToActorStatus(matchedDef, targetKey, { stacks: stacks.value, visibility: block.visibility ?? 'public' })
+              : { id: crypto.randomUUID(), actorKey: targetKey, statusId: block.statusId, label: block.label, polarity: block.polarity, stacks: stacks.value, visibility: block.visibility ?? 'public', expiresOn: block.expiresOn, effects: block.effects }
+            statuses.push(status)
+            submit({ type: 'status.apply', status })
+            if (statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
+              room.statuses = [...statuses]
+              const appliedTriggers = await runStatusTriggers({
+                when: 'on_applied',
+                actorKeys: [targetKey],
+                room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: [status],
+                targetRefs: [options.actor],
+                depth: triggerDepth,
+                roll: options.roll,
+              })
+              for (const log of appliedTriggers.logs) {
+                trace.push({ blockId: `${block.id}_on_applied`, kind: 'broadcast_log', text: log })
+              }
+            }
+          }
+          step.text = `施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}`
+          break
+        }
         case 'remove_status': {
           for(const target of block.target==='self'?[{name:actorName,actor:options.actor}]:targets) { const actorKey=target.actor?toActorKey(target.actor):`pc:${target.name}` as const; submit({type:'status.remove',actorKey,statusId:block.statusId,clearPolarity:block.clearPolarity,stacks:block.stacks}); for(let i=statuses.length-1;i>=0;i--) if(statuses[i].actorKey===actorKey && (block.statusId===undefined||statuses[i].statusId===block.statusId) && (block.clearPolarity===undefined||statuses[i].polarity===block.clearPolarity)) statuses.splice(i,1) }
           const what = block.statusId ? termZh(ACTION_STATUS_ZH, block.statusId) : block.clearPolarity ? `全部${termZh(ACTION_POLARITY_ZH, block.clearPolarity)}` : ''
@@ -585,7 +737,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const direction = block.direction === 'knockback' ? -1 : 1
           moving.sort((a, b) => direction * (centerDistance(a) - centerDistance(b)) || a.id.localeCompare(b.id))
           const tokenHasPreventMovement = (token: MapToken): boolean => {
-            const keys = new Set<string>()
+            if (!statusAutomationEnabled) return false
+            const keys = new Set<`pc:${string}` | `enemy:${string}`>()
             if (token.binding?.kind === 'character') keys.add(`pc:${token.binding.characterName}`)
             else if (token.binding?.kind === 'enemy') keys.add(`enemy:${token.binding.enemyId}`)
             else {
@@ -595,7 +748,10 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const matchedTarget = targets.find(t => t.actor?.tokenId === token.id)
             if (matchedTarget?.actor) keys.add(toActorKey(matchedTarget.actor))
             const pool = matchedTarget?.statuses?.length ? [...statuses, ...matchedTarget.statuses] : statuses
-            return pool.some(s => keys.has(s.actorKey) && s.effects?.some(e => e.kind === 'prevent_movement'))
+            for (const key of keys) {
+              if (resolveActorStatusModifiers(key, pool, true, room.statusDefs).flags.preventMovement) return true
+            }
+            return false
           }
           for(const token of moving) {
             if(token.id === anchor.id) continue

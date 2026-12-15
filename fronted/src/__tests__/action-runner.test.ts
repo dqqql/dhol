@@ -356,6 +356,7 @@ describe('action runner', () => {
   })
   it('blocks move_token for tokens with prevent_movement status in both dry_run and live', async () => {
     const state = room()
+    state.automation = { ...state.automation!, statusAutomationEnabled: true }
     state.map = {
       tokens: [
         { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },

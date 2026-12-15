@@ -22,7 +22,7 @@ function eventForPlayers(event: RoomEvent): RoomEvent {
     const events = event.events.map(eventForPlayers)
     return events.some((item, index) => item !== event.events[index]) ? { ...event, events } : event
   }
-  if ((event.type === 'status.changed' || event.type === 'dice.rolled' || event.type === 'character.resourcesChanged') &&
+  if ((event.type === 'status.changed' || event.type === 'dice.rolled' || event.type === 'character.resourcesChanged' || event.type === 'room.sceneChanged' || event.type === 'map.spotlightChanged') &&
     event.statuses?.some(status => status.visibility === 'gm_only')) {
     return { ...event, statuses: event.statuses.filter(status => status.visibility !== 'gm_only') }
   }

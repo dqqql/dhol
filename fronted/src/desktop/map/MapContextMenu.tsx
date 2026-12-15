@@ -5,11 +5,14 @@ import { actionCostBadge, actionPrimaryRange, RANGE_LABELS } from '../actions/ac
 export type ContextMenuTarget = { tokenId: string; x: number; y: number } & (
   | { kind: 'enemy' }
   | { kind: 'character'; characterName: string }
+  | { kind: 'token'; tokenName: string }
 )
 
-export default function MapContextMenu({ menu, actions, onAttack, onAction, onEdit, onDismiss }: {
+export default function MapContextMenu({ menu, actions, isSpotlighted = false, onToggleSpotlight, onAttack, onAction, onEdit, onDismiss }: {
   menu: ContextMenuTarget & { closing: boolean }
   actions?: ActionScript[]
+  isSpotlighted?: boolean
+  onToggleSpotlight?: () => void
   onAttack: () => void
   onAction: (action: ActionScript) => void
   onEdit?: () => void
@@ -35,7 +38,7 @@ export default function MapContextMenu({ menu, actions, onAttack, onAction, onEd
     >
       {menu.kind === 'enemy' ? (
         <button type="button" onClick={onAttack}>攻击</button>
-      ) : (
+      ) : menu.kind === 'character' ? (
         <>
           <div className="room-map-context-menu__head">{menu.characterName} · 装配区行动</div>
           {equipped.length === 0 ? (
@@ -61,6 +64,13 @@ export default function MapContextMenu({ menu, actions, onAttack, onAction, onEd
             </button>
           )}
         </>
+      ) : (
+        <div className="room-map-context-menu__head">{menu.tokenName}</div>
+      )}
+      {onToggleSpotlight && (
+        <button type="button" className="room-map-context-menu__footer" onClick={onToggleSpotlight}>
+          {isSpotlighted ? '◎ 取消聚焦' : '◎ 聚焦'}
+        </button>
       )}
     </div>
   )

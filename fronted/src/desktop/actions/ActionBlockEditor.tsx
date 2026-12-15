@@ -3,6 +3,7 @@ import {
   ACTION_TRAIT_ZH,
   BUILTIN_STATUS_PRESETS,
   CHARACTER_ATTRIBUTES,
+  clearOnToLegacyExpiry,
   diceFormulaValid,
   effectiveDamageScaleStat,
   MAX_DEPTH,
@@ -16,8 +17,10 @@ import {
   type DynamicInt,
   type DynamicStatRef,
   type MoveRangeBand,
+  type RoomStatusDef,
   type StatusExpiry,
   type StatusPolarity,
+  type StatusTriggerBlock,
 } from '@dhgc/shared/desktop'
 import { parseWeaponFormula } from '../combat/damage-formula'
 import {
@@ -117,6 +120,7 @@ export const BlockListEditor = memo(function BlockListEditor({
   container,
   depth,
   character,
+  statusDefs,
   actionRange,
   draggingBlockId,
   dropIndicator,
@@ -128,6 +132,7 @@ export const BlockListEditor = memo(function BlockListEditor({
   container: BlockContainerTarget
   depth: number
   character: CharacterSummary
+  statusDefs?: readonly RoomStatusDef[]
   actionRange?: ActionRange
   draggingBlockId: string | null
   dropIndicator: DropIndicatorState | null
@@ -239,6 +244,7 @@ export const BlockListEditor = memo(function BlockListEditor({
                   block={block}
                   depth={depth}
                   character={character}
+                  statusDefs={statusDefs}
                   actionRange={actionRange}
                   draggingBlockId={draggingBlockId}
                   dropIndicator={dropIndicator}
@@ -414,6 +420,7 @@ function BlockFields({
   block,
   depth,
   character,
+  statusDefs,
   actionRange,
   draggingBlockId,
   dropIndicator,
@@ -424,6 +431,7 @@ function BlockFields({
   block: ActionBlock
   depth: number
   character: CharacterSummary
+  statusDefs?: readonly RoomStatusDef[]
   actionRange?: ActionRange
   draggingBlockId: string | null
   dropIndicator: DropIndicatorState | null
@@ -733,6 +741,8 @@ function BlockFields({
       )
     case 'apply_status': {
       const isPreset = BUILTIN_STATUS_PRESETS.some(p => p.statusId === block.statusId)
+      const matchedDef = statusDefs?.find(d => d.id === block.statusId)
+      const selectValue = isPreset || matchedDef ? block.statusId : '__custom__'
       return (
         <div className="ae-field-row">
           <label className="ae-field">
@@ -745,22 +755,36 @@ function BlockFields({
           <label className="ae-field">
             <span>预设状态</span>
             <select
-              value={isPreset ? block.statusId : '__custom__'}
+              value={selectValue}
               onChange={e => {
                 const v = e.target.value
                 if (v === '__custom__') {
                   onChange({ ...block, statusId: `custom_${Date.now().toString(36)}`, label: '自定义状态', effects: undefined })
                 } else {
                   const preset = BUILTIN_STATUS_PRESETS.find(p => p.statusId === v)
-                  if (preset) onChange({ ...block, statusId: preset.statusId, label: preset.label, polarity: preset.polarity, effects: preset.effects.map(ef => ({ ...ef })) })
+                  if (preset) {
+                    onChange({ ...block, statusId: preset.statusId, label: preset.label, polarity: preset.polarity, effects: preset.effects.map(ef => ({ ...ef })) })
+                    return
+                  }
+                  const customDef = statusDefs?.find(d => d.id === v)
+                  if (customDef) {
+                    onChange({ ...block, statusId: customDef.id, label: customDef.name, polarity: customDef.polarity, expiresOn: clearOnToLegacyExpiry(customDef.clearOn), effects: undefined })
+                  }
                 }
               }}
             >
-              {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              {statusDefs && statusDefs.length > 0 && (
+                <optgroup label="房间自定义状态">
+                  {statusDefs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="内置标准状态">
+                {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              </optgroup>
               <option value="__custom__">+ 自定义标签</option>
             </select>
           </label>
-          {!isPreset && (
+          {!isPreset && !matchedDef && (
             <>
               <label className="ae-field">
                 <span>标签名</span>
@@ -775,12 +799,14 @@ function BlockFields({
             </>
           )}
           <DynamicIntInput label="层数" value={block.stacks ?? 1} onChange={stacks=>onChange({...block,stacks})} character={character} min={1} max={99} positive />
-          <label className="ae-field">
-            <span>持续至</span>
-            <select value={block.expiresOn} onChange={e => onChange({ ...block, expiresOn: e.target.value as StatusExpiry })}>
-              {EXPIRY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
+          {!matchedDef && (
+            <label className="ae-field">
+              <span>持续至</span>
+              <select value={block.expiresOn} onChange={e => onChange({ ...block, expiresOn: e.target.value as StatusExpiry })}>
+                {EXPIRY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          )}
           <label className="ae-field">
             <span>可见性</span>
             <select value={block.visibility ?? 'public'} onChange={e => onChange({ ...block, visibility: e.target.value as 'public' | 'gm_only' })}>
@@ -811,7 +837,14 @@ function BlockFields({
                 else onChange({ ...block, clearPolarity: undefined, statusId: v })
               }}
             >
-              {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>指定：{p.label}</option>)}
+              {statusDefs && statusDefs.length > 0 && (
+                <optgroup label="房间自定义状态">
+                  {statusDefs.map(d => <option key={d.id} value={d.id}>指定：{d.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="内置标准状态">
+                {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>指定：{p.label}</option>)}
+              </optgroup>
               <option value="pol:debuff">净化全部负面状态</option>
               <option value="pol:buff">驱散全部增益状态</option>
             </select>
@@ -1043,4 +1076,60 @@ function BlockFields({
       </div>
     }
   }
+}
+
+const NOOP_DRAG_HANDLERS: BlockDragHandlers = {
+  onStartExistingDrag: () => undefined,
+  onStartPaletteDrag: () => undefined,
+  onDragOverBlock: () => undefined,
+  onDropOnBlock: () => undefined,
+  onDragOverContainer: () => undefined,
+  onDragLeaveContainer: () => undefined,
+  onDropOnContainer: () => undefined,
+  onEndDrag: () => undefined,
+}
+
+const DUMMY_TRIGGER_CHARACTER: CharacterSummary = {
+  name: '状态宿主',
+  ruleSetId: 'daggerheart',
+  generation: 1,
+  position: 0,
+  resources: { hope: 2, hopeMax: 6, hp: [false, false, false, false, false, false], stress: [false, false, false, false, false, false], armor: [false, false, false] },
+  proficiency: 1,
+  spellcastTrait: 'instinct',
+  level: '1',
+  profession: null,
+  evasion: '10',
+  armorValue: '3',
+  minorThreshold: '7',
+  majorThreshold: '14',
+  attributes: { agility: '0', strength: '0', finesse: '0', instinct: '0', presence: '0', knowledge: '0' },
+  primaryWeaponName: null,
+  primaryWeaponTrait: null,
+  primaryWeaponRange: null,
+  primaryWeaponDamage: null,
+  secondaryWeaponName: null,
+  secondaryWeaponTrait: null,
+  secondaryWeaponRange: null,
+  secondaryWeaponDamage: null,
+}
+
+export function TriggerLeafBlockFields({
+  block,
+  onChange,
+}: {
+  block: StatusTriggerBlock
+  onChange: (next: StatusTriggerBlock) => void
+}) {
+  return (
+    <BlockFields
+      block={block}
+      depth={0}
+      character={DUMMY_TRIGGER_CHARACTER}
+      draggingBlockId={null}
+      dropIndicator={null}
+      dragHandlers={NOOP_DRAG_HANDLERS}
+      onChange={next => onChange(next as StatusTriggerBlock)}
+    />
+  )
 }

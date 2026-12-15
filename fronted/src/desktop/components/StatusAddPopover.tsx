@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { BUILTIN_STATUS_PRESETS, type ActorStatus, type StatusPolarity } from '@dhgc/shared/desktop'
+import { BUILTIN_STATUS_PRESETS, statusDefToActorStatus, type ActorStatus, type RoomStatusDef, type StatusPolarity } from '@dhgc/shared/desktop'
 
 type StatusInput = Pick<ActorStatus, 'statusId' | 'label' | 'polarity' | 'effects'>
 
-export default function StatusAddPopover({ actorKey, onApplyStatus, map = false, disabled = false }: {
+export default function StatusAddPopover({ actorKey, statusDefs = [], onApplyStatus, map = false, disabled = false }: {
   actorKey: ActorStatus['actorKey']
+  statusDefs?: readonly RoomStatusDef[]
   onApplyStatus: (status: Omit<ActorStatus, 'createdAt'>) => void
   map?: boolean
   disabled?: boolean
@@ -15,6 +16,10 @@ export default function StatusAddPopover({ actorKey, onApplyStatus, map = false,
   const prefix = map ? 'room-map-status' : 'character-status'
   const apply = (status: StatusInput) => {
     onApplyStatus({ ...status, id: crypto.randomUUID(), actorKey, stacks: 1, visibility: 'public', expiresOn: 'manual' })
+    setOpen(false)
+  }
+  const applyDef = (def: RoomStatusDef) => {
+    onApplyStatus(statusDefToActorStatus(def, actorKey))
     setOpen(false)
   }
 
@@ -32,6 +37,15 @@ export default function StatusAddPopover({ actorKey, onApplyStatus, map = false,
                 disabled={disabled}
                 onClick={() => apply({ statusId, label, polarity, effects: effects.map(effect => ({ ...effect })) })}
               >{label}</button>
+            ))}
+            {statusDefs.map(def => (
+              <button
+                key={def.id}
+                type="button"
+                className={map ? undefined : `character-status-preset character-status-preset--${def.polarity}`}
+                disabled={disabled}
+                onClick={() => applyDef(def)}
+              >{def.name}</button>
             ))}
           </div>
           <form className={`${prefix}-custom`} onSubmit={event => {

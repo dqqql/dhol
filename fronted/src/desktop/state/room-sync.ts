@@ -36,6 +36,15 @@ function project(room: RoomV2Model, pending: PendingOperation[], actorId: string
       view = { ...view, statuses: [...(view.statuses ?? []).filter(status => status.id !== command.status.id), { ...command.status, createdAt: new Date().toISOString() }] }
     } else if (command.type === 'status.remove') {
       view = { ...view, statuses: (view.statuses ?? []).flatMap(status => status.actorKey !== command.actorKey || command.id !== undefined && status.id !== command.id || command.statusId !== undefined && status.statusId !== command.statusId || command.clearPolarity !== undefined && status.polarity !== command.clearPolarity ? [status] : command.stacks && status.stacks > command.stacks ? [{ ...status, stacks: status.stacks - command.stacks }] : []) }
+    } else if (command.type === 'statusDef.save') {
+      const existing = view.statusDefs ?? []
+      view = { ...view, statusDefs: existing.some(item => item.id === command.def.id) ? existing.map(item => item.id === command.def.id ? command.def : item) : [...existing, command.def] }
+    } else if (command.type === 'statusDef.delete') {
+      view = { ...view, statusDefs: (view.statusDefs ?? []).filter(item => item.id !== command.id) }
+    } else if (command.type === 'room.setScene') {
+      view = { ...view, sceneActive: command.active }
+    } else if (command.type === 'map.setSpotlight') {
+      view = { ...view, spotlightTokenId: command.tokenId }
     } else if ('name' in command && 'generation' in command) {
       if (command.type === 'character.delete') continue
       const character = view.characters.find(item => item.name === command.name && item.generation === command.generation)

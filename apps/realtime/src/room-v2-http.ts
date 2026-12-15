@@ -1,5 +1,5 @@
 import { corsFor } from './http-cors'
-import { normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateActionPackJson, validateActorStatus, validateCharacterDelivery, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomV2Model } from '@dhgc/shared/desktop'
+import { normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateActionPackJson, validateActorStatus, validateCharacterDelivery, validateRoomStatusDefs, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomStatusDef, type RoomV2Model } from '@dhgc/shared/desktop'
 import { roomV2RateLimited } from './character-ingest'
 import { signRoomV2Session } from './room-v2-session'
 import { newRoomOwnerKey, roomOwnerKeyHash } from './room-owner-key'
@@ -69,7 +69,7 @@ async function join(request: Request, env: RoomV2Env): Promise<Response> {
   return sessionResponse(request, env, payload.room, payload.player)
 }
 
-function restoreState(value: unknown): { name: string; fear: number; automation: RoomAutomationSettings; characterBindings: Record<string, string>; statuses: NonNullable<RoomV2Model['statuses']>; characterActions: NonNullable<RoomV2Model['characterActions']>; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks: RoomV2Model['clocks']; map: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }> } {
+function restoreState(value: unknown): { name: string; fear: number; automation: RoomAutomationSettings; characterBindings: Record<string, string>; statuses: NonNullable<RoomV2Model['statuses']>; statusDefs: RoomStatusDef[]; sceneActive: boolean; spotlightTokenId: string | null; characterActions: NonNullable<RoomV2Model['characterActions']>; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks: RoomV2Model['clocks']; map: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }> } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_BACKUP')
   const backup = value as { schemaVersion?: unknown; room?: unknown; characters?: unknown }
   if (backup.schemaVersion !== 2 || !backup.room || typeof backup.room !== 'object' || !Array.isArray(backup.characters)) throw new Error('INVALID_BACKUP')
@@ -99,8 +99,12 @@ function restoreState(value: unknown): { name: string; fear: number; automation:
   if (room.statuses !== undefined && !Array.isArray(room.statuses)) throw new Error('INVALID_BACKUP')
   const statuses = (room.statuses ?? []).map(validateActorStatus)
   if (statuses.length > 200 || new Set(statuses.map(status => status.id)).size !== statuses.length || statuses.some(status => statuses.filter(other => other.actorKey === status.actorKey).length > 24 || status.actorKey.startsWith('pc:') && !characters.some(character => character.sheet.name === status.actorKey.slice(3)))) throw new Error('INVALID_BACKUP')
+  const statusDefs = room.statusDefs === undefined ? [] : validateRoomStatusDefs(room.statusDefs)
+  const map = parseRoomMap(room.map)
+  const sceneActive = typeof room.sceneActive === 'boolean' ? room.sceneActive : false
+  const spotlightTokenId = typeof room.spotlightTokenId === 'string' && map.tokens.some(token => token.id === room.spotlightTokenId) ? room.spotlightTokenId : null
   const characterActions = Object.fromEntries(Object.entries(room.characterActions ?? {}).filter(([name]) => characters.some(item => item.sheet.name === name)).map(([name, actions]) => [name, validateActionPackJson(actions)]))
-  return { name: text(room.name, 60) || 'Restored Room', fear: Math.max(0, Math.min(12, Math.floor(room.fear.value))), automation: normalizeRoomAutomation(room.automation), characterBindings: {}, statuses, characterActions, xCard: { active: room.xCard?.active ?? false, updatedAt: typeof room.xCard?.updatedAt === 'string' ? room.xCard.updatedAt : null }, dice: dice.slice(-50), clocks, map: parseRoomMap(room.map), characters }
+  return { name: text(room.name, 60) || 'Restored Room', fear: Math.max(0, Math.min(12, Math.floor(room.fear.value))), automation: normalizeRoomAutomation(room.automation), characterBindings: {}, statuses, statusDefs, sceneActive, spotlightTokenId, characterActions, xCard: { active: room.xCard?.active ?? false, updatedAt: typeof room.xCard?.updatedAt === 'string' ? room.xCard.updatedAt : null }, dice: dice.slice(-50), clocks, map, characters }
 }
 
 async function restore(request: Request, env: RoomV2Env): Promise<Response> {

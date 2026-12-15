@@ -231,6 +231,7 @@ export default function ActionEditorDialog({
   authorName = '',
   ready,
   onSave,
+  onOpenStatusEditor,
   onClose,
 }: {
   character: CharacterSummary
@@ -239,6 +240,7 @@ export default function ActionEditorDialog({
   authorName?: string
   ready: boolean
   onSave: (actions: ActionScript[]) => Promise<void> | void
+  onOpenStatusEditor?: () => void
   onClose: () => void
 }) {
   const dialogRef = useModalDialog()
@@ -777,6 +779,11 @@ export default function ActionEditorDialog({
       <header className="ae-header">
         <div className="ae-header__title">
           <h2 id="ae-dialog-title">{character.name} · 行动编辑器</h2>
+          {onOpenStatusEditor && (
+            <button type="button" className="ae-btn" onClick={onOpenStatusEditor}>
+              状态编辑器
+            </button>
+          )}
         </div>
         <div className="ae-header__actions">
           {saveMessage && (
@@ -961,6 +968,7 @@ export default function ActionEditorDialog({
                   container={ROOT_CONTAINER_TARGET}
                   depth={0}
                   character={character}
+                  statusDefs={room.statusDefs}
                   actionRange={selectedAction.range}
                   draggingBlockId={dragSource?.kind === 'existing' ? dragSource.blockId : null}
                   dropIndicator={dropIndicator}
