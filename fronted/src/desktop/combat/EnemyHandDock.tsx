@@ -9,6 +9,27 @@ function trackSlots(max: number, marked: number): boolean[] {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
+export function computeCardActionBarPos(
+  cardRect: Pick<DOMRect, 'left' | 'right' | 'top'>,
+  barWidth: number,
+  barHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  gap = 12,
+  margin = 12,
+  topSafe = 72,
+): { side: 'right' | 'left'; left: number; top: number } {
+  const maxTop = Math.max(topSafe, viewportHeight - barHeight - margin)
+  const top = Math.max(topSafe, Math.min(maxTop, Math.round(cardRect.top)))
+  const rightCandidate = Math.round(cardRect.right + gap)
+  if (rightCandidate + barWidth <= viewportWidth - margin) {
+    return { side: 'right', left: rightCandidate, top }
+  }
+  const leftCandidate = Math.max(margin, Math.round(cardRect.left - gap - barWidth))
+  return { side: 'left', left: leftCandidate, top }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export function computePopoverPlacement(
   triggerRect: Pick<DOMRect, 'left' | 'right'>,
   popoverWidth: number,
@@ -57,6 +78,8 @@ export default function EnemyHandDock({
   onMeasureCardRect: (instanceId: string, rect: DOMRect | null) => void
 }) {
   const cardRefs = useRef(new Map<string, HTMLElement>())
+  const actionBarRef = useRef<HTMLDivElement>(null)
+  const [actionBarPos, setActionBarPos] = useState<{ id: string; side: 'right' | 'left'; left: number; top: number } | null>(null)
 
   const measureAnchor = useCallback(() => {
     if (!selectedId) {
@@ -73,6 +96,10 @@ export default function EnemyHandDock({
       x: rect.left + rect.width / 2,
       y: rect.top + 8,
     })
+    const barWidth = actionBarRef.current?.offsetWidth || 224
+    const barHeight = actionBarRef.current?.offsetHeight || 168
+    const placed = computeCardActionBarPos(rect, barWidth, barHeight, window.innerWidth, window.innerHeight)
+    setActionBarPos({ id: selectedId, ...placed })
   }, [selectedId, onSelectedAnchorChange])
 
   useEffect(() => {
@@ -112,6 +139,7 @@ export default function EnemyHandDock({
   }, [defeatingIds, onMeasureCardRect])
 
   const selectedCard = selectedId ? hand.find(item => item.instanceId === selectedId) ?? null : null
+  const activeBarPos = selectedId && actionBarPos?.id === selectedId ? actionBarPos : null
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
 
@@ -129,12 +157,15 @@ export default function EnemyHandDock({
 
   return (
     <div className={`enemy-hand-dock ${collapsed ? 'is-collapsed' : ''}`} aria-label="敌人手牌区">
-      {/* 选中手牌后的右上角方形确认框（避开顶栏） */}
+      {/* 选中手牌后紧贴该卡片右上角的方形确认框（右边界塞不下时自动翻到卡片左上角） */}
       {!collapsed && selectedCard && (
         <div
+          ref={actionBarRef}
           className="enemy-action-bar"
+          data-side={activeBarPos?.side ?? 'right'}
           role="region"
           aria-label="攻击确认栏"
+          style={activeBarPos ? { left: `${activeBarPos.left}px`, top: `${activeBarPos.top}px` } : { visibility: 'hidden' }}
         >
           <div className="enemy-action-bar__info">
             <div className="enemy-action-attacker">

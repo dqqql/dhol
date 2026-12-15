@@ -14,7 +14,8 @@ import {
 import StatusEditorDialog from '../desktop/status/StatusEditorDialog'
 import CharacterSummaryCard from '../desktop/components/character-panel/CharacterSummaryCard'
 import CombatDamageModal from '../desktop/combat/CombatDamageModal'
-import EnemyHandDock, { computePopoverPlacement } from '../desktop/combat/EnemyHandDock'
+import EnemyHandDock, { computeCardActionBarPos, computePopoverPlacement } from '../desktop/combat/EnemyHandDock'
+import { TriggerLeafBlockFields } from '../desktop/actions/ActionBlockEditor'
 import { runActionScript } from '../desktop/actions/action-runner'
 
 function mockDialogMethods() {
@@ -276,10 +277,19 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
       )
     })
     expect(container.querySelector('.enemy-hand-backdrop')).toBeTruthy()
-    // Action confirmation bar is rendered in top-right via CSS without bottom-left inline left offset
+    // Action confirmation bar anchors to the selected card's top-right, flipping to top-left on right-edge collision
     const actionBar = container.querySelector('.enemy-action-bar') as HTMLElement | null
     expect(actionBar).toBeTruthy()
-    expect(actionBar?.style.left).toBe('')
+    expect(computeCardActionBarPos({ left: 300, right: 590, top: 520 }, 224, 168, 1280, 800)).toEqual({
+      side: 'right',
+      left: 602,
+      top: 520,
+    })
+    expect(computeCardActionBarPos({ left: 960, right: 1250, top: 520 }, 224, 168, 1280, 800)).toEqual({
+      side: 'left',
+      left: 724,
+      top: 520,
+    })
 
     const toggleBtn = findButton(container, '收起手牌')
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
@@ -325,6 +335,52 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
     const flipped = computePopoverPlacement({ left: 1120, right: 1260 }, 240, 1280)
     expect(flipped.align).toBe('right')
     expect(flipped.left + 240).toBeLessThanOrEqual(1280 - 12)
+  })
+
+  it('orders modify_resource as 对象 -> 资源 -> 操作 -> 数量 and dynamically switches 2-option modes by resource kind', () => {
+    const onChange = vi.fn()
+    act(() => {
+      root.render(
+        <TriggerLeafBlockFields
+          block={{ kind: 'modify_resource', id: 'mr1', target: 'self', resource: 'hp', mode: 'mark', amount: 1 }}
+          onChange={onChange}
+        />,
+      )
+    })
+
+    const fieldLabels = Array.from(container.querySelectorAll('.ae-field > span')).map(el => el.textContent)
+    expect(fieldLabels.slice(0, 3)).toEqual(['对象', '资源', '操作'])
+
+    const selects = Array.from(container.querySelectorAll('select')) as HTMLSelectElement[]
+    const resourceSelect = selects[1]
+    const modeSelect = selects[2]
+    expect(Array.from(modeSelect.options).map(o => o.textContent)).toEqual(['标记', '恢复'])
+
+    // Switching from slot resource (hp, mark) to point resource (hope) auto-maps mark -> subtract
+    act(() => {
+      resourceSelect.value = 'hope'
+      resourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ resource: 'hope', mode: 'subtract' }))
+
+    // Re-render with point resource (hope, add) -> only 增加 / 减少
+    act(() => {
+      root.render(
+        <TriggerLeafBlockFields
+          block={{ kind: 'modify_resource', id: 'mr1', target: 'self', resource: 'hope', mode: 'add', amount: 1 }}
+          onChange={onChange}
+        />,
+      )
+    })
+    const pointSelects = Array.from(container.querySelectorAll('select')) as HTMLSelectElement[]
+    expect(Array.from(pointSelects[2].options).map(o => o.textContent)).toEqual(['增加', '减少'])
+
+    // Switching back from point resource (hope, add) to slot resource (armor) auto-maps add -> heal
+    act(() => {
+      pointSelects[1].value = 'armor'
+      pointSelects[1].dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ resource: 'armor', mode: 'heal' }))
   })
 })
 

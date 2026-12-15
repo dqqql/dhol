@@ -721,7 +721,11 @@ function BlockFields({
           {(block.conditionalBonuses?.length ?? 0)<4 && <button type="button" className="ae-inline-add__btn" onClick={()=>onChange({...block,conditionalBonuses:[...(block.conditionalBonuses??[]),{id:newId('bonus'),condition:{kind:'has_status',target:'target',statusId:'vulnerable'},formula:'1d8'}]})}>{block.conditionalBonuses?.length?'+ 再添一条条件增伤':'+ 添加条件增伤'}</button>}
         </>
       )
-    case 'modify_resource':
+    case 'modify_resource': {
+      const isSlotResource = block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor'
+      const normalizedMode: typeof block.mode = isSlotResource
+        ? (block.mode === 'add' ? 'heal' : block.mode === 'subtract' ? 'mark' : block.mode)
+        : (block.mode === 'heal' ? 'add' : block.mode === 'mark' ? 'subtract' : block.mode)
       return (
         <div className="ae-field-row">
           <label className="ae-field">
@@ -732,23 +736,45 @@ function BlockFields({
             </select>
           </label>
           <label className="ae-field">
-            <span>操作</span>
-            <select value={block.mode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
-              <option value="heal">恢复 / 清除标记</option>
-              <option value="mark">标记 / 消耗</option>
-              <option value="add">增加</option>
-              <option value="subtract">减少</option>
-            </select>
-          </label>
-          <label className="ae-field">
             <span>资源</span>
-            <select value={block.resource} onChange={e => onChange({ ...block, resource: e.target.value as typeof block.resource, indicatorName: e.target.value === 'indicator' ? (block.indicatorName ?? '指示物') : undefined })}>
+            <select
+              value={block.resource}
+              onChange={e => {
+                const nextResource = e.target.value as typeof block.resource
+                const nextIsSlot = nextResource === 'hp' || nextResource === 'stress' || nextResource === 'armor'
+                const nextMode: typeof block.mode = nextIsSlot
+                  ? (block.mode === 'add' ? 'heal' : block.mode === 'subtract' ? 'mark' : block.mode)
+                  : (block.mode === 'heal' ? 'add' : block.mode === 'mark' ? 'subtract' : block.mode)
+                onChange({
+                  ...block,
+                  resource: nextResource,
+                  mode: nextMode,
+                  indicatorName: nextResource === 'indicator' ? (block.indicatorName ?? '指示物') : undefined,
+                })
+              }}
+            >
               <option value="hp">生命</option>
               <option value="stress">压力</option>
               <option value="armor">护甲</option>
               <option value="hope">希望</option>
               <option value="fear">恐惧</option>
               <option value="indicator">指示物</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>操作</span>
+            <select value={normalizedMode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
+              {isSlotResource ? (
+                <>
+                  <option value="mark">标记</option>
+                  <option value="heal">恢复</option>
+                </>
+              ) : (
+                <>
+                  <option value="add">增加</option>
+                  <option value="subtract">减少</option>
+                </>
+              )}
             </select>
           </label>
           {block.resource === 'indicator' && (
@@ -760,6 +786,7 @@ function BlockFields({
           <DynamicIntInput label="数量" value={block.amount} onChange={amount=>onChange({...block,amount})} character={character} min={1} max={99} positive />
         </div>
       )
+    }
     case 'apply_status': {
       const isPreset = BUILTIN_STATUS_PRESETS.some(p => p.statusId === block.statusId)
       const matchedDef = statusDefs?.find(d => d.id === block.statusId)

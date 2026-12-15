@@ -255,12 +255,8 @@
 .enemy-action-bar {
   pointer-events: auto;
   position: fixed;
-  top: 76px;
-  right: 16px;
-  bottom: auto;
-  left: auto;
   z-index: 800;
-  width: min(240px, calc(100vw - 24px));
+  width: min(224px, calc(100vw - 24px));
   display: grid;
   gap: 10px;
   padding: 12px;
