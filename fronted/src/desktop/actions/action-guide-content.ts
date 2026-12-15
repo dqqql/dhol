@@ -334,7 +334,7 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 
 【伤害与资源】
 4. deal_damage（造成伤害）:
-   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
+   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, dropLowest?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
    （说明：conditionalBonuses 最多 4 条，按每个命中目标分别判定；按熟练度缩放请填写 scaleByStat: "proficiency"）
 5. modify_resource（增减/恢复资源）:
    { kind: "modify_resource", id, target: "self" | "targets", resource: "hp" | "stress" | "armor" | "hope" | "fear" | "indicator", indicatorName?: "仅indicator必填 1~32字", mode: "heal" | "mark" | "add" | "subtract", amount: DynamicInt(1..99) }

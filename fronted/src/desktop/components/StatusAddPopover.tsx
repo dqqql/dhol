@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { BUILTIN_STATUS_PRESETS, statusDefToActorStatus, type ActorStatus, type RoomStatusDef, type StatusPolarity } from '@dhgc/shared/desktop'
+import { computePopoverPlacement } from '../combat/EnemyHandDock'
 
 type StatusInput = Pick<ActorStatus, 'statusId' | 'label' | 'polarity' | 'effects'>
 
@@ -13,7 +14,25 @@ export default function StatusAddPopover({ actorKey, statusDefs = [], onApplySta
   const [open, setOpen] = useState(false)
   const [label, setLabel] = useState('')
   const [polarity, setPolarity] = useState<StatusPolarity>('debuff')
+  const [alignRight, setAlignRight] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const prefix = map ? 'room-map-status' : 'character-status'
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current || !popoverRef.current) return
+    const update = () => {
+      if (!triggerRef.current || !popoverRef.current) return
+      const rect = triggerRef.current.getBoundingClientRect()
+      const width = popoverRef.current.offsetWidth || 240
+      const placement = computePopoverPlacement(rect, width, window.innerWidth, 12)
+      setAlignRight(placement.align === 'right')
+    }
+    update()
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [open])
+
   const apply = (status: StatusInput) => {
     onApplyStatus({ ...status, id: crypto.randomUUID(), actorKey, stacks: 1, visibility: 'public', expiresOn: 'manual' })
     setOpen(false)
@@ -25,9 +44,9 @@ export default function StatusAddPopover({ actorKey, statusDefs = [], onApplySta
 
   return (
     <div className={`${prefix}-add-wrap`}>
-      <button type="button" className={map ? 'room-map-btn-sm' : 'character-status-add-btn'} disabled={disabled} aria-expanded={open} onClick={() => setOpen(value => !value)}>+ 状态</button>
+      <button ref={triggerRef} type="button" className={map ? 'room-map-btn-sm' : 'character-status-add-btn'} disabled={disabled} aria-expanded={open} onClick={() => setOpen(value => !value)}>+ 状态</button>
       {open && (
-        <div className={`${prefix}-popover`} role="group" aria-label={map ? '施加 Token 状态' : '添加角色状态'}>
+        <div ref={popoverRef} className={`${prefix}-popover ${alignRight ? 'is-align-right' : ''}`} role="group" aria-label={map ? '施加 Token 状态' : '添加角色状态'}>
           <div className={`${prefix}-presets`}>
             {BUILTIN_STATUS_PRESETS.map(({ statusId, label, polarity, effects }) => (
               <button

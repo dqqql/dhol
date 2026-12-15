@@ -670,4 +670,38 @@ describe('action runner', () => {
       enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 3 },
     }])
   })
+
+  it('rolls N+1 dice and drops the lowest die for deal_damage dropLowest while leaving flat formulas intact', async () => {
+    const state = room()
+    const rolls = [2, 7, 5]
+    let rollIdx = 0
+    const powerfulScript = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'deal_damage' as const, id: 'dmg_drop', formula: '2d8+3', damageType: 'physical' as const, dropLowest: true }],
+    }
+    const res = await runActionScript({
+      mode: 'dry_run',
+      script: powerfulScript,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      mockTarget: { name: '木桩', defense: 10, thresholdMajor: 5, thresholdSevere: 10 },
+      roll: () => rolls[rollIdx++] ?? 4,
+    })
+    // Rolled 3d8 = [2, 7, 5], dropped min 2 -> 7 + 5 + 3 = 15
+    expect(res.trace[0].total).toBe(15)
+    expect(res.trace[0].text).toContain('掷 3d8[2,7,5] 弃最小 2')
+
+    const flatScript = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'deal_damage' as const, id: 'dmg_flat', formula: '6', damageType: 'magic' as const, dropLowest: true }],
+    }
+    const flatRes = await runActionScript({
+      mode: 'dry_run',
+      script: flatScript,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      mockTarget: { name: '木桩', defense: 10, thresholdMajor: 5, thresholdSevere: 10 },
+    })
+    expect(flatRes.trace[0].total).toBe(6)
+  })
 })

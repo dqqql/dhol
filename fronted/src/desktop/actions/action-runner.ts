@@ -564,29 +564,41 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'deal_damage': {
           const effectiveActor = getEffectiveActor()
           const actorMods = getActorMods()
-          const rollDamage = (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }) => {
+          const rollDamage = (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }, dropLowest = false) => {
             if (formula.kind === 'error') throw new Error('INVALID_DICE_FORMULA')
-            if (formula.kind === 'flat') return { total: formula.value, detail: '' }
+            if (formula.kind === 'flat') return { total: formula.value, detail: '', dropNote: '' }
             const stat = formula.dice.some(({ count }) => count > 0) ? effectiveDamageScaleStat(scale) : null
             const multiplier = stat ? resolveDynamicInt({ kind: 'stat', stat, min: 1 }, actor, 1, 20, effectiveActor) : null
             let total = formula.modifier
+            const dropNotes: string[] = []
             for (const { count, sides } of formula.dice) {
               const scaledCount = multiplier ? Math.min(20, count * multiplier.value) : count
-              for (let i = 0; i < scaledCount; i++) total += roll(sides)
+              if (dropLowest && scaledCount > 0) {
+                const rolled: number[] = []
+                for (let i = 0; i < scaledCount + 1; i++) rolled.push(roll(sides))
+                const minVal = Math.min(...rolled)
+                const minIdx = rolled.indexOf(minVal)
+                for (let i = 0; i < rolled.length; i++) {
+                  if (i !== minIdx) total += rolled[i]
+                }
+                dropNotes.push(`掷 ${scaledCount + 1}d${sides}[${rolled.join(',')}] 弃最小 ${minVal}`)
+              } else {
+                for (let i = 0; i < scaledCount; i++) total += roll(sides)
+              }
               if (lastRoll.critical) total += sides
             }
-            return { total, detail: multiplier?.detail ?? '' }
+            return { total, detail: multiplier?.detail ?? '', dropNote: dropNotes.join('，') }
           }
           const weaponDamage = block.useWeapon === 'primary' ? actor?.primaryWeaponDamage : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage : null
           const weapon = weaponDamage ? parseWeaponFormula(weaponDamage) : null
-          const base = rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block)
+          const base = rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block, Boolean(block.dropLowest))
           const statusDamageBonus = triggerDepth === 0 ? actorMods.numeric.damageBonus.total : 0
           const baseTotal = Math.max(0, base.total + statusDamageBonus)
           const bonusRolls=new Map<string,{ total: number; detail: string }>()
           const targetDamages: Array<{ name: string; total: number; hpNote?: string }> = []
           for (const target of allowMissDamage ? targets : lastRoll.hitTargets ?? targets) {
             let total=baseTotal
-            const parts=[`基础 ${block.formula}${base.detail ? `（${base.detail}）` : ''} = ${base.total}`]
+            const parts=[`基础 ${block.formula}${base.detail ? `（${base.detail}）` : ''}${base.dropNote ? `（${base.dropNote}）` : ''} = ${base.total}`]
             if (statusDamageBonus !== 0) {
               parts.push(`状态伤害修正 ${statusDamageBonus >= 0 ? `+${statusDamageBonus}` : statusDamageBonus}`)
             }
@@ -647,15 +659,16 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           }
           const damageLabel = `${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
           step.total = targetDamages.length === 1 ? targetDamages[0].total : undefined
+          const dropSuffix = base.dropNote ? `（${base.dropNote}）` : ''
           if (targetDamages.length === 0) {
             const noTargetTotal = block.halfDamage ? Math.floor(baseTotal / 2) : baseTotal
-            step.text = `造成 ${noTargetTotal} 点${damageLabel}`
+            step.text = `造成 ${noTargetTotal} 点${damageLabel}${dropSuffix}`
           } else if (targetDamages.length === 1) {
-            step.text = `对 ${targetDamages[0].name} 造成 ${targetDamages[0].total} 点${damageLabel}`
+            step.text = `对 ${targetDamages[0].name} 造成 ${targetDamages[0].total} 点${damageLabel}${dropSuffix}`
           } else if (targetDamages.every(item => item.total === targetDamages[0].total)) {
-            step.text = `对 ${targetDamages.map(item => item.name).join('、')} 各造成 ${targetDamages[0].total} 点${damageLabel}`
+            step.text = `对 ${targetDamages.map(item => item.name).join('、')} 各造成 ${targetDamages[0].total} 点${damageLabel}${dropSuffix}`
           } else {
-            step.text = `对 ${targetDamages.map(item => `${item.name} 造成 ${item.total} 点`).join('、')}${damageLabel}`
+            step.text = `对 ${targetDamages.map(item => `${item.name} 造成 ${item.total} 点`).join('、')}${damageLabel}${dropSuffix}`
           }
           const hpNotes = targetDamages.map(item => item.hpNote).filter(Boolean)
           if (hpNotes.length) step.text += `；自动扣血 ${hpNotes.join('、')}`

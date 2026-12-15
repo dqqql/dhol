@@ -14,7 +14,7 @@ import {
 import StatusEditorDialog from '../desktop/status/StatusEditorDialog'
 import CharacterSummaryCard from '../desktop/components/character-panel/CharacterSummaryCard'
 import CombatDamageModal from '../desktop/combat/CombatDamageModal'
-import EnemyHandDock from '../desktop/combat/EnemyHandDock'
+import EnemyHandDock, { computePopoverPlacement } from '../desktop/combat/EnemyHandDock'
 import { runActionScript } from '../desktop/actions/action-runner'
 
 function mockDialogMethods() {
@@ -276,6 +276,11 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
       )
     })
     expect(container.querySelector('.enemy-hand-backdrop')).toBeTruthy()
+    // Action confirmation bar is rendered in top-right via CSS without bottom-left inline left offset
+    const actionBar = container.querySelector('.enemy-action-bar') as HTMLElement | null
+    expect(actionBar).toBeTruthy()
+    expect(actionBar?.style.left).toBe('')
+
     const toggleBtn = findButton(container, '收起手牌')
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
 
@@ -288,6 +293,38 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
     act(() => { expandBtn.click() })
     expect(container.querySelector('.enemy-hand-tray.is-collapsed')).toBeNull()
     expect(findButton(container, '收起手牌').getAttribute('aria-expanded')).toBe('true')
+
+    // Multi-card (8 cards) backdrop expands and records hand count for horizontal scrolling
+    const eightCards = Array.from({ length: 8 }, (_, idx) => makeCard(`e${idx + 1}`, `敌人${idx + 1}`))
+    act(() => {
+      root.render(
+        <EnemyHandDock
+          hand={eightCards}
+          selectedId="e8"
+          defeatingIds={new Set()}
+          targetCharacter={null}
+          advantage="normal"
+          attacking={false}
+          ready={true}
+          onSelectCard={onSelectCard}
+          onChangeAdvantage={vi.fn()}
+          onUpdateMark={vi.fn()}
+          onRemoveCard={vi.fn()}
+          onConfirmAttack={vi.fn()}
+          onCancel={vi.fn()}
+          onSelectedAnchorChange={vi.fn()}
+          onMeasureCardRect={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('.enemy-hand-fan')?.getAttribute('data-hand-count')).toBe('8')
+    expect(container.querySelectorAll('.enemy-hand-card')).toHaveLength(8)
+
+    // Rightmost card popover collision detection flips to right-aligned (opens leftward)
+    expect(computePopoverPlacement({ left: 100, right: 200 }, 240, 1280)).toEqual({ align: 'left', left: 100 })
+    const flipped = computePopoverPlacement({ left: 1120, right: 1260 }, 240, 1280)
+    expect(flipped.align).toBe('right')
+    expect(flipped.left + 240).toBeLessThanOrEqual(1280 - 12)
   })
 })
 

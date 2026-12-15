@@ -230,4 +230,21 @@ describe('player action contract', () => {
     })
     expect(renderActionSummaryZh(bonusWithRes)[0]).toContain('若房间恐惧不少于 3，额外造成1d6伤害')
   })
+
+  it('validates deal_damage dropLowest option and renders Chinese summary', () => {
+    const powerful = validateActionScript({
+      schemaVersion: 1,
+      id: 'powerful_slash',
+      name: '重击斩',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'deal_damage', id: 'dmg', formula: '2d8+3', damageType: 'physical', dropLowest: true }],
+    })
+    expect(renderActionSummaryZh(powerful)[0]).toContain('额外掷1弃最小')
+    expect(() => validateActionScript({
+      ...powerful,
+      body: [{ kind: 'deal_damage', id: 'dmg', formula: '2d8+3', damageType: 'physical', dropLowest: 'yes' }],
+    })).toThrow()
+  })
 })

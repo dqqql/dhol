@@ -480,6 +480,10 @@
   display: grid;
   gap: 8px;
 }
+.character-status-popover.is-align-right {
+  left: auto;
+  right: 0;
+}
 .character-status-presets {
   display: flex;
   flex-wrap: wrap;
