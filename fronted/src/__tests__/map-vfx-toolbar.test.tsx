@@ -6,7 +6,7 @@ import { normalizeRoomAutomation, type RoomMap } from '@dhgc/shared/desktop'
 import MapPanel from '../desktop/map/MapPanel'
 import type { RoomSync } from '../desktop/state/room-sync'
 
-describe('MapPanel VFX dropdown and erase mode', () => {
+describe('MapPanel numbered tools, 1-4 shortcuts, and unified eraser', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -46,7 +46,7 @@ describe('MapPanel VFX dropdown and erase mode', () => {
     localStorage.clear()
   })
 
-  it('collapses VFX controls into a single dropdown and deletes ground VFX directly in erase mode', async () => {
+  it('renders 1-4 numbered tools without local VFX toggle, erases ground VFX in 3 擦除, and supports 1-4 shortcuts', async () => {
     const submit = vi.fn()
     const onClose = vi.fn()
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
@@ -89,28 +89,24 @@ describe('MapPanel VFX dropdown and erase mode', () => {
     })
 
     const toolbar = container.querySelector('.room-map-tools')!
-    expect(toolbar.textContent).not.toContain('即兴放特效')
-    expect(toolbar.textContent).not.toContain('放置地面特效')
-    expect(toolbar.textContent).not.toContain('清除地面特效')
+    expect(toolbar.textContent).not.toContain('显示地图特效')
     expect(toolbar.textContent).not.toContain('特效显示')
+    expect(container.querySelector('.room-map-vfx-canvas')).toBeTruthy()
 
-    const trigger = container.querySelector<HTMLButtonElement>('.room-map-vfx-trigger')!
-    expect(trigger).toBeTruthy()
-    expect(trigger.textContent).toContain('特效')
+    const primaryTools = Array.from(container.querySelectorAll<HTMLButtonElement>('.room-map-tool-group > .room-map-btn'))
+    expect(primaryTools.map(button => button.textContent)).toEqual(['1选择', '2画笔', '3擦除', '4放置特效'])
 
-    await act(async () => trigger.click())
-    const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('#room-map-vfx-menu [role="menuitem"]'))
-    expect(menuItems.map(item => item.textContent)).toEqual(['放置', '清除'])
-    expect(container.querySelector('#room-map-vfx-menu')?.textContent).toContain('显示地图特效')
-    expect(container.querySelector('.room-map-vfx-menu-note')?.textContent).toBe('仅本地生效')
-
-    await act(async () => menuItems[1].click())
     const board = container.querySelector<SVGSVGElement>('.room-map-board')!
-    expect(board.getAttribute('data-tool')).toBe('vfx_erase')
-    expect(trigger.classList.contains('is-active')).toBe(true)
+    expect(board.getAttribute('data-tool')).toBe('select')
 
-    // Default view is x=5, y=10, zoom=1, VIEW_WIDTH=15, VIEW_HEIGHT=10.
-    // Point (10, 15) maps to clientX = (10-5)/15 * 750 = 250, clientY = (15-10)/10 * 500 = 250.
+    // Keyboard shortcuts 2 -> pen, 3 -> eraser, 1 -> select
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })) })
+    expect(board.getAttribute('data-tool')).toBe('pen')
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true })) })
+    expect(board.getAttribute('data-tool')).toBe('eraser')
+
+    // Hover and click ground VFX in 3 擦除 mode directly deletes it without confirm
     await act(async () => {
       board.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 250, clientY: 250 }))
     })
@@ -121,12 +117,26 @@ describe('MapPanel VFX dropdown and erase mode', () => {
     })
     expect(confirmSpy).not.toHaveBeenCalled()
     expect(submit).toHaveBeenCalledWith({ type: 'map.vfx.delete', id: 'gvfx-1' })
-    expect(board.getAttribute('data-tool')).toBe('vfx_erase')
+    expect(board.getAttribute('data-tool')).toBe('eraser')
 
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })) })
+    expect(board.getAttribute('data-tool')).toBe('select')
+
+    // Shortcut should NOT fire while focus is inside an input element
+    const input = document.createElement('input')
+    container.appendChild(input)
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }))
     })
     expect(board.getAttribute('data-tool')).toBe('select')
+
+    // Pressing 4 without prior selection opens the ground VFX picker directly
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true }))
+      await import('../desktop/vfx/VfxPickerDialog')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(container.querySelector('[role="dialog"][aria-label="选择地面特效"]')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -48,13 +48,13 @@ const imageLabels: Record<typeof MAP_IMAGES[number], string> = {
 }
 
 const TOOLS = [
-  ['select', '选择', '🖱️'],
-  ['pen', '画笔', '✏️'],
-  ['eraser', '橡皮擦', '🧹'],
+  ['select', '选择', '1'],
+  ['pen', '画笔', '2'],
+  ['eraser', '擦除', '3'],
 ] as const
 
 type View = typeof DEFAULT_VIEW
-type Tool = typeof TOOLS[number][0] | 'place' | 'shape' | 'vfx_ground' | 'vfx_erase'
+type Tool = typeof TOOLS[number][0] | 'place' | 'shape' | 'vfx_ground'
 type StrokeStatus = 'drawing' | 'confirmed' | 'pending' | 'failed' | 'erasing'
 type Gesture =
   | { type: 'pan'; pointer: number; from: MapPoint; view: View; button: number; startClient: MapPoint; tokenId: string | null; moved: boolean }
@@ -318,9 +318,6 @@ export default function MapPanel({
   const addMenu = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
-  const vfxMenu = useRef<HTMLDivElement>(null)
-  const vfxButton = useRef<HTMLButtonElement>(null)
-  const [vfxMenuOpen, setVfxMenuOpen] = useState(false)
 
   useEffect(() => {
     try { localStorage.setItem(viewKey, JSON.stringify(view)) } catch { /* Keep the map usable when storage is unavailable. */ }
@@ -334,22 +331,7 @@ export default function MapPanel({
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [addMenuOpen])
-
-  useEffect(() => {
-    if (!vfxMenuOpen) return
-    const closeOutside = (event: PointerEvent) => {
-      if (!vfxMenu.current?.contains(event.target as Node)) setVfxMenuOpen(false)
-    }
-    document.addEventListener('pointerdown', closeOutside)
-    return () => document.removeEventListener('pointerdown', closeOutside)
-  }, [vfxMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
-  const vfxPreferenceKey = `dhol-map-vfx-display-${sync.options.roomId}`
-  const [displayVfx, setDisplayVfx] = useState(() => {
-    try { const saved = localStorage.getItem(vfxPreferenceKey); if (saved !== null) return saved === 'true' } catch { /* storage unavailable */ }
-    return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  })
-  useEffect(() => { try { localStorage.setItem(vfxPreferenceKey, String(displayVfx)) } catch { /* storage unavailable */ } }, [displayVfx, vfxPreferenceKey])
   const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
   const [vfxSelection, setVfxSelection] = useState<VfxSelection | null>(null)
   const [hoverGroundVfxId, setHoverGroundVfxId] = useState<string | null>(null)
@@ -560,7 +542,6 @@ export default function MapPanel({
     setHoverStrokeId(null)
     setHoverGroundVfxId(null)
     setAddMenuOpen(false)
-    setVfxMenuOpen(false)
     setVfxPickerOpen(false)
     setContextMenu(null)
     setAiming(null)
@@ -581,15 +562,31 @@ export default function MapPanel({
 
   useEffect(() => {
     if (minimized) return
+    const isTextEditable = (el: EventTarget | null) =>
+      el instanceof HTMLInputElement
+      || el instanceof HTMLSelectElement
+      || el instanceof HTMLTextAreaElement
+      || (el instanceof HTMLElement && el.isContentEditable)
     const isInput = (el: EventTarget | null) =>
-      el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement
+      isTextEditable(el) || el instanceof HTMLButtonElement
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (vfxPickerOpen) { e.preventDefault(); setVfxPickerOpen(false); return }
-        if (vfxMenuOpen) { e.preventDefault(); setVfxMenuOpen(false); vfxButton.current?.focus(); return }
         if (aiming || actionAiming || contextMenu) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
-        if (tool === 'vfx_erase' || tool === 'vfx_ground') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
+        if (tool === 'vfx_ground' || tool === 'eraser') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
+      }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !vfxPickerOpen && !isTextEditable(e.target) && !dialog.current?.querySelector('dialog[open]')) {
+        if (e.key === '1') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
+        if (e.key === '2') { e.preventDefault(); setTool('pen'); setHoverGroundVfxId(null); return }
+        if (e.key === '3') { e.preventDefault(); setTool('eraser'); return }
+        if (e.key === '4' && automation.mapVfxEnabled) {
+          e.preventDefault()
+          setHoverGroundVfxId(null)
+          if (vfxSelection) setTool('vfx_ground')
+          else setVfxPickerOpen(true)
+          return
+        }
       }
       if (isInput(e.target)) return
 
@@ -614,7 +611,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, vfxMenuOpen, tool])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, automation.mapVfxEnabled, vfxSelection])
 
   useEffect(() => {
     if (minimized) return
@@ -713,8 +710,6 @@ export default function MapPanel({
     if (isPan) {
       gesture.current = { type: 'pan', pointer: event.pointerId, view, from: point, button: event.button, startClient: [event.clientX, event.clientY], tokenId: target.closest('[data-token-id]')?.getAttribute('data-token-id') ?? null, moved: false }
       if (event.button !== 2) setIsPanning(true)
-    } else if (tool === 'vfx_erase') {
-      eraseGroundVfx(point)
     } else if (tool === 'vfx_ground') {
       if (!vfxSelection) return
       const shape = VFX_BY_ID[vfxSelection.fxId].spatial
@@ -724,6 +719,7 @@ export default function MapPanel({
       const id = target.closest('[data-stroke-id]')?.getAttribute('data-stroke-id')
       if (id && sync.mapFailures().has(id)) sync.clearMapFailure(id)
       else if (id) submit({ type: 'map.stroke.delete', id })
+      else eraseGroundVfx(point)
     } else if (tool === 'place') {
       const id = crypto.randomUUID()
       if (
@@ -801,12 +797,14 @@ export default function MapPanel({
       setHoverCell([cellIndex(point[0]), cellIndex(point[1])])
     }
     if (tool === 'eraser') {
-      const strokeNode = (event.target as Element).closest('[data-stroke-id]')
-      setHoverStrokeId(strokeNode?.getAttribute('data-stroke-id') ?? null)
-    }
-    if (tool === 'vfx_erase') {
-      const hit = findGroundVfxAt(map.groundVfx ?? [], point)
-      setHoverGroundVfxId(hit?.id ?? null)
+      const strokeId = (event.target as Element).closest('[data-stroke-id]')?.getAttribute('data-stroke-id') ?? null
+      setHoverStrokeId(strokeId)
+      if (strokeId) {
+        setHoverGroundVfxId(null)
+      } else {
+        const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+        setHoverGroundVfxId(hit?.id ?? null)
+      }
     }
 
     const active = gesture.current
@@ -926,7 +924,7 @@ export default function MapPanel({
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="url(#room-map-grid-major)" />
           <rect width={MAP_SIZE} height={MAP_SIZE} fill="none" stroke="var(--theme-line)" strokeWidth=".1" />
           {!minimized && (map.groundVfx ?? []).map(item => {
-            const isEraseMode = tool === 'vfx_erase'
+            const isEraseMode = tool === 'eraser'
             const isHovered = isEraseMode && hoverGroundVfxId === item.id
             const strokeColor = isHovered ? 'var(--semantic-enemy)' : (item.color ?? VFX_BY_ID[item.fxId].color)
             if (item.geometry.kind === 'point') {
@@ -1157,9 +1155,8 @@ export default function MapPanel({
       onCancel={event => {
         event.preventDefault()
         if (vfxPickerOpen) { setVfxPickerOpen(false); return }
-        if (vfxMenuOpen) { setVfxMenuOpen(false); vfxButton.current?.focus(); return }
         if (aiming || actionAiming || contextMenu) { setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
-        if (tool === 'vfx_erase' || tool === 'vfx_ground') { setTool('select'); setHoverGroundVfxId(null); return }
+        if (tool === 'vfx_ground' || tool === 'eraser') { setTool('select'); setHoverGroundVfxId(null); return }
         void closeMap()
       }}
     >
@@ -1174,8 +1171,8 @@ export default function MapPanel({
                 ? vfxSelection
                   ? `点击或拖动放置「${VFX_BY_ID[vfxSelection.fxId].nameZh}」（Esc 退出）`
                   : '点击地图放置地面特效（Esc 退出）'
-                : tool === 'vfx_erase'
-                  ? '点击地面特效直接清除（Esc 退出）'
+                : tool === 'eraser'
+                  ? '点击笔迹或地面特效直接擦除（Esc 退出）'
                   : '右键移动 左键选中 滚轮缩放'}
           </p>
         </div>
@@ -1212,7 +1209,7 @@ export default function MapPanel({
       <div className="room-map-tools" role="group" aria-label="地图工具">
         <div className="room-map-tools-left">
           <div className="room-map-tool-group">
-            {TOOLS.map(([id, label, icon]) => (
+            {TOOLS.map(([id, label, shortcut]) => (
               <button
                 type="button"
                 key={id}
@@ -1220,82 +1217,28 @@ export default function MapPanel({
                 aria-label={label}
                 aria-pressed={tool === id}
                 onClick={() => { setTool(id); setHoverGroundVfxId(null) }}
-                title={label}
+                title={`${label} (${shortcut})`}
               >
-                <span className="room-map-tool-icon">{icon}</span>
+                <span className="room-map-tool-key" aria-hidden="true">{shortcut}</span>
                 <span>{label}</span>
               </button>
             ))}
-          </div>
-
-          <div
-            className="room-map-vfx"
-            ref={vfxMenu}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && vfxMenuOpen) {
-                event.preventDefault()
-                event.stopPropagation()
-                setVfxMenuOpen(false)
-                vfxButton.current?.focus()
-              }
-            }}
-          >
             <button
-              ref={vfxButton}
               type="button"
-              className={`room-map-btn room-map-vfx-trigger ${tool === 'vfx_ground' || tool === 'vfx_erase' ? 'is-active' : ''}`}
-              aria-expanded={vfxMenuOpen}
-              aria-haspopup="menu"
-              aria-controls="room-map-vfx-menu"
-              aria-label="特效"
+              className={`room-map-btn ${tool === 'vfx_ground' ? 'is-active' : ''}`}
+              aria-label="放置特效"
+              aria-pressed={tool === 'vfx_ground'}
+              disabled={!automation.mapVfxEnabled}
               onClick={() => {
                 setAddMenuOpen(false)
-                setVfxMenuOpen(open => !open)
+                setHoverGroundVfxId(null)
+                setVfxPickerOpen(true)
               }}
-              title={tool === 'vfx_ground' ? '当前：放置地面特效' : tool === 'vfx_erase' ? '当前：清除地面特效' : '地面特效放置与清除'}
+              title={automation.mapVfxEnabled ? '放置特效 (4)' : '当前房间未开启地图特效'}
             >
-              <span>特效</span>
-              <span className="room-map-vfx-caret" aria-hidden="true">▾</span>
+              <span className="room-map-tool-key" aria-hidden="true">4</span>
+              <span>放置特效</span>
             </button>
-            {vfxMenuOpen && (
-              <div id="room-map-vfx-menu" className="room-map-vfx-menu" role="menu" aria-label="地图特效菜单">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`room-map-vfx-menu-item ${tool === 'vfx_ground' ? 'is-active' : ''}`}
-                  disabled={!automation.mapVfxEnabled}
-                  title={!automation.mapVfxEnabled ? '当前房间未开启地图特效' : '选择并放置地面持续特效'}
-                  onClick={() => {
-                    setVfxMenuOpen(false)
-                    setHoverGroundVfxId(null)
-                    setVfxPickerOpen(true)
-                  }}
-                >
-                  <span>放置</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`room-map-vfx-menu-item ${tool === 'vfx_erase' ? 'is-active' : ''}`}
-                  disabled={!automation.mapVfxEnabled}
-                  title={!automation.mapVfxEnabled ? '当前房间未开启地图特效' : '点击地图上的地面特效直接清除'}
-                  onClick={() => {
-                    setVfxMenuOpen(false)
-                    setTool('vfx_erase')
-                  }}
-                >
-                  <span>清除</span>
-                </button>
-                <div className="room-map-vfx-menu-divider" role="separator" />
-                <div className="room-map-vfx-menu-local">
-                  <label className="room-map-vfx-menu-toggle">
-                    <input type="checkbox" checked={displayVfx} onChange={event => setDisplayVfx(event.target.checked)} />
-                    <span>显示地图特效</span>
-                  </label>
-                  <span className="room-map-vfx-menu-note">仅本地生效</span>
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="room-map-divider" />
@@ -1371,7 +1314,7 @@ export default function MapPanel({
 
         <MapOverlayEditor
           overlay={projected.overlay}
-          onOpen={() => { setAddMenuOpen(false); setVfxMenuOpen(false) }}
+          onOpen={() => setAddMenuOpen(false)}
           onApply={image => submit({ type: 'map.overlay.set', image })}
         />
 
@@ -1390,7 +1333,7 @@ export default function MapPanel({
             className={`room-map-btn ${tool === 'place' ? 'is-active' : ''}`}
             aria-expanded={addMenuOpen}
             aria-controls="room-map-add-menu"
-            onClick={() => { setVfxMenuOpen(false); setAddMenuOpen(open => !open) }}
+            onClick={() => setAddMenuOpen(open => !open)}
             title="选择图案后在地图上放置新 Token"
           >
             <span>➕ 新增 Token</span>
@@ -1435,7 +1378,7 @@ export default function MapPanel({
       <div className="room-map-board-container">
         <div className="room-map-vfx-stage">
           {mapBoard}
-          {displayVfx && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} />}
+          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} />}
         </div>
       </div>
 
