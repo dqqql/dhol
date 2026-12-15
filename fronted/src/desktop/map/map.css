@@ -303,7 +303,7 @@
   width: min(100%, 620px, 64dvh);
   margin: 0 auto;
   border: 1px solid var(--border);
-  background: var(--surface-map);
+  background: var(--theme-mapBg, var(--surface-map));
   overflow: hidden;
 }
 .room-map-overlay-preview.is-editable { cursor: grab; touch-action: none; }
@@ -448,7 +448,7 @@
   aspect-ratio: 3 / 2;
   touch-action: none;
   user-select: none;
-  background: var(--surface-map);
+  background: var(--theme-mapBg, var(--surface-map));
   border: 2px solid var(--border);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
 }

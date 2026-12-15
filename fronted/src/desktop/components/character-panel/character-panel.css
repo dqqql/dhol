@@ -18,8 +18,9 @@
   position: relative;
   margin-top: 19px;
   min-width: 0;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--theme-sidebarBorder, var(--border));
+  background: var(--theme-sidebarCard, var(--surface));
+  color: var(--theme-sidebarText, var(--ink));
   display: flex;
   flex-direction: column;
 }
@@ -29,7 +30,7 @@
   justify-content: space-between;
   align-items: center;
   padding: 24px 16px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--theme-sidebarBorder, var(--border));
 }
 
 .character-card__actions { display: flex; flex: none; gap: 5px; }
@@ -97,10 +98,10 @@
 /* 资源调控区 */
 .character-card__resources {
   padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--theme-sidebarBorder, var(--border));
   display: grid;
   gap: 10px;
-  background: var(--surface-warm);
+  background: var(--theme-sidebarCard, var(--surface-warm));
 }
 
 /* 希望控制 */
@@ -241,14 +242,14 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   margin: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--theme-sidebarBorder, var(--border));
 }
 
 .character-card__combat div {
   padding: 8px 6px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--theme-sidebarBorder, var(--border));
   text-align: center;
-  background: var(--surface);
+  background: var(--theme-sidebarCard, var(--surface));
 }
 
 .character-card__combat div:last-child {
@@ -273,14 +274,14 @@
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   margin: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--theme-sidebarBorder, var(--border));
 }
 
 .character-card__attributes .attr-cell {
   padding: 0;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--theme-sidebarBorder, var(--border));
   text-align: center;
-  background: var(--surface);
+  background: var(--theme-sidebarCard, var(--surface));
 }
 
 .character-card__attributes .attr-cell:last-child {
@@ -303,6 +304,8 @@
   align-items: center;
   padding: 8px 2px;
   border: 0;
+  background: transparent;
+  color: inherit;
   font-weight: 700;
 }
 
@@ -324,11 +327,11 @@
 /* 武器 */
 .character-card__weapons {
   padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--theme-sidebarBorder, var(--border));
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: var(--surface-card-soft);
+  background: var(--theme-sidebarCard, var(--surface-card-soft));
 }
 
 .weapon-info {
@@ -340,7 +343,7 @@
 }
 
 .weapon-info strong {
-  color: var(--ink);
+  color: inherit;
   font-weight: 800;
 }
 
@@ -369,7 +372,7 @@
   padding: 10px 14px;
   display: flex;
   gap: 8px;
-  background: var(--surface);
+  background: var(--theme-sidebarCard, var(--surface));
 }
 
 .btn-detail {
@@ -423,8 +426,8 @@
   align-items: center;
   gap: 6px;
   padding: 7px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--theme-sidebarBorder, var(--border));
+  background: var(--theme-panel, var(--surface-subtle));
 }
 .character-status-tag {
   display: inline-flex;

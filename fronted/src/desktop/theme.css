@@ -250,7 +250,7 @@ html, body { background-color: var(--theme-page); color: var(--theme-text); }
 .character-card { background-color: var(--theme-sidebarCard); color: var(--theme-sidebarText); border-color: var(--theme-sidebarBorder); }
 .character-card__identity, .character-card__weapons, .character-card__resources, .character-card__combat, .character-card__attributes { border-color: var(--theme-sidebarBorder); }
 .room-map-board { background-color: var(--theme-mapBg); }
-.dice-box, .history-card { background-color: var(--theme-diceBg); }
+.dice-box, .history-card, .dice-tab-btn.active { background-color: var(--theme-diceBg); }
 .history-item { background-color: var(--theme-diceCard); }
 .dice-box, .history-card { border-color: var(--theme-diceAccent); }
 .duality-card--hope { background: var(--hope-subtle); border-color: var(--semantic-hope); }
@@ -262,7 +262,8 @@ html, body { background-color: var(--theme-page); color: var(--theme-text); }
 .room-map-avatar-upload { background: var(--surface-muted); border-color: var(--border-subtle); }
 .room-map-avatar-empty { color: var(--ink-secondary); }
 .btn-combat-entry { color: var(--combat-on-strong, #FFFFFF); }
-.button--primary { background: var(--theme-buttonBg) !important; color: var(--theme-buttonText) !important; }
+.button--primary, .btn-roll-main, .btn-detail { background: var(--theme-buttonBg) !important; color: var(--theme-buttonText) !important; }
+.button--primary:hover:not(:disabled), .btn-roll-main:hover:not(:disabled), .btn-detail:hover:not(:disabled) { background: var(--blue) !important; border-color: var(--blue) !important; color: var(--on-color, #FFFFFF) !important; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: var(--theme-accent); }
 dialog, .modal-box, .ae-json-overlay > *, .room-members-popover { color: var(--theme-dialogText); }
 

@@ -110,6 +110,49 @@ describe('local theme settings', () => {
       expect(document.documentElement.dataset.theme).toBe(id)
     }
   })
+
+  it('writes and clears CSS custom properties for every editable color slot including sidebarCard', () => {
+    const custom = Object.fromEntries(
+      customFields.map((field, index) => [field.key, `#${((0x112233 + index * 0x070503) & 0xffffff).toString(16).padStart(6, '0').toUpperCase()}`]),
+    ) as Record<typeof customFields[number]['key'], string>
+
+    applyTheme({ preset: 'parchment', custom })
+
+    for (const field of customFields) {
+      expect(
+        document.documentElement.style.getPropertyValue(`--theme-${field.key}`),
+        `--theme-${field.key}`,
+      ).toBe(custom[field.key])
+    }
+
+    // Derived variables for key theme bindings
+    expect(document.documentElement.style.getPropertyValue('--theme-page')).toBe(custom.pageBg)
+    expect(document.documentElement.style.getPropertyValue('--bg')).toBe(custom.pageBg)
+    expect(document.documentElement.style.getPropertyValue('--theme-panel')).toBe(custom.panelBg)
+    expect(document.documentElement.style.getPropertyValue('--ink')).toBe(custom.text)
+    expect(document.documentElement.style.getPropertyValue('--border')).toBe(custom.line)
+    expect(document.documentElement.style.getPropertyValue('--blue')).toBe(custom.accent)
+    expect(document.documentElement.style.getPropertyValue('--semantic-hope')).toBe(custom.hope)
+    expect(document.documentElement.style.getPropertyValue('--semantic-fear')).toBe(custom.fear)
+    expect(document.documentElement.style.getPropertyValue('--red')).toBe(custom.fear)
+    expect(document.documentElement.style.getPropertyValue('--theme-topbarDivider')).toBe(custom.topbarBorder)
+    expect(document.documentElement.style.getPropertyValue('--theme-sidebarCard')).toBe(custom.sidebarCard)
+    expect(document.documentElement.style.getPropertyValue('--theme-sidebarBorder')).toBe(custom.sidebarBorder)
+    expect(document.documentElement.style.getPropertyValue('--theme-sidebarText')).toBe(custom.sidebarText)
+    expect(document.documentElement.style.getPropertyValue('--theme-mapBg')).toBe(custom.mapBg)
+    expect(document.documentElement.style.getPropertyValue('--theme-buttonBg')).toBe(custom.buttonBg)
+
+    // Resetting clears all custom properties
+    applyTheme({ preset: 'parchment', custom: {} })
+    for (const field of customFields) {
+      expect(document.documentElement.style.getPropertyValue(`--theme-${field.key}`)).toBe('')
+    }
+    expect(document.documentElement.style.getPropertyValue('--theme-page')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--theme-panel')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--border')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--semantic-hope')).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--semantic-fear')).toBe('')
+  })
 })
 
 describe('WYSIWYG visual theme editor', () => {
