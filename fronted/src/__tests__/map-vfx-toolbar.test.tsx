@@ -102,6 +102,7 @@ describe('MapPanel VFX dropdown and erase mode', () => {
     const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('#room-map-vfx-menu [role="menuitem"]'))
     expect(menuItems.map(item => item.textContent)).toEqual(['放置', '清除'])
     expect(container.querySelector('#room-map-vfx-menu')?.textContent).toContain('显示地图特效')
+    expect(container.querySelector('.room-map-vfx-menu-note')?.textContent).toBe('仅本地生效')
 
     await act(async () => menuItems[1].click())
     const board = container.querySelector<SVGSVGElement>('.room-map-board')!

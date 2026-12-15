@@ -524,11 +524,20 @@
   background: var(--border-subtle);
 }
 
+.room-map-vfx-menu-local {
+  display: grid;
+  gap: 2px;
+  padding: 7px 12px;
+}
+
+.room-map-vfx-menu-local:hover {
+  background: var(--surface-subtle);
+}
+
 .room-map-vfx-menu-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
   font-size: 12px;
   font-weight: 700;
   color: var(--ink);
@@ -537,8 +546,12 @@
   user-select: none;
 }
 
-.room-map-vfx-menu-toggle:hover {
-  background: var(--surface-subtle);
+.room-map-vfx-menu-note {
+  padding-left: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  line-height: 1.2;
 }
 
 .room-map-board[data-tool="vfx_ground"] { cursor: crosshair; }

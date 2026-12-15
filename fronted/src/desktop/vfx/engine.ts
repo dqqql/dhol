@@ -81,6 +81,7 @@ type DrawArgs = { [key: string]: any }
         active = [];
         if (rafId !== null) cancelAnimationFrame(rafId);
         rafId = null; scheduled = false; hold = shake = 0;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, api.width, api.height);
         api.onFrame?.({ count: 0, fps: 0, offset: 0 });
       }
@@ -209,6 +210,7 @@ type DrawArgs = { [key: string]: any }
           if (item.exitAt !== undefined) return item.time - item.exitAt < EXIT;
           return preset.persistent || preset.tracks.some(([, start, d]) => item.time < start + (d ?? 0));
         });
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
         if (flash === true) {
           ctx.fillStyle = W;

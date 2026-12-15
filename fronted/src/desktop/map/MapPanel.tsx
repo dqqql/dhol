@@ -1287,10 +1287,13 @@ export default function MapPanel({
                   <span>清除</span>
                 </button>
                 <div className="room-map-vfx-menu-divider" role="separator" />
-                <label className="room-map-vfx-menu-toggle">
-                  <input type="checkbox" checked={displayVfx} onChange={event => setDisplayVfx(event.target.checked)} />
-                  <span>显示地图特效</span>
-                </label>
+                <div className="room-map-vfx-menu-local">
+                  <label className="room-map-vfx-menu-toggle">
+                    <input type="checkbox" checked={displayVfx} onChange={event => setDisplayVfx(event.target.checked)} />
+                    <span>显示地图特效</span>
+                  </label>
+                  <span className="room-map-vfx-menu-note">仅本地生效</span>
+                </div>
               </div>
             )}
           </div>
