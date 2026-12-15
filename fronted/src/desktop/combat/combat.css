@@ -386,7 +386,7 @@
   display: flex;
   justify-content: safe center;
   align-items: flex-end;
-  padding: 24px 20px 0;
+  padding: 28px 24px 8px;
   box-sizing: border-box;
 }
 
@@ -937,7 +937,7 @@
   min-width: min(340px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: hidden;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   display: flex;
@@ -949,6 +949,16 @@
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   box-sizing: border-box;
+}
+.enemy-hand-backdrop::-webkit-scrollbar {
+  height: 6px;
+}
+.enemy-hand-backdrop::-webkit-scrollbar-track {
+  background: transparent;
+}
+.enemy-hand-backdrop::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink-secondary) 45%, transparent);
+  border-radius: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .enemy-hand-tray {
