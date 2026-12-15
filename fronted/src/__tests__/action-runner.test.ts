@@ -129,6 +129,7 @@ describe('action runner', () => {
   })
   it('formats deal_damage trace concisely for zero, single, equal-multi, and unequal-multi targets while filtering room summary', async () => {
     const state = room()
+    state.automation = { ...state.automation!, statusAutomationEnabled: true }
     state.characters.push({ ...structuredClone(character), name: 'Other' })
     state.statuses = [{ id: 'v', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', effects: [{ kind: 'resistance_magic' }] }]
     const script = { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'deal_damage' as const, id: 'damage', formula: '1d8', damageType: 'magic' as const, conditionalBonuses: [{ id: 'extra', formula: '1d8', condition: { kind: 'has_status' as const, target: 'target' as const, statusId: 'vulnerable' }, label: '脆弱增伤' }] }] }
@@ -356,6 +357,7 @@ describe('action runner', () => {
   })
   it('blocks move_token for tokens with prevent_movement status in both dry_run and live', async () => {
     const state = room()
+    state.automation = { ...state.automation!, statusAutomationEnabled: true }
     state.map = {
       tokens: [
         { id: 'self', image: 'warrior', name: 'Hero', labelColor: '#004BD6', x: 3, y: 3, binding: { kind: 'character', characterName: 'Hero' } },
@@ -666,6 +668,140 @@ describe('action runner', () => {
       tokenId: 'tok-enemy-1',
       enemyId: 'e-1',
       enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 2, stressMax: 3 },
+    }])
+  })
+
+  it('rolls N+1 dice and drops the lowest die for deal_damage dropLowest while leaving flat formulas intact', async () => {
+    const state = room()
+    const rolls = [2, 7, 5]
+    let rollIdx = 0
+    const powerfulScript = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'deal_damage' as const, id: 'dmg_drop', formula: '2d8+3', damageType: 'physical' as const, dropLowest: true }],
+    }
+    const res = await runActionScript({
+      mode: 'dry_run',
+      script: powerfulScript,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      mockTarget: { name: '木桩', defense: 10, thresholdMajor: 5, thresholdSevere: 10 },
+      roll: () => rolls[rollIdx++] ?? 4,
+    })
+    // Rolled 3d8 = [2, 7, 5], dropped min 2 -> 7 + 5 + 3 = 15
+    expect(res.trace[0].total).toBe(15)
+    expect(res.trace[0].text).toContain('掷 3d8[2,7,5] 弃最小 2')
+
+    const flatScript = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'deal_damage' as const, id: 'dmg_flat', formula: '6', damageType: 'magic' as const, dropLowest: true }],
+    }
+    const flatRes = await runActionScript({
+      mode: 'dry_run',
+      script: flatScript,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      mockTarget: { name: '木桩', defense: 10, thresholdMajor: 5, thresholdSevere: 10 },
+    })
+    expect(flatRes.trace[0].total).toBe(6)
+  })
+
+  it('writes actor sourceTokenId when apply_status creates a status', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'tok-hero', name: 'Hero', x: 2, y: 2, image: '', labelColor: '#2563eb', binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'tok-enemy-1', name: '哥布林', x: 5, y: 2, image: '', labelColor: '#dc2626', binding: { kind: 'enemy', enemyId: 'e-1', enemyName: '哥布林' } },
+      ],
+      strokes: [],
+    }
+    state.statusDefs = [{
+      id: 'duel_mark',
+      name: '决斗印记',
+      polarity: 'debuff',
+      clearOn: 'scene_end',
+      clearCount: 1,
+      modifiers: [],
+      triggers: [],
+      vfx: { fxId: 'duel' },
+    }]
+    const submitted: Array<Record<string, unknown>> = []
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{
+        kind: 'apply_status' as const,
+        id: 'st_duel',
+        target: 'targets' as const,
+        statusId: 'duel_mark',
+        label: '决斗印记',
+        polarity: 'debuff' as const,
+        expiresOn: 'end_of_scene' as const,
+      }],
+    }
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: { submit(command) { submitted.push(command as Record<string, unknown>); return 'req-duel' } },
+    })
+    const allInnerCommands = submitted.flatMap(cmd =>
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands)
+        ? (cmd.commands as Array<Record<string, unknown>>)
+        : [cmd],
+    )
+    const applyCmd = allInnerCommands.find(c => c.type === 'status.apply') as { status?: { sourceTokenId?: string; statusId?: string } } | undefined
+    expect(applyCmd?.status?.statusId).toBe('duel_mark')
+    expect(applyCmd?.status?.sourceTokenId).toBe('tok-hero')
+  })
+
+  it('creates persistent token_line map.vfx.create for ray/duel/tether and keeps one-shot line VFX transient', async () => {
+    const state = room()
+    state.automation = { ...state.automation!, mapVfxEnabled: true }
+    state.map = {
+      tokens: [
+        { id: 'tok-hero', name: 'Hero', x: 2, y: 2, image: '', labelColor: '#2563eb', binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'tok-enemy-1', name: '哥布林', x: 6, y: 2, image: '', labelColor: '#dc2626', binding: { kind: 'enemy', enemyId: 'e-1', enemyName: '哥布林' } },
+      ],
+      strokes: [],
+    }
+    const submitted: Array<Record<string, unknown>> = []
+    const played: Array<{ fxId: string; anchors: Record<string, unknown> }> = []
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [
+        { kind: 'play_vfx' as const, id: 'fx-tether', fxId: 'tether' as const, anchor: 'line' as const, color: '#D9A400', scale: 1.2 },
+        { kind: 'play_vfx' as const, id: 'fx-arrow', fxId: 'arrow' as const, anchor: 'line' as const },
+      ],
+    }
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: {
+        submit(command) { submitted.push(command as Record<string, unknown>); return 'req-vfx' },
+        playVfx(payload) { played.push({ fxId: payload.fxId, anchors: payload.anchors as Record<string, unknown> }); return true },
+      },
+    })
+    const allCmds = submitted.flatMap(cmd =>
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? (cmd.commands as Array<Record<string, unknown>>) : [cmd],
+    )
+    const createVfx = allCmds.find(cmd => cmd.type === 'map.vfx.create') as { vfx?: Record<string, unknown> } | undefined
+    expect(createVfx?.vfx).toMatchObject({
+      fxId: 'tether',
+      geometry: { kind: 'token_line', fromTokenId: 'tok-hero', toTokenId: 'tok-enemy-1' },
+      color: '#D9A400',
+      scale: 1.2,
+    })
+    expect(played).toEqual([{
+      fxId: 'arrow',
+      anchors: {
+        self: { kind: 'token', tokenId: 'tok-hero' },
+        start: { kind: 'token', tokenId: 'tok-hero' },
+        end: { kind: 'token', tokenId: 'tok-enemy-1' },
+      },
     }])
   })
 })

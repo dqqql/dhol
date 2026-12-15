@@ -3,6 +3,7 @@ import {
   ACTION_TRAIT_ZH,
   BUILTIN_STATUS_PRESETS,
   CHARACTER_ATTRIBUTES,
+  clearOnToLegacyExpiry,
   diceFormulaValid,
   effectiveDamageScaleStat,
   MAX_DEPTH,
@@ -16,8 +17,10 @@ import {
   type DynamicInt,
   type DynamicStatRef,
   type MoveRangeBand,
+  type RoomStatusDef,
   type StatusExpiry,
   type StatusPolarity,
+  type StatusTriggerBlock,
 } from '@dhgc/shared/desktop'
 import { parseWeaponFormula } from '../combat/damage-formula'
 import {
@@ -117,6 +120,7 @@ export const BlockListEditor = memo(function BlockListEditor({
   container,
   depth,
   character,
+  statusDefs,
   actionRange,
   draggingBlockId,
   dropIndicator,
@@ -128,6 +132,7 @@ export const BlockListEditor = memo(function BlockListEditor({
   container: BlockContainerTarget
   depth: number
   character: CharacterSummary
+  statusDefs?: readonly RoomStatusDef[]
   actionRange?: ActionRange
   draggingBlockId: string | null
   dropIndicator: DropIndicatorState | null
@@ -239,6 +244,7 @@ export const BlockListEditor = memo(function BlockListEditor({
                   block={block}
                   depth={depth}
                   character={character}
+                  statusDefs={statusDefs}
                   actionRange={actionRange}
                   draggingBlockId={draggingBlockId}
                   dropIndicator={dropIndicator}
@@ -289,9 +295,11 @@ export const BlockListEditor = memo(function BlockListEditor({
 
 function ConditionEditor({
   condition,
+  statusDefs,
   onChange,
 }: {
   condition: ActionCondition
+  statusDefs?: readonly RoomStatusDef[]
   onChange: (next: ActionCondition) => void
 }) {
   return (
@@ -336,9 +344,24 @@ function ConditionEditor({
           </label>
           <label className="ae-field">
             <span>状态</span>
-            <select value={['vulnerable','restrained','hidden'].includes(condition.statusId)?condition.statusId:'custom'} onChange={e=>onChange({...condition,statusId:e.target.value==='custom'?'custom_status':e.target.value})}><option value="vulnerable">脆弱</option><option value="restrained">束缚</option><option value="hidden">隐匿</option><option value="custom">自定义状态</option></select>
+            <select
+              value={BUILTIN_STATUS_PRESETS.some(p => p.statusId === condition.statusId) || statusDefs?.some(d => d.id === condition.statusId) ? condition.statusId : 'custom'}
+              onChange={e => onChange({ ...condition, statusId: e.target.value === 'custom' ? 'custom_status' : e.target.value })}
+            >
+              {statusDefs && statusDefs.length > 0 && (
+                <optgroup label="房间自定义状态">
+                  {statusDefs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="内置标准状态">
+                {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              </optgroup>
+              <option value="custom">自定义状态</option>
+            </select>
           </label>
-          {!['vulnerable','restrained','hidden'].includes(condition.statusId) && <label className="ae-field"><span>自定义状态</span><input value={condition.statusId} maxLength={64} onChange={e=>onChange({...condition,statusId:e.target.value})} /></label>}
+          {!BUILTIN_STATUS_PRESETS.some(p => p.statusId === condition.statusId) && !statusDefs?.some(d => d.id === condition.statusId) && (
+            <label className="ae-field"><span>自定义状态</span><input value={condition.statusId} maxLength={64} onChange={e=>onChange({...condition,statusId:e.target.value})} /></label>
+          )}
           <label className="ae-check">
             <input type="checkbox" checked={Boolean(condition.negated)} onChange={e => onChange({ ...condition, negated: e.target.checked })} />
             <span>取反(不具有)</span>
@@ -414,6 +437,7 @@ function BlockFields({
   block,
   depth,
   character,
+  statusDefs,
   actionRange,
   draggingBlockId,
   dropIndicator,
@@ -424,6 +448,7 @@ function BlockFields({
   block: ActionBlock
   depth: number
   character: CharacterSummary
+  statusDefs?: readonly RoomStatusDef[]
   actionRange?: ActionRange
   draggingBlockId: string | null
   dropIndicator: DropIndicatorState | null
@@ -670,6 +695,10 @@ function BlockFields({
               <input type="checkbox" checked={Boolean(block.halfDamage)} onChange={e => onChange({ ...block, halfDamage: e.target.checked })} />
               <span>半伤</span>
             </label>
+            <label className="ae-check" title="多掷 1 枚伤害骰并去掉最小的一枚，例如 2d8 改为掷 3d8 去最小">
+              <input type="checkbox" checked={Boolean(block.dropLowest)} onChange={e => onChange({ ...block, dropLowest: e.target.checked || undefined })} />
+              <span>额外掷1弃最小</span>
+            </label>
           </div>
           {(block.conditionalBonuses?.length ?? 0) > 0 && <div className="ae-bonus-list">
             <strong>条件增伤（按每个目标单独判定）</strong>
@@ -692,7 +721,11 @@ function BlockFields({
           {(block.conditionalBonuses?.length ?? 0)<4 && <button type="button" className="ae-inline-add__btn" onClick={()=>onChange({...block,conditionalBonuses:[...(block.conditionalBonuses??[]),{id:newId('bonus'),condition:{kind:'has_status',target:'target',statusId:'vulnerable'},formula:'1d8'}]})}>{block.conditionalBonuses?.length?'+ 再添一条条件增伤':'+ 添加条件增伤'}</button>}
         </>
       )
-    case 'modify_resource':
+    case 'modify_resource': {
+      const isSlotResource = block.resource === 'hp' || block.resource === 'stress' || block.resource === 'armor'
+      const normalizedMode: typeof block.mode = isSlotResource
+        ? (block.mode === 'add' ? 'heal' : block.mode === 'subtract' ? 'mark' : block.mode)
+        : (block.mode === 'heal' ? 'add' : block.mode === 'mark' ? 'subtract' : block.mode)
       return (
         <div className="ae-field-row">
           <label className="ae-field">
@@ -703,23 +736,45 @@ function BlockFields({
             </select>
           </label>
           <label className="ae-field">
-            <span>操作</span>
-            <select value={block.mode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
-              <option value="heal">恢复 / 清除标记</option>
-              <option value="mark">标记 / 消耗</option>
-              <option value="add">增加</option>
-              <option value="subtract">减少</option>
-            </select>
-          </label>
-          <label className="ae-field">
             <span>资源</span>
-            <select value={block.resource} onChange={e => onChange({ ...block, resource: e.target.value as typeof block.resource, indicatorName: e.target.value === 'indicator' ? (block.indicatorName ?? '指示物') : undefined })}>
+            <select
+              value={block.resource}
+              onChange={e => {
+                const nextResource = e.target.value as typeof block.resource
+                const nextIsSlot = nextResource === 'hp' || nextResource === 'stress' || nextResource === 'armor'
+                const nextMode: typeof block.mode = nextIsSlot
+                  ? (block.mode === 'add' ? 'heal' : block.mode === 'subtract' ? 'mark' : block.mode)
+                  : (block.mode === 'heal' ? 'add' : block.mode === 'mark' ? 'subtract' : block.mode)
+                onChange({
+                  ...block,
+                  resource: nextResource,
+                  mode: nextMode,
+                  indicatorName: nextResource === 'indicator' ? (block.indicatorName ?? '指示物') : undefined,
+                })
+              }}
+            >
               <option value="hp">生命</option>
               <option value="stress">压力</option>
               <option value="armor">护甲</option>
               <option value="hope">希望</option>
               <option value="fear">恐惧</option>
               <option value="indicator">指示物</option>
+            </select>
+          </label>
+          <label className="ae-field">
+            <span>操作</span>
+            <select value={normalizedMode} onChange={e => onChange({ ...block, mode: e.target.value as typeof block.mode })}>
+              {isSlotResource ? (
+                <>
+                  <option value="mark">标记</option>
+                  <option value="heal">恢复</option>
+                </>
+              ) : (
+                <>
+                  <option value="add">增加</option>
+                  <option value="subtract">减少</option>
+                </>
+              )}
             </select>
           </label>
           {block.resource === 'indicator' && (
@@ -731,8 +786,11 @@ function BlockFields({
           <DynamicIntInput label="数量" value={block.amount} onChange={amount=>onChange({...block,amount})} character={character} min={1} max={99} positive />
         </div>
       )
+    }
     case 'apply_status': {
       const isPreset = BUILTIN_STATUS_PRESETS.some(p => p.statusId === block.statusId)
+      const matchedDef = statusDefs?.find(d => d.id === block.statusId)
+      const selectValue = isPreset || matchedDef ? block.statusId : '__custom__'
       return (
         <div className="ae-field-row">
           <label className="ae-field">
@@ -745,22 +803,36 @@ function BlockFields({
           <label className="ae-field">
             <span>预设状态</span>
             <select
-              value={isPreset ? block.statusId : '__custom__'}
+              value={selectValue}
               onChange={e => {
                 const v = e.target.value
                 if (v === '__custom__') {
                   onChange({ ...block, statusId: `custom_${Date.now().toString(36)}`, label: '自定义状态', effects: undefined })
                 } else {
                   const preset = BUILTIN_STATUS_PRESETS.find(p => p.statusId === v)
-                  if (preset) onChange({ ...block, statusId: preset.statusId, label: preset.label, polarity: preset.polarity, effects: preset.effects.map(ef => ({ ...ef })) })
+                  if (preset) {
+                    onChange({ ...block, statusId: preset.statusId, label: preset.label, polarity: preset.polarity, effects: preset.effects.map(ef => ({ ...ef })) })
+                    return
+                  }
+                  const customDef = statusDefs?.find(d => d.id === v)
+                  if (customDef) {
+                    onChange({ ...block, statusId: customDef.id, label: customDef.name, polarity: customDef.polarity, expiresOn: clearOnToLegacyExpiry(customDef.clearOn), effects: undefined })
+                  }
                 }
               }}
             >
-              {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              {statusDefs && statusDefs.length > 0 && (
+                <optgroup label="房间自定义状态">
+                  {statusDefs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="内置标准状态">
+                {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>{p.label}</option>)}
+              </optgroup>
               <option value="__custom__">+ 自定义标签</option>
             </select>
           </label>
-          {!isPreset && (
+          {!isPreset && !matchedDef && (
             <>
               <label className="ae-field">
                 <span>标签名</span>
@@ -775,12 +847,14 @@ function BlockFields({
             </>
           )}
           <DynamicIntInput label="层数" value={block.stacks ?? 1} onChange={stacks=>onChange({...block,stacks})} character={character} min={1} max={99} positive />
-          <label className="ae-field">
-            <span>持续至</span>
-            <select value={block.expiresOn} onChange={e => onChange({ ...block, expiresOn: e.target.value as StatusExpiry })}>
-              {EXPIRY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </label>
+          {!matchedDef && (
+            <label className="ae-field">
+              <span>持续至</span>
+              <select value={block.expiresOn} onChange={e => onChange({ ...block, expiresOn: e.target.value as StatusExpiry })}>
+                {EXPIRY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          )}
           <label className="ae-field">
             <span>可见性</span>
             <select value={block.visibility ?? 'public'} onChange={e => onChange({ ...block, visibility: e.target.value as 'public' | 'gm_only' })}>
@@ -811,7 +885,14 @@ function BlockFields({
                 else onChange({ ...block, clearPolarity: undefined, statusId: v })
               }}
             >
-              {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>指定：{p.label}</option>)}
+              {statusDefs && statusDefs.length > 0 && (
+                <optgroup label="房间自定义状态">
+                  {statusDefs.map(d => <option key={d.id} value={d.id}>指定：{d.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="内置标准状态">
+                {BUILTIN_STATUS_PRESETS.map(p => <option key={p.statusId} value={p.statusId}>指定：{p.label}</option>)}
+              </optgroup>
               <option value="pol:debuff">净化全部负面状态</option>
               <option value="pol:buff">驱散全部增益状态</option>
             </select>
@@ -821,7 +902,7 @@ function BlockFields({
     case 'if_else':
       return (
         <div className="ae-cblock">
-          <ConditionEditor condition={block.condition} onChange={condition => onChange({ ...block, condition })} />
+          <ConditionEditor condition={block.condition} statusDefs={statusDefs} onChange={condition => onChange({ ...block, condition })} />
           <div className={`ae-cblock__branch ae-cblock__branch--depth-${depth+1}`}>
             <button type="button" className="ae-cblock__label" aria-label={collapsedBranches.includes('then')?'展开分支':'收起分支'} onClick={()=>toggleBranch('then')}>{collapsedBranches.includes('then')?'▸':'▾'} 满足条件时执行 <small>{depth+1}层{depth+1===MAX_DEPTH?'·最深':''}</small></button>
             {collapsedBranches.includes('then') ? <div className="ae-branch-summary">{block.thenBlocks.length} 步：{block.thenBlocks.slice(0,2).map(item=>BLOCK_META_MAP[item.kind].label).join(' → ')}</div> :
@@ -830,6 +911,7 @@ function BlockFields({
               container={{ kind: 'if_then', blockId: block.id }}
               depth={depth + 1}
               character={character}
+              statusDefs={statusDefs}
               actionRange={actionRange}
               draggingBlockId={draggingBlockId}
               dropIndicator={dropIndicator}
@@ -846,6 +928,7 @@ function BlockFields({
               container={{ kind: 'if_else', blockId: block.id }}
               depth={depth + 1}
               character={character}
+              statusDefs={statusDefs}
               actionRange={actionRange}
               draggingBlockId={draggingBlockId}
               dropIndicator={dropIndicator}
@@ -906,6 +989,7 @@ function BlockFields({
                 container={{ kind: 'choice_option', blockId: block.id, optionId: opt.id }}
                 depth={depth + 1}
                 character={character}
+                statusDefs={statusDefs}
                 actionRange={actionRange}
                 draggingBlockId={draggingBlockId}
                 dropIndicator={dropIndicator}
@@ -1008,7 +1092,7 @@ function BlockFields({
       const isDirectional = effect.spatial === 'line' || effect.spatial === 'cone'
       return <div className="ae-field-row">
         <label className="ae-field">
-          <span>法术特效</span>
+          <span>特效</span>
           <button type="button" className="ae-vfx-pick-btn" onClick={() => setVfxPickerOpen(true)}>
             <span className="ae-vfx-swatch" style={{ backgroundColor: block.color ?? effect.color }} aria-hidden="true" />
             <span>{effect.nameZh}</span>
@@ -1016,12 +1100,12 @@ function BlockFields({
         </label>
         {isDirectional ? (
           <div className="ae-field">
-            <span>起止方向</span>
-            <span className="ae-vfx-direction">自身 → 目标</span>
+            <span>播放方式</span>
+            <span className="ae-vfx-direction">连线（自身 → 目标）</span>
           </div>
         ) : (
           <label className="ae-field">
-            <span>播放原点</span>
+            <span>播放方式</span>
             <select
               value={block.anchor === 'self' ? 'self' : 'selected_target'}
               onChange={event => {
@@ -1029,18 +1113,74 @@ function BlockFields({
                 onChange({ ...block, anchor, point: undefined, targetMode: undefined })
               }}
             >
-              <option value="self">自身</option>
               <option value="selected_target">目标</option>
+              <option value="self">自身</option>
             </select>
           </label>
         )}
         {vfxPickerOpen && <Suspense fallback={null}><VfxPickerDialog mode="one_shot" value={{ fxId: block.fxId, color: block.color, scale: block.scale, speed: block.speed }} onChoose={(choice: VfxSelection) => {
           const spatial = VFX_BY_ID[choice.fxId].spatial
-          const anchor = spatial === 'self' ? 'self' : 'selected_target'
+          const anchor = (spatial === 'line' || spatial === 'cone') ? 'line' : spatial === 'self' ? 'self' : 'selected_target'
           onChange({ ...block, ...choice, anchor, point: undefined, targetMode: undefined })
           setVfxPickerOpen(false)
         }} onClose={() => setVfxPickerOpen(false)} /></Suspense>}
       </div>
     }
   }
+}
+
+const NOOP_DRAG_HANDLERS: BlockDragHandlers = {
+  onStartExistingDrag: () => undefined,
+  onStartPaletteDrag: () => undefined,
+  onDragOverBlock: () => undefined,
+  onDropOnBlock: () => undefined,
+  onDragOverContainer: () => undefined,
+  onDragLeaveContainer: () => undefined,
+  onDropOnContainer: () => undefined,
+  onEndDrag: () => undefined,
+}
+
+const DUMMY_TRIGGER_CHARACTER: CharacterSummary = {
+  name: '状态宿主',
+  ruleSetId: 'daggerheart',
+  generation: 1,
+  position: 0,
+  resources: { hope: 2, hopeMax: 6, hp: [false, false, false, false, false, false], stress: [false, false, false, false, false, false], armor: [false, false, false] },
+  proficiency: 1,
+  spellcastTrait: 'instinct',
+  level: '1',
+  profession: null,
+  evasion: '10',
+  armorValue: '3',
+  minorThreshold: '7',
+  majorThreshold: '14',
+  attributes: { agility: '0', strength: '0', finesse: '0', instinct: '0', presence: '0', knowledge: '0' },
+  primaryWeaponName: null,
+  primaryWeaponTrait: null,
+  primaryWeaponRange: null,
+  primaryWeaponDamage: null,
+  secondaryWeaponName: null,
+  secondaryWeaponTrait: null,
+  secondaryWeaponRange: null,
+  secondaryWeaponDamage: null,
+}
+
+export function TriggerLeafBlockFields({
+  block,
+  onChange,
+}: {
+  block: StatusTriggerBlock
+  onChange: (next: StatusTriggerBlock) => void
+}) {
+  return (
+    <BlockFields
+      block={block}
+      depth={0}
+      character={DUMMY_TRIGGER_CHARACTER}
+      draggingBlockId={null}
+      dropIndicator={null}
+      dragHandlers={NOOP_DRAG_HANDLERS}
+      onChange={next => onChange(next as StatusTriggerBlock)}
+    />
+  )
 }

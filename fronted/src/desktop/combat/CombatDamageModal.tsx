@@ -3,30 +3,44 @@ import type { CharacterResources, CombatDamagePrompt, DamagePromptAction } from 
 
 const SEVERITY = { minor: '轻伤', major: '重伤', severe: '致命' } as const
 
-export default function CombatDamageModal({ prompt, resources, ready, mapOpen, onResolve }: {
+export default function CombatDamageModal({ prompt, resources, ready, mapOpen, preventArmorMark = false, preventArmorMarkSources = [], onResolve }: {
   prompt: CombatDamagePrompt
   resources: CharacterResources
   ready: boolean
   mapOpen: boolean
+  preventArmorMark?: boolean
+  preventArmorMarkSources?: string[]
   onResolve: (action: DamagePromptAction, hpMarks: number, armorMarks: number) => void
 }) {
   const { dialogRef, remaining } = useTimedModalDialog(prompt.createdAt, mapOpen, () => onResolve('ignore', 0, 0))
-  const armorAvailable = !prompt.bypassArmor && resources.armor.some(mark => !mark)
+  const armorAvailable = !prompt.bypassArmor && !preventArmorMark && resources.armor.some(mark => !mark)
   const remainingHp = resources.hp.filter(mark => !mark).length
   const markHpMarks = Math.min(prompt.suggestedHp, remainingHp)
   const markHpLabel = remainingHp === 0 ? '生命已满' : markHpMarks < prompt.suggestedHp ? `标 ${remainingHp} 点生命（仅剩 ${remainingHp} 格）` : `标 ${prompt.suggestedHp} 点生命`
   const armorHpRequested = Math.max(0, prompt.suggestedHp - 1)
   const armorHpMarks = Math.min(armorHpRequested, remainingHp)
-  const armorHpLabel = prompt.bypassArmor ? '直接伤害（无视护甲）' : !armorAvailable ? '护甲已空' : remainingHp === 0 && armorHpRequested > 0 ? '生命已满' : armorHpMarks < armorHpRequested ? `标记 1 护甲 · 标 ${remainingHp} 点生命（仅剩 ${remainingHp} 格）` : `标记 1 护甲 · 标 ${armorHpRequested} 点生命`
+  const preventReason = preventArmorMarkSources.length ? `「${preventArmorMarkSources.join('」「')}」禁止标记护甲槽` : '当前状态禁止标记护甲槽'
+  const armorHpLabel = prompt.bypassArmor
+    ? '直接伤害（无视护甲）'
+    : preventArmorMark
+      ? `禁止标记护甲槽${preventArmorMarkSources.length ? `（${preventArmorMarkSources.join('、')}）` : ''}`
+      : !armorAvailable
+        ? '护甲已空'
+        : remainingHp === 0 && armorHpRequested > 0
+          ? '生命已满'
+          : armorHpMarks < armorHpRequested
+            ? `标记 1 护甲 · 标 ${remainingHp} 点生命（仅剩 ${remainingHp} 格）`
+            : `标记 1 护甲 · 标 ${armorHpRequested} 点生命`
   return <dialog ref={dialogRef} className="combat-damage-prompt" aria-label="受伤确认" onCancel={event => { event.preventDefault(); onResolve('ignore', 0, 0) }}>
     <div className="combat-damage-prompt__head"><strong>受伤确认 · {SEVERITY[prompt.severity]}</strong><span>{remaining} 秒</span></div>
     <p>{prompt.attackerName} → {prompt.targetCharacterName}</p>
     <p>命中 {prompt.hitTotal} {prompt.evasion === null ? '· 未填闪避' : `vs 闪避 ${prompt.evasion}`} · 伤害 {prompt.damageTotal}{prompt.bypassArmor ? ' · 直接伤害（无视护甲）' : ''}</p>
     <p className="combat-damage-prompt__detail">{prompt.damageDetail}</p>
+    {preventArmorMark && !prompt.bypassArmor && <p className="combat-damage-prompt__detail" role="note">{preventReason}</p>}
     <div className="combat-damage-prompt__progress"><span style={{ width: `${remaining * 5}%` }} /></div>
     <div className="combat-damage-prompt__actions">
       <button type="button" disabled={!ready || remainingHp === 0} onClick={() => onResolve('mark_hp', markHpMarks, 0)}>{markHpLabel}</button>
-      {!prompt.bypassArmor && <button type="button" disabled={!ready || !armorAvailable || (armorHpRequested > 0 && remainingHp === 0)} onClick={() => onResolve('armor_and_hp', armorHpMarks, 1)}>{armorHpLabel}</button>}
+      {!prompt.bypassArmor && <button type="button" title={preventArmorMark ? preventReason : undefined} disabled={!ready || !armorAvailable || (armorHpRequested > 0 && remainingHp === 0)} onClick={() => onResolve('armor_and_hp', armorHpMarks, 1)}>{armorHpLabel}</button>}
       <button type="button" disabled={!ready} onClick={() => onResolve('ignore', 0, 0)}>忽略</button>
     </div>
   </dialog>

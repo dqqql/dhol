@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VFX_BY_ID, VFX_CATALOG } from '@dhgc/shared/desktop'
+import { VFX_BY_ID, VFX_CATALOG, isGroundPlaceableVfxId, isStatusVfxId } from '@dhgc/shared/desktop'
 import { createVfxEngine } from '../desktop/vfx/engine'
 import { VFX_TRACKS } from '../desktop/vfx/registry'
 
@@ -91,5 +91,76 @@ describe('VFX timeline registry and engine', () => {
     expect(cancel).toHaveBeenCalled()
     expect(engine.active).toHaveLength(0)
     expect(engine.playPreset('hit', { self: { x: 5, y: 5 } })).toBeNull()
+  })
+
+  it('keeps all 20 persistent status VFX and 17 ground VFX looping across multiple cycles until stop()', () => {
+    const persistentEntries = VFX_CATALOG.filter(item => isStatusVfxId(item.id) || isGroundPlaceableVfxId(item.id))
+    expect(persistentEntries).toHaveLength(37)
+    const noop = () => {}
+    for (const entry of persistentEntries) {
+      const { canvas, callbacks, step } = fakeCanvas()
+      let drawCount = 0
+      let frameSignature = 0
+      const mix = (n: number) => {
+        if (Number.isFinite(n)) frameSignature = ((frameSignature * 31) + Math.round(n * 100)) | 0
+      }
+      const countDraw = () => { drawCount++ }
+      const trackedCtx = new Proxy({ canvas, createPattern: () => '#111111', measureText: () => ({ width: 0 }) }, {
+        get(target, property) {
+          if (property === 'fill' || property === 'stroke' || property === 'fillRect' || property === 'strokeRect') {
+            return countDraw
+          }
+          if (property === 'translate' || property === 'scale' || property === 'lineTo' || property === 'moveTo') {
+            return (a: number, b: number) => { mix(a); mix(b) }
+          }
+          if (property === 'rotate') {
+            return (a: number) => { mix(a) }
+          }
+          return Reflect.get(target, property) ?? noop
+        },
+        set(target, property, value) { return Reflect.set(target, property, value) },
+      }) as unknown as CanvasRenderingContext2D
+      const engine = createVfxEngine(trackedCtx, (anchors, key) => anchors[key], 50, VFX_TRACKS)
+      engine.resize(300, 300, 1)
+      const anchors = { self: { x: 150, y: 150 }, start: { x: 100, y: 150 }, end: { x: 200, y: 150 } }
+      const handle = engine.playPreset(entry.id, anchors)
+      expect(handle, `${entry.id} handle`).not.toBeNull()
+      expect(handle!.preset.persistent, `${entry.id} persistent`).toBe(true)
+
+      const maxTrackEnd = Math.max(...handle!.preset.tracks.map(([, start, dur]) => start + (dur ?? 0)), 1000)
+      const targetDuration = maxTrackEnd * 3 + 500
+      let now = performance.now()
+      const steps = Math.ceil(targetDuration / 50)
+      for (let i = 1; i <= steps; i++) {
+        now += 50
+        step(now)
+      }
+      expect(engine.active, `${entry.id} active after 3x duration`).toHaveLength(1)
+      expect(callbacks.size, `${entry.id} rAF still scheduled`).toBe(1)
+
+      drawCount = 0
+      const sigs = new Set<number>()
+      for (let sample = 0; sample < 6; sample++) {
+        for (let k = 0; k < 8; k++) {
+          now += 50
+          frameSignature = 0
+          step(now)
+        }
+        sigs.add(frameSignature)
+      }
+      expect(drawCount, `${entry.id} still drawing after 3x duration`).toBeGreaterThan(0)
+      if (isStatusVfxId(entry.id)) {
+        expect(sigs.size, `${entry.id} (${entry.nameZh}) must keep animating across frames`).toBeGreaterThan(1)
+      }
+
+      engine.stop(handle!)
+      for (let i = 1; i <= 6 && callbacks.size; i++) {
+        now += 50
+        step(now)
+      }
+      expect(engine.active, `${entry.id} cleaned up after stop()`).toHaveLength(0)
+      expect(callbacks.size, `${entry.id} rAF stopped after exit`).toBe(0)
+      engine.destroy()
+    }
   })
 })

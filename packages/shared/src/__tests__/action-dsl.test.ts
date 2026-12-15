@@ -4,13 +4,15 @@ import { parseMutationCommand } from '../room-v2-protocol'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
-  it('validates one-shot VFX blocks and renders their Chinese summary', () => {
+  it('validates action VFX blocks (including 3 line effects) and renders their Chinese summary', () => {
     const base = PLAYER_ACTION_PRESETS[0]
     const block = { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'selected_target', color: '#ff4400', scale: 1.5, speed: 2 }
     expect(renderActionSummaryZh(validateActionScript({ ...base, body: [block] })).join(' ')).toContain('在目标播放「火球术」（1.5 倍 · 2 倍速）')
-    const lineBlock = { kind: 'play_vfx', id: 'fx-line', fxId: 'arrow', anchor: 'selected_target' }
-    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [lineBlock] })).join(' ')).toContain('从自身向目标播放「火焰箭」')
-    for (const invalid of [{ ...block, fxId: 'fire' }, { ...block, anchor: 'map_point' }, { ...block, scale: 4 }, { ...block, speed: 4 }, { ...block, color: 'red' }, { ...block, fxId: 'icewall', anchor: 'self' }]) {
+    const lineBlock = { kind: 'play_vfx', id: 'fx-line', fxId: 'arrow', anchor: 'line' }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [lineBlock] })).join(' ')).toContain('以连线方式播放「火焰箭」')
+    const duelBlock = { kind: 'play_vfx', id: 'fx-duel', fxId: 'duel', anchor: 'line' }
+    expect(renderActionSummaryZh(validateActionScript({ ...base, body: [duelBlock] })).join(' ')).toContain('以连线方式播放「嘲讽 / 决斗」')
+    for (const invalid of [{ ...block, fxId: 'fire' }, { ...block, fxId: 'shield' }, { ...block, anchor: 'map_point' }, { ...block, anchor: 'line' }, { ...block, scale: 4 }, { ...block, speed: 4 }, { ...block, color: 'red' }, { ...block, fxId: 'icewall', anchor: 'self' }, { ...duelBlock, anchor: 'self' }]) {
       expect(() => validateActionScript({ ...base, body: [invalid] })).toThrow()
     }
   })
@@ -229,5 +231,22 @@ describe('player action contract', () => {
       }],
     })
     expect(renderActionSummaryZh(bonusWithRes)[0]).toContain('若房间恐惧不少于 3，额外造成1d6伤害')
+  })
+
+  it('validates deal_damage dropLowest option and renders Chinese summary', () => {
+    const powerful = validateActionScript({
+      schemaVersion: 1,
+      id: 'powerful_slash',
+      name: '重击斩',
+      scope: 'character',
+      equipped: false,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'deal_damage', id: 'dmg', formula: '2d8+3', damageType: 'physical', dropLowest: true }],
+    })
+    expect(renderActionSummaryZh(powerful)[0]).toContain('额外掷1弃最小')
+    expect(() => validateActionScript({
+      ...powerful,
+      body: [{ kind: 'deal_damage', id: 'dmg', formula: '2d8+3', damageType: 'physical', dropLowest: 'yes' }],
+    })).toThrow()
   })
 })

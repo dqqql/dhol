@@ -1125,3 +1125,40 @@
   .room-map-close { grid-column: 2; grid-row: 1; }
   .room-map-window-actions { grid-column: 2; grid-row: 1; }
 }
+
+.room-map-scene-btn {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.room-map-scene-btn.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on-color);
+}
+.room-map-scene-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── 聚焦（Spotlight）：减法对比 + 四角取景刻度 ── */
+.room-map-token { transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease; }
+.room-map-board[data-spotlight-active] .room-map-token:not([data-spotlighted]) { opacity: 0.64; }
+.room-map-board[data-spotlight-active] .room-map-token:not([data-spotlighted]):hover,
+.room-map-board[data-spotlight-active] .room-map-token.is-selected:not([data-spotlighted]),
+.room-map-board[data-spotlight-active] .room-map-token.is-attack-target:not([data-spotlighted]) { opacity: 1; }
+.room-map-token[data-dragging="true"] { transition: none; }
+.room-map-spotlight-float { animation: room-map-spotlight-float 3.6s ease-in-out infinite; will-change: transform; }
+.room-map-spotlight-shadow { fill: var(--ink-strong, var(--ink)); opacity: 0.22; transform-box: fill-box; transform-origin: center; animation: room-map-spotlight-shadow 3.6s ease-in-out infinite; }
+@keyframes room-map-spotlight-float {
+  0%, 100% { transform: translateY(-0.04px) rotate(-1.6deg) scale(1.02); }
+  50% { transform: translateY(-0.11px) rotate(1.6deg) scale(1.06); }
+}
+@keyframes room-map-spotlight-shadow {
+  0%, 100% { transform: scale(1); opacity: 0.22; }
+  50% { transform: scale(0.85); opacity: 0.12; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-map-token { transition: none; }
+  .room-map-spotlight-float { animation: none; transform: translateY(-0.08px) scale(1.04); }
+  .room-map-spotlight-shadow { animation: none; }
+}

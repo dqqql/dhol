@@ -1,5 +1,5 @@
-import { memo, useState } from 'react'
-import { ACTION_EXPIRY_ZH, ACTION_TRAIT_ZH, CHARACTER_ATTRIBUTES, type ActorStatus, type CharacterSummary, type TrackResource } from '@dhgc/shared/desktop'
+import { memo, useMemo, useState } from 'react'
+import { ACTION_EXPIRY_ZH, ACTION_TRAIT_ZH, CHARACTER_ATTRIBUTES, STATUS_CLEAR_ON_ZH, computeEffectiveCharacter, effectiveStatusClearOn, formatStatBreakdownTooltip, type ActorStatus, type CharacterSummary, type EffectiveStatDetail, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
 import { stripWeaponTraitPrefix } from '../../combat/damage-formula'
 import StatusAddPopover from '../StatusAddPopover'
 import ResourceTrack from './ResourceTrack'
@@ -23,6 +23,8 @@ function CharacterSummaryCard({
   onQuickRollStat,
   binding,
   actionEditorEnabled = false,
+  statusAutomationEnabled = false,
+  statusDefs = [],
   equippedActionCount = 0,
   statuses = [],
   onApplyStatus,
@@ -44,6 +46,8 @@ function CharacterSummaryCard({
   onQuickRollStat: (character: CharacterSummary, statName: string, statVal: string) => void
   binding?: { label: string; title: string; disabled: boolean; own: boolean; onClick: () => void }
   actionEditorEnabled?: boolean
+  statusAutomationEnabled?: boolean
+  statusDefs?: readonly RoomStatusDef[]
   equippedActionCount?: number
   statuses?: ActorStatus[]
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
@@ -53,6 +57,17 @@ function CharacterSummaryCard({
   const [indicatorName, setIndicatorName] = useState('')
   const [indicatorValue, setIndicatorValue] = useState('1')
   const value = (item: string | null) => item ?? '—'
+  const effective = useMemo(
+    () => computeEffectiveCharacter(character, statuses, statusAutomationEnabled, statusDefs),
+    [character, statuses, statusAutomationEnabled, statusDefs],
+  )
+  const formatStat = (raw: string | null, detail: EffectiveStatDetail, signed = false) => {
+    if (!detail.modified || detail.effective === null) return value(raw)
+    return signed && detail.effective > 0 ? `+${detail.effective}` : String(detail.effective)
+  }
+  const statClass = (detail: EffectiveStatDetail) =>
+    !detail.modified ? '' : detail.delta > 0 ? 'stat-modified is-stat-buff' : 'stat-modified is-stat-debuff'
+  const evasionText = formatStat(character.evasion, effective.evasion)
   const primaryDamageDice = stripWeaponTraitPrefix(character.primaryWeaponDamage)
   const secondaryDamageDice = stripWeaponTraitPrefix(character.secondaryWeaponDamage)
   const hopeSlots = Array.from({ length: character.resources.hopeMax || 6 }, (_, i) => i < character.resources.hope)
@@ -76,7 +91,7 @@ function CharacterSummaryCard({
   >
     {targetingActive && (
       <div className="character-target-banner" aria-hidden="true">
-        {isSelectedTarget ? `已锁定 · 闪避 ${value(character.evasion)}` : `点击锁定 · 闪避 ${value(character.evasion)}`}
+        {isSelectedTarget ? `已锁定 · 闪避 ${evasionText}` : `点击锁定 · 闪避 ${evasionText}`}
       </div>
     )}
     {indicators.length > 0 && <div className="character-indicators" aria-label={`${character.name}的指示物`}>
@@ -91,7 +106,15 @@ function CharacterSummaryCard({
     <header className="character-card__identity">
       <div className="player-title-row">
         <h2 id={`character-${character.generation}`} className="player-name">{character.name}</h2>
-        <span className="player-sub">{[character.profession, character.level && `${character.level}级`].filter(Boolean).join(' · ')}</span>
+        <span className="player-sub">
+          {[character.profession, character.level && `${character.level}级`].filter(Boolean).join(' · ')}
+          {effective.proficiency.modified && effective.proficiency.effective !== null && (
+            <span className={`stat-tooltip-anchor ${statClass(effective.proficiency)}`} style={{ marginLeft: 6 }}>
+              熟练 {effective.proficiency.effective}
+              <span className="stat-mod-tooltip" role="tooltip">{formatStatBreakdownTooltip(effective.proficiency)}</span>
+            </span>
+          )}
+        </span>
       </div>
       <div className="character-card__actions">
         <button type="button" className="btn-indicator-add" disabled={!ready || indicators.length >= 6} onClick={() => setAddingIndicator(open => !open)}>指示物</button>
@@ -99,19 +122,27 @@ function CharacterSummaryCard({
         <button type="button" className="btn-remove-player" disabled={!ready} onClick={onDelete}>移除</button>
       </div>
     </header>
-    {actionEditorEnabled && (statuses.length > 0 || onApplyStatus) && (
+    {(statuses.length > 0 || onApplyStatus) && (
       <div className="character-card__statuses" aria-label={`${character.name}的状态`}>
-        {statuses.map(status => (
-          <span
-            key={status.id}
-            className={`character-status-tag character-status-tag--${status.polarity} ${status.visibility === 'gm_only' ? 'is-gm-only' : ''}`}
-            title={`${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${ACTION_EXPIRY_ZH[status.expiresOn]}）`}
-          >
-            <span className="character-status-tag__label">{status.label}{status.stacks > 1 ? ` ×${status.stacks}` : ''}</span>
-            {onRemoveStatus && <button type="button" className="character-status-tag__remove" aria-label={`移除状态 ${status.label}`} disabled={!ready} onClick={() => onRemoveStatus(status)}>×</button>}
-          </span>
-        ))}
-        {onApplyStatus && <StatusAddPopover actorKey={`pc:${character.name}`} onApplyStatus={onApplyStatus} disabled={!ready} />}
+        {statuses.map(status => {
+          const clearOn = effectiveStatusClearOn(status)
+          const clearText = status.clearOn ? `${STATUS_CLEAR_ON_ZH[clearOn]}${status.remainingCount ? `（剩 ${status.remainingCount} 次）` : ''}` : ACTION_EXPIRY_ZH[status.expiresOn]
+          const tip = [
+            `${status.label}${status.stacks > 1 ? ` ×${status.stacks}` : ''}（${clearText}）`,
+            status.reminderText,
+          ].filter(Boolean).join(' · ')
+          return (
+            <span
+              key={status.id}
+              className={`character-status-tag character-status-tag--${status.polarity} ${status.visibility === 'gm_only' ? 'is-gm-only' : ''}`}
+              title={tip}
+            >
+              <span className="character-status-tag__label">{status.label}{status.stacks > 1 ? ` ×${status.stacks}` : ''}{status.remainingCount && status.remainingCount > 1 ? ` · ${status.remainingCount}` : ''}</span>
+              {onRemoveStatus && <button type="button" className="character-status-tag__remove" aria-label={`移除状态 ${status.label}`} disabled={!ready} onClick={() => onRemoveStatus(status)}>×</button>}
+            </span>
+          )
+        })}
+        {onApplyStatus && <StatusAddPopover actorKey={`pc:${character.name}`} statusDefs={statusDefs} onApplyStatus={onApplyStatus} disabled={!ready} />}
       </div>
     )}
     {addingIndicator && <form className="indicator-popover" onSubmit={event => { event.preventDefault(); const number = Number(indicatorValue); if (!indicatorName.trim() || !Number.isSafeInteger(number) || number < 1 || number > 999) return; onAddIndicator(indicatorName.trim(), number); setIndicatorName(''); setIndicatorValue('1'); setAddingIndicator(false) }}>
@@ -141,18 +172,39 @@ function CharacterSummaryCard({
       <ResourceTrack resource="armor" marks={character.resources.armor} disabled={!ready} onChange={(index, marked) => onMark('armor', index, marked)} />
     </section>
     <dl className="character-card__combat">
-      <div><dt>闪避</dt><dd>{value(character.evasion)}</dd></div>
-      <div><dt>护甲值</dt><dd>{value(character.armorValue)}</dd></div>
-      <div><dt>轻伤阈值</dt><dd>{value(character.minorThreshold)}</dd></div>
-      <div><dt>重伤阈值</dt><dd>{value(character.majorThreshold)}</dd></div>
+      <div className={effective.evasion.modified ? `stat-tooltip-anchor ${statClass(effective.evasion)}` : undefined}>
+        <dt>闪避</dt>
+        <dd>{evasionText}</dd>
+        {effective.evasion.modified && <span className="stat-mod-tooltip" role="tooltip">{formatStatBreakdownTooltip(effective.evasion)}</span>}
+      </div>
+      <div className={effective.armorScore.modified ? `stat-tooltip-anchor ${statClass(effective.armorScore)}` : undefined}>
+        <dt>护甲值</dt>
+        <dd>{formatStat(character.armorValue, effective.armorScore)}</dd>
+        {effective.armorScore.modified && <span className="stat-mod-tooltip" role="tooltip">{formatStatBreakdownTooltip(effective.armorScore)}</span>}
+      </div>
+      <div className={effective.majorThreshold.modified ? `stat-tooltip-anchor ${statClass(effective.majorThreshold)}` : undefined}>
+        <dt>轻伤阈值</dt>
+        <dd>{formatStat(character.minorThreshold, effective.majorThreshold)}</dd>
+        {effective.majorThreshold.modified && <span className="stat-mod-tooltip" role="tooltip">{formatStatBreakdownTooltip(effective.majorThreshold)}</span>}
+      </div>
+      <div className={effective.severeThreshold.modified ? `stat-tooltip-anchor ${statClass(effective.severeThreshold)}` : undefined}>
+        <dt>重伤阈值</dt>
+        <dd>{formatStat(character.majorThreshold, effective.severeThreshold)}</dd>
+        {effective.severeThreshold.modified && <span className="stat-mod-tooltip" role="tooltip">{formatStatBreakdownTooltip(effective.severeThreshold)}</span>}
+      </div>
     </dl>
     <dl className="character-card__attributes">
       {attributes.map(([key, label]) => {
-        const val = value(character.attributes[key])
-        return <div key={key} className="attr-cell"><button type="button" disabled={!ready || character.attributes[key] === null}
-          aria-label={`${character.name} ${label}${val}，掷二元骰`} onClick={() => onQuickRollStat(character, label, val)}>
-          <span>{label}</span><strong>{val}</strong>
-        </button></div>
+        const detail = effective.attributes[key]
+        const val = formatStat(character.attributes[key], detail, true)
+        const rollVal = detail.effective !== null ? String(detail.effective) : val
+        return <div key={key} className={`attr-cell ${detail.modified ? `stat-tooltip-anchor ${statClass(detail)}` : ''}`}>
+          <button type="button" disabled={!ready || character.attributes[key] === null}
+            aria-label={`${character.name} ${label}${val}，掷二元骰`} onClick={() => onQuickRollStat(character, label, rollVal)}>
+            <span>{label}</span><strong>{val}</strong>
+          </button>
+          {detail.modified && <span className="stat-mod-tooltip" role="tooltip">{formatStatBreakdownTooltip(detail, true)}</span>}
+        </div>
       })}
     </dl>
     <div className="character-card__weapons">

@@ -370,7 +370,7 @@ describe('Room V2 workerd integration', () => {
 
       const authorization = `Bearer ${await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })}`
       const backup = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: authorization } }))).json() as { room: Record<string, unknown>; characters: unknown[] }
-      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characterActions', 'characterBindings', 'characters', 'clocks', 'dice', 'fear', 'map', 'name', 'statuses', 'xCard'])
+      expect(Object.keys(backup.room).sort()).toEqual(['automation', 'characterActions', 'characterBindings', 'characters', 'clocks', 'dice', 'fear', 'map', 'name', 'sceneActive', 'spotlightTokenId', 'statusDefs', 'statuses', 'xCard'])
       expect(backup.characters).toHaveLength(1)
       const restored = await routeRoomV2(new Request('https://worker.test/api/v2/rooms/restore', { method: 'POST', body: JSON.stringify({ nickname: '恢复', backup }) }), env)
       expect(restored?.status).toBe(200)
@@ -981,6 +981,175 @@ describe('Room V2 workerd integration', () => {
     expect(restoredPayload.room.map.strokes.map(s => s.id)).toEqual(['str-1'])
     expect(restoredPayload.room.dice).toHaveLength(1)
     expect(restoredPayload.room.xCard.active).toBe(true)
+
+    gmSocket.close()
+  })
+
+  it('supports room statusDefs CRUD, scene/spotlight transitions, gm_only filtering, statusAutomationEnabled decoupling, and backup round-trip', async () => {
+    const { stub, room } = await createRoom('STS123')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+    const playerSocket = await socketFor(stub, room, { id: 'player-b', nickname: '乙' })
+    const sendAs = async (socket: WebSocket, requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(socket, 'operation.ack', requestId)
+      socket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack as Promise<{ seq: number }>
+    }
+
+    const def = {
+      id: 'burning_custom',
+      name: '灼烧',
+      polarity: 'debuff',
+      reminderText: '每次聚焦结束流失生命',
+      clearOn: 'spotlight_end',
+      clearCount: 2,
+      modifiers: [{ id: 'm1', kind: 'evasion', value: -1 }, { id: 'm2', kind: 'preventArmorMark' }],
+      triggers: [{ id: 't1', when: 'spotlight_end', blocks: [{ kind: 'modify_resource', id: 'b1', target: 'self', resource: 'hp', mode: 'mark', amount: 1 }] }],
+    }
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const sheet = { ruleSetId: 'daggerheart' as const, name: 'Hero', hope: 2, hp: [false, false], stress: [false], armorBoxes: [false], cards: [] }
+      const resources = { hope: 2, hopeMax: 6, hp: [false, false], stress: [false], armor: [false] }
+      db.saveCharacter('Hero', 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+    })
+    await sendAs(gmSocket, 'sd-save', { type: 'statusDef.save', def })
+    await sendAs(gmSocket, 'tok-a', { type: 'map.token.create', token: { id: 'tok-a', image: 'warrior', name: '勇者', labelColor: '#004BD6', x: 2, y: 2, binding: { kind: 'character', characterName: 'Hero' } } })
+    await sendAs(gmSocket, 'tok-b', { type: 'map.token.create', token: { id: 'tok-b', image: 'golem', name: '魔像', labelColor: '#E6332A', x: 5, y: 2, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '魔像' } } })
+
+    // Apply public spotlight_end status (count 2) on tok-a + gm_only scene_end status on tok-b
+    await sendAs(gmSocket, 'st-1', {
+      type: 'status.apply',
+      status: { id: 'st-burn', actorKey: 'pc:Hero', statusId: 'burning_custom', label: '灼烧', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', clearOn: 'spotlight_end', remainingCount: 2 },
+    })
+    await sendAs(gmSocket, 'st-2', {
+      type: 'status.apply',
+      status: { id: 'st-secret', actorKey: 'enemy:e1', statusId: 'hidden', label: '暗影', polarity: 'neutral', stacks: 1, visibility: 'gm_only', expiresOn: 'end_of_scene', clearOn: 'scene_end', remainingCount: 1 },
+    })
+
+    // Non-GM cannot toggle scene
+    const nonGmErr = nextMessage(playerSocket, 'operation.error', 'scene-denied')
+    playerSocket.send(JSON.stringify({ type: 'room.setScene', active: true, protocolVersion: 2, requestId: 'scene-denied' }))
+    await expect(nonGmErr).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+
+    // statusAutomationEnabled is OFF by default: spotlight switch does NOT decrement remainingCount
+    await sendAs(gmSocket, 'spot-1', { type: 'map.setSpotlight', tokenId: 'tok-a' })
+    await sendAs(gmSocket, 'spot-2', { type: 'map.setSpotlight', tokenId: 'tok-b' })
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const snapOff = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { statuses: Array<{ id: string; remainingCount?: number }>; statusDefs: Array<{ id: string }>; spotlightTokenId: string | null } }
+    expect(snapOff.room.statusDefs.map(d => d.id)).toEqual(['burning_custom'])
+    expect(snapOff.room.spotlightTokenId).toBe('tok-b')
+    expect(snapOff.room.statuses.find(s => s.id === 'st-burn')?.remainingCount).toBe(2)
+
+    // Turn ON statusAutomationEnabled independently of automation.enabled
+    await sendAs(gmSocket, 'enable-status-auto', { type: 'room.updateAutomation', patch: { statusAutomationEnabled: true } })
+    await sendAs(gmSocket, 'spot-back-a', { type: 'map.setSpotlight', tokenId: 'tok-a' })
+    // Switch spotlight away from tok-a -> spotlight_end decrements st-burn from 2 to 1, and player socket must NOT see st-secret
+    const playerSpotEvent = nextMessage(playerSocket, 'map.spotlightChanged', 'spot-away-a')
+    await sendAs(gmSocket, 'spot-away-a', { type: 'map.setSpotlight', tokenId: 'tok-b' })
+    const spotPayload = await playerSpotEvent as { spotlightTokenId: string | null; statuses?: Array<{ id: string; remainingCount?: number }> }
+    expect(spotPayload.spotlightTokenId).toBe('tok-b')
+    expect(spotPayload.statuses?.map(s => s.id)).toEqual(['st-burn'])
+    expect(spotPayload.statuses?.[0]?.remainingCount).toBe(1)
+
+    // Deleting focused token automatically clears spotlightTokenId
+    await sendAs(gmSocket, 'del-tok-b', { type: 'map.token.delete', id: 'tok-b' })
+    const snapAfterDelete = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { spotlightTokenId: string | null } }
+    expect(snapAfterDelete.room.spotlightTokenId).toBeNull()
+
+    // Scene start & end: scene_end clears st-secret
+    await sendAs(gmSocket, 'scene-on', { type: 'room.setScene', active: true })
+    const gmExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { statusDefs: Array<{ id: string }>; sceneActive: boolean } }
+    expect(gmExport.room.statusDefs.map(d => d.id)).toEqual(['burning_custom'])
+    expect(gmExport.room.sceneActive).toBe(true)
+
+    // Backup restore round-trip preserves statusDefs & sceneActive
+    const restoredResponse = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': 'status-roundtrip' },
+      body: JSON.stringify({ nickname: '甲', backup: gmExport }),
+    }), env)
+    expect(restoredResponse?.status).toBe(200)
+    const restoredPayload = await restoredResponse!.json() as { room: { statusDefs: Array<{ id: string }>; sceneActive: boolean } }
+    expect(restoredPayload.room.statusDefs.map(d => d.id)).toEqual(['burning_custom'])
+    expect(restoredPayload.room.sceneActive).toBe(true)
+
+    await sendAs(gmSocket, 'scene-off', { type: 'room.setScene', active: false })
+    const snapAfterSceneEnd = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { statuses: Array<{ id: string }>; sceneActive: boolean } }
+    expect(snapAfterSceneEnd.room.sceneActive).toBe(false)
+    expect(snapAfterSceneEnd.room.statuses.map(s => s.id)).toEqual(['st-burn'])
+
+    // Delete statusDef
+    await sendAs(gmSocket, 'sd-del', { type: 'statusDef.delete', id: 'burning_custom' })
+    const snapAfterDelDef = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { statusDefs: unknown[] } }
+    expect(snapAfterDelDef.room.statusDefs).toEqual([])
+
+    gmSocket.close()
+    playerSocket.close()
+  })
+
+  it('keeps status.tickClear no-op when unmatched, enforces preventArmorMark on character.setMark, and restores legacy backups without status fields', async () => {
+    const { stub, room } = await createRoom('STS456')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const sendAs = async (socket: WebSocket, requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(socket, 'operation.ack', requestId)
+      socket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack as Promise<{ seq: number }>
+    }
+
+    await runInDurableObject(stub, async (_, state) => {
+      const db = new RoomV2Storage(state.storage)
+      const sheet = { ruleSetId: 'daggerheart' as const, name: 'Hero', hope: 2, hp: [false, false], stress: [false], armorBoxes: [false, false], cards: [] }
+      const resources = { hope: 2, hopeMax: 6, hp: [false, false], stress: [false], armor: [false, false] }
+      db.saveCharacter('Hero', 1, 0, sheet, summaryFromSheet(sheet, resources, 1, 0), resources)
+    })
+
+    const noArmorDef = {
+      id: 'shattered',
+      name: '破甲',
+      polarity: 'debuff',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'preventArmorMark' }],
+      triggers: [],
+    }
+    await sendAs(gmSocket, 'save-shattered', { type: 'statusDef.save', def: noArmorDef })
+    await sendAs(gmSocket, 'apply-shattered', {
+      type: 'status.apply',
+      status: { id: 'st-shattered', actorKey: 'pc:Hero', statusId: 'shattered', label: '破甲', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', clearOn: 'manual' },
+    })
+
+    // statusAutomationEnabled is OFF: marking armor slot succeeds
+    const ackBefore = await sendAs(gmSocket, 'armor-mark-off', { type: 'character.setMark', name: 'Hero', generation: 1, resource: 'armor', index: 0, marked: true })
+
+    // Turn ON statusAutomationEnabled
+    const ackAuto = await sendAs(gmSocket, 'enable-auto', { type: 'room.updateAutomation', patch: { statusAutomationEnabled: true } })
+
+    // status.tickClear with no matching on_roll statuses must be a no-op (seq does NOT advance)
+    const ackNoop = await sendAs(gmSocket, 'tick-noop', { type: 'status.tickClear', actorKey: 'pc:Hero', clearOn: 'on_roll' })
+    expect(ackNoop.seq).toBe(ackAuto.seq)
+
+    // Marking armor slot 1 is now rejected server-side while preventArmorMark is active
+    const armorDenied = nextMessage(gmSocket, 'operation.error', 'armor-mark-on')
+    gmSocket.send(JSON.stringify({ type: 'character.setMark', name: 'Hero', generation: 1, resource: 'armor', index: 1, marked: true, protocolVersion: 2, requestId: 'armor-mark-on' }))
+    await expect(armorDenied).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+
+    // Clearing an already-marked armor slot (marked: false) is still allowed
+    const ackClear = await sendAs(gmSocket, 'armor-clear-on', { type: 'character.setMark', name: 'Hero', generation: 1, resource: 'armor', index: 0, marked: false })
+    expect(ackClear.seq).toBeGreaterThan(ackBefore.seq)
+
+    // Legacy backup without statusDefs, sceneActive, spotlightTokenId restores cleanly
+    const gmExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { schemaVersion: number; room: Record<string, unknown>; characters: unknown[] }
+    const legacyRoom = { ...gmExport.room }
+    delete legacyRoom.statusDefs
+    delete legacyRoom.sceneActive
+    delete legacyRoom.spotlightTokenId
+    const restoredResponse = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': 'legacy-backup-restore' },
+      body: JSON.stringify({ nickname: '甲', backup: { ...gmExport, room: legacyRoom } }),
+    }), env)
+    expect(restoredResponse?.status).toBe(200)
+    const restoredPayload = await restoredResponse!.json() as { room: { statusDefs: unknown[]; sceneActive: boolean; spotlightTokenId: string | null } }
+    expect(restoredPayload.room.statusDefs).toEqual([])
+    expect(restoredPayload.room.sceneActive).toBe(false)
+    expect(restoredPayload.room.spotlightTokenId).toBeNull()
 
     gmSocket.close()
   })

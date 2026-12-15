@@ -2058,7 +2058,8 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
         "arc": 1.31,
         "taper": true,
         "width": 13,
-        "r": 52
+        "r": 52,
+        "turn": 0.35
       }
     ],
     [
@@ -2322,7 +2323,7 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
         "n": 10,
         "face": true,
         "tilt": 1.57,
-        "turn": 0,
+        "turn": 0.5,
         "size": 1.18
       }
     ],
@@ -2336,7 +2337,8 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
         "r": 0,
         "y": 33,
         "size": 1.34,
-        "pulse": 0.08
+        "pulse": 0.16,
+        "bob": 2.5
       }
     ]
   ],
@@ -2530,7 +2532,8 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
         "shape": "mouth",
         "r": 0,
         "y": -58,
-        "size": 1.76
+        "size": 1.76,
+        "pulse": 0.12
       }
     ],
     [
@@ -2541,7 +2544,8 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
       {
         "r": 34,
         "width": 4,
-        "y": -58
+        "y": -58,
+        "fracture": 0.18
       }
     ],
     [
@@ -2555,7 +2559,8 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
         "y": -58,
         "tilt": -0.73,
         "size": 1.85,
-        "ink": "ink"
+        "ink": "ink",
+        "pulse": 0.14
       }
     ],
     [
@@ -2569,7 +2574,8 @@ export const VFX_TRACKS: Readonly<Record<VfxId, readonly VfxTrack[]>> = {
         "y": -58,
         "tilt": 0.73,
         "size": 1.85,
-        "ink": "ink"
+        "ink": "ink",
+        "pulse": 0.14
       }
     ]
   ],

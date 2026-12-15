@@ -7,6 +7,9 @@ export function roomActionText(command: MutationCommand, event: RoomEvent, delet
     case 'character.deleted': return `已移除角色【${event.name}】`
     case 'character.actionsChanged': return `保存【${event.name}】的 ${event.actions.length} 个动作`
     case 'status.changed': return '更新状态'
+    case 'statusDef.changed': return command.type === 'statusDef.delete' ? '删除自定义状态' : command.type === 'statusDef.save' ? `保存状态「${command.def.name}」` : '更新状态库'
+    case 'room.sceneChanged': return event.sceneActive ? '开始场景' : '结束场景'
+    case 'map.spotlightChanged': return event.spotlightTokenId ? '切换聚焦目标' : '取消聚焦'
     case 'room.batched': return `执行 ${event.events.length} 项动作效果`
     case 'action.interactionPrompted': return `请求【${event.interaction.targetCharacterName}】进行反应掷骰`
     case 'action.interactionResolved': return `反应掷骰已${event.outcome === 'ignore' ? '忽略' : event.outcome === 'success' ? '成功' : '失败'}`

@@ -116,7 +116,7 @@ export const ACTION_BLOCK_ZH = {
   move_token: '移动棋子',
   adjust_clock: '调整倒计时',
   broadcast_log: '播报叙事卡',
-  play_vfx: '播放法术特效',
+  play_vfx: '播放特效',
 } as const satisfies Record<string, string>
 
 export function termZh(table: Record<string, string>, key: string, fallback = key): string {

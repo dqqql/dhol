@@ -21,9 +21,25 @@ export type ActorKey = `pc:${string}` | `enemy:${string}`
 export const toActorKey = (ref: ActorRef): ActorKey => ref.kind === 'character' ? `pc:${ref.name}` : `enemy:${ref.instanceId}`
 export type StatusPolarity = 'buff' | 'debuff' | 'neutral'
 export type StatusExpiry = 'manual' | 'on_next_roll' | 'on_hp_cleared' | 'end_of_scene'
+export type StatusClearOn = 'manual' | 'scene_start' | 'scene_end' | 'spotlight_start' | 'spotlight_end' | 'on_roll'
 export type StatusEffectKind = 'grant_advantage_against' | 'impose_disadvantage_against' | 'resistance_physical' | 'resistance_magic' | 'prevent_movement' | 'evasion_mod'
 export interface StatusEffect { kind: StatusEffectKind; value?: number }
-export interface ActorStatus { id: string; actorKey: ActorKey; statusId: string; label: string; polarity: StatusPolarity; stacks: number; visibility: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[]; createdAt?: string }
+export interface ActorStatus {
+  id: string
+  actorKey: ActorKey
+  statusId: string
+  label: string
+  polarity: StatusPolarity
+  stacks: number
+  visibility: 'public' | 'gm_only'
+  expiresOn: StatusExpiry
+  clearOn?: StatusClearOn
+  remainingCount?: number
+  reminderText?: string
+  sourceTokenId?: string
+  effects?: StatusEffect[]
+  createdAt?: string
+}
 export const BUILTIN_STATUS_PRESETS = [
   { statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', effects: [{ kind: 'grant_advantage_against' }] },
   { statusId: 'restrained', label: '束缚', polarity: 'debuff', effects: [{ kind: 'prevent_movement' }] },
@@ -43,12 +59,12 @@ export type ActionCondition =
   | { kind: 'resource_check'; target: 'self' | 'room'; resource: 'hope' | 'fear' | 'indicator'; indicatorName?: string; op: 'gte' | 'lte'; value: number }
 export interface DamageConditionalBonus { id: string; condition?: ActionCondition; formula: string; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; label?: string }
 export type ActionBlock =
-  | { kind: 'play_vfx'; id: string; fxId: VfxId; anchor: 'self' | 'selected_target' | 'map_point'; targetMode?: 'first' | 'each'; point?: MapPoint; color?: string; scale?: number; speed?: number }
+  | { kind: 'play_vfx'; id: string; fxId: VfxId; anchor: 'self' | 'selected_target' | 'line' | 'map_point'; targetMode?: 'first' | 'each'; point?: MapPoint; color?: string; scale?: number; speed?: number }
   | { kind: 'pay_resource'; id: string; actor: 'self' | 'room'; resource: ActionResourceKind; indicatorName?: string; amount: DynamicInt; onInsufficient?: 'warn' | 'abort' }
   | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: DynamicInt }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: DynamicInt; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
   | { kind: 'request_reaction_roll'; id: string; trait: CharacterAttribute; difficulty: number | 'last_roll_total' }
-  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
+  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; dropLowest?: boolean; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
   | { kind: 'modify_resource'; id: string; target: 'self' | 'targets'; resource: 'hp' | 'stress' | 'armor' | 'hope' | 'fear' | 'indicator'; indicatorName?: string; mode: 'heal' | 'mark' | 'add' | 'subtract'; amount: DynamicInt }
   | { kind: 'apply_status'; id: string; target: 'self' | 'targets'; statusId: string; label: string; polarity: StatusPolarity; stacks?: DynamicInt; visibility?: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[] }
   | { kind: 'remove_status'; id: string; target: 'self' | 'targets'; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number }
@@ -80,11 +96,53 @@ const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as co
 const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
 const expiry = ['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as const
+const clearOnValues = ['manual', 'scene_start', 'scene_end', 'spotlight_start', 'spotlight_end', 'on_roll'] as const
 const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod'] as const
 const effectsValid = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8 && value.every(e => record(e) && enums(e.kind, effectKinds) && (e.value === undefined || int(e.value, -99, 99)))
 export function validateActorStatus(input: unknown): ActorStatus {
-  if (!record(input) || !str(input.id, 128) || !identifier.test(input.id) || !str(input.actorKey, 128) || !/^(pc|enemy):[^:]{1,120}$/.test(input.actorKey) || !str(input.statusId, 64) || !str(input.label, 64) || !enums(input.polarity, polarity) || !int(input.stacks, 1, 99) || !enums(input.visibility, ['public', 'gm_only']) || !enums(input.expiresOn, expiry) || !effectsValid(input.effects)) throw new Error('INVALID_STATUS')
+  if (
+    !record(input) || !str(input.id, 128) || !identifier.test(input.id) ||
+    !str(input.actorKey, 128) || !/^(pc|enemy):[^:]{1,120}$/.test(input.actorKey) ||
+    !str(input.statusId, 64) || !str(input.label, 64) || !enums(input.polarity, polarity) ||
+    !int(input.stacks, 1, 99) || !enums(input.visibility, ['public', 'gm_only']) ||
+    !enums(input.expiresOn, expiry) || !effectsValid(input.effects) ||
+    (input.clearOn !== undefined && !enums(input.clearOn, clearOnValues)) ||
+    (input.remainingCount !== undefined && !int(input.remainingCount, 1, 20)) ||
+    (input.reminderText !== undefined && !str(input.reminderText, 160, 0)) ||
+    (input.sourceTokenId !== undefined && (!str(input.sourceTokenId, 128) || !identifier.test(input.sourceTokenId)))
+  ) throw new Error('INVALID_STATUS')
   return input as unknown as ActorStatus
+}
+export type StatusTriggerBlock = Extract<ActionBlock, { kind: 'deal_damage' | 'modify_resource' | 'adjust_clock' }>
+export function validateStatusTriggerBlock(input: unknown): StatusTriggerBlock {
+  if (!record(input) || !str(input.id, 128) || !identifier.test(input.id)) throw new Error('INVALID_STATUS_TRIGGER_BLOCK')
+  const b = input
+  let valid = false
+  switch (b.kind) {
+    case 'deal_damage':
+      valid = diceFormulaValid(b.formula) && enums(b.damageType, ['physical', 'magic']) &&
+        (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon, ['primary', 'secondary'])) &&
+        (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') &&
+        (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat, dynamicStats)) &&
+        (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') &&
+        (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') &&
+        (b.dropLowest === undefined || typeof b.dropLowest === 'boolean') &&
+        (b.mode === undefined || enums(b.mode, ['normal_threshold', 'direct_hp_marks'])) &&
+        (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id, 128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat, dynamicStats)) && (bonus.label === undefined || str(bonus.label, 32))))
+      break
+    case 'modify_resource':
+      valid = enums(b.target, ['self', 'targets']) && enums(b.resource, ['hp', 'stress', 'armor', 'hope', 'fear', 'indicator']) &&
+        enums(b.mode, ['heal', 'mark', 'add', 'subtract']) && dynamicIntValid(b.amount, 1, 99) &&
+        (b.resource !== 'indicator' || str(b.indicatorName, 32))
+      break
+    case 'adjust_clock':
+      valid = str(b.clockName, 60) && enums(b.mode, ['create', 'tick', 'reset', 'delete']) &&
+        (b.delta === undefined || dynamicIntValid(b.delta, -12, 12)) &&
+        (b.max === undefined || dynamicIntValid(b.max, 2, 12))
+      break
+  }
+  if (!valid) throw new Error('INVALID_STATUS_TRIGGER_BLOCK')
+  return input as unknown as StatusTriggerBlock
 }
 function conditionValid(c: unknown): boolean {
   if (!record(c)) return false
@@ -111,7 +169,7 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'select_targets': valid = enums(b.mode,['self','single','multi','area_around_self','area_around_target']) && enums(b.faction,['enemy','ally','any']) && enums(b.range,ranges) && (b.aoeRadius === undefined || enums(b.aoeRadius,aoeRanges)) && (b.maxCount === undefined || dynamicIntValid(b.maxCount,1,12)); break
         case 'roll_action_check': valid = enums(b.trait,['primary_weapon','secondary_weapon','spellcast',...traits]) && enums(b.advantage,['auto','normal','advantage','disadvantage']) && (b.modifier === undefined || dynamicIntValid(b.modifier,-99,99)) && (b.difficulty === undefined || b.difficulty === 'target_defense' || int(b.difficulty,0,99)); break
         case 'request_reaction_roll': valid = enums(b.trait,traits) && (b.difficulty === 'last_roll_total' || int(b.difficulty,0,99)); break
-        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
+        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.dropLowest === undefined || typeof b.dropLowest === 'boolean') && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
         case 'modify_resource': valid = enums(b.target,['self','targets']) && enums(b.resource,['hp','stress','armor','hope','fear','indicator']) && enums(b.mode,['heal','mark','add','subtract']) && dynamicIntValid(b.amount,1,99) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
         case 'apply_status': valid = enums(b.target,['self','targets']) && str(b.statusId,64) && str(b.label,64) && enums(b.polarity,polarity) && enums(b.expiresOn,expiry) && (b.stacks === undefined || dynamicIntValid(b.stacks,1,99)) && (b.visibility === undefined || enums(b.visibility,['public','gm_only'])) && effectsValid(b.effects); break
         case 'remove_status': valid = enums(b.target,['self','targets']) && (b.statusId !== undefined || b.clearPolarity !== undefined) && (b.statusId === undefined || str(b.statusId,64)) && (b.clearPolarity === undefined || enums(b.clearPolarity,polarity)) && (b.stacks === undefined || int(b.stacks,1,99)); break
@@ -121,12 +179,15 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset','delete']) && (b.delta === undefined || dynamicIntValid(b.delta,-12,12)) && (b.max === undefined || dynamicIntValid(b.max,2,12)); break
         case 'broadcast_log': valid = str(b.text,1000) && (b.title === undefined || str(b.title,80)) && (b.tag === undefined || str(b.tag,32)); break
         case 'play_vfx': {
-          valid = isOneShotVfxId(b.fxId) && enums(b.anchor, ['self', 'selected_target', 'map_point']) &&
-            (b.targetMode === undefined || b.anchor === 'selected_target' && enums(b.targetMode, ['first', 'each'])) &&
+          const spatial = VFX_BY_ID[b.fxId as VfxId]?.spatial
+          const isDirectional = spatial === 'line' || spatial === 'cone'
+          valid = isOneShotVfxId(b.fxId) && enums(b.anchor, ['self', 'selected_target', 'line', 'map_point']) &&
+            (b.targetMode === undefined || (b.anchor === 'selected_target' || b.anchor === 'line') && enums(b.targetMode, ['first', 'each'])) &&
             (b.point === undefined && b.anchor !== 'map_point' || b.anchor === 'map_point' && Array.isArray(b.point) && b.point.length === 2 && b.point.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= MAP_SIZE)) &&
             (b.color === undefined || isValidHexColor(b.color)) && (b.scale === undefined || typeof b.scale === 'number' && Number.isFinite(b.scale) && b.scale >= 0.25 && b.scale <= 3) &&
             (b.speed === undefined || typeof b.speed === 'number' && Number.isFinite(b.speed) && b.speed >= 0.25 && b.speed <= 3) &&
-            (b.anchor !== 'self' || VFX_BY_ID[b.fxId as VfxId]?.spatial !== 'line' && VFX_BY_ID[b.fxId as VfxId]?.spatial !== 'cone')
+            (!isDirectional || b.anchor !== 'self') &&
+            (isDirectional || b.anchor !== 'line')
           break
         }
       }
@@ -198,6 +259,7 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
           scaleStat ? `按${termZh(ACTION_DYNAMIC_STAT_ZH, scaleStat)}缩放` : '',
           b.bypassArmor ? '无视护甲' : '',
           b.halfDamage ? '减半' : '',
+          b.dropLowest ? '额外掷1弃最小' : '',
           b.mode === 'direct_hp_marks' ? '直接标记生命' : '',
         ].filter(Boolean)
         const modLabel = mods.length ? `（${mods.join('、')}）` : ''
@@ -241,9 +303,11 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
         if (b.scale !== undefined) modifiers.push(`${b.scale} 倍`)
         if (b.speed !== undefined && b.speed !== 1) modifiers.push(`${b.speed} 倍速`)
         const suffix = modifiers.length ? `（${modifiers.join(' · ')}）` : ''
+        if (b.anchor === 'line' || ((effect.spatial === 'line' || effect.spatial === 'cone') && b.anchor !== 'map_point')) {
+          return `以连线方式播放「${effect.nameZh}」${suffix}`
+        }
         if (effect.spatial === 'line' || effect.spatial === 'cone') {
-          const dest = b.anchor === 'map_point' ? '地图落点' : '目标'
-          return `从自身向${dest}播放「${effect.nameZh}」${suffix}`
+          return `从自身向地图落点播放「${effect.nameZh}」${suffix}`
         }
         const origin = b.anchor === 'self' ? '自身' : b.anchor === 'map_point' ? '地图落点' : '目标'
         return `在${origin}播放「${effect.nameZh}」${suffix}`

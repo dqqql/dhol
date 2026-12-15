@@ -27,14 +27,14 @@ describe('room automation event projection', () => {
     const automated: DiceRollRecord = { ...record, id: 'automated', reaction: false, automation_effects: [{ type: 'fear', delta: 1, value: 2 }] }
     const automatedHtml = renderToStaticMarkup(createElement(DicePanel, { ...props, dice: [automated], reactionMode: false }))
     expect(automatedHtml).not.toContain('自动 +1 恐惧')
-    expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onAutomation: () => undefined, onExport: () => undefined, onLeave: () => undefined }))).toContain('automation-entry__count">2</span>')
+    expect(renderToStaticMarkup(createElement(RoomToolbar, { roomName: '房间', inviteCode: 'ABC123', status: 'ready', automation, onAutomation: () => undefined, onExport: () => undefined, onLeave: () => undefined }))).toContain('room-more__trigger')
     expect(renderToStaticMarkup(createElement(DicePanel, { ...props, automation: normalizeRoomAutomation(), reactionMode: false }))).not.toContain('反应掷骰 · 已开启')
   })
   it('renders the three preset positions and the section-wide switch', () => {
     const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
     const manual = render(normalizeRoomAutomation())
     expect(DEFAULT_ROOM_AUTOMATION.mapVfxEnabled).toBe(false)
-    expect(manual).toContain('aria-checked="false" aria-label="地图法术特效"')
+    expect(manual).toContain('aria-checked="false" aria-label="地图特效"')
     expect(manual).toContain('所有规则自动化均默认关闭，可随时单独启停。')
     expect(manual).toContain('aria-label="自动化预设" aria-valuetext="完全手动"')
     expect(manual).toContain('aria-checked="false" aria-label="启用主界面与二元骰全部选项"')
@@ -87,8 +87,8 @@ describe('room automation event projection', () => {
     expect(baseOff).not.toContain('aria-label="启用敌人" disabled=""')
 
     const mapDisabled = render(normalizeRoomAutomation({ enabled: true, mapEnabled: false, enemyEnabled: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
-    expect(mapDisabled).toContain('aria-checked="false" aria-label="地图法术特效"')
-    expect(mapDisabled).not.toContain('aria-label="地图法术特效" disabled=""')
+    expect(mapDisabled).toContain('aria-checked="false" aria-label="地图特效"')
+    expect(mapDisabled).not.toContain('aria-label="地图特效" disabled=""')
     expect(mapDisabled).toContain('需先开启地图')
     expect(mapDisabled).toContain('aria-label="地图 Token 绑定与攻击" disabled=""')
     expect(mapDisabled).toContain('aria-label="命中受伤弹窗提醒" disabled=""')

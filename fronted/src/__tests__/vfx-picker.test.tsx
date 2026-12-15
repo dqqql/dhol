@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH } from '@dhgc/shared/desktop'
+import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, isOneShotVfxId, isStatusVfxId } from '@dhgc/shared/desktop'
 import VfxPickerDialog from '../desktop/vfx/VfxPickerDialog'
 import { previewLayoutFor } from '../desktop/vfx/preview-layout'
 
@@ -86,7 +86,8 @@ describe('VFX picker', () => {
     try {
       await act(async () => { root.render(<VfxPickerDialog mode="one_shot" onChoose={onChoose} onClose={() => {}} />) })
       const dialog = document.body.querySelector<HTMLDialogElement>('dialog.vfx-picker-modal')!
-      const oneShots = VFX_CATALOG.filter(item => !item.persistent && !item.groundPlaceable)
+      const oneShots = VFX_CATALOG.filter(item => isOneShotVfxId(item.id))
+      expect(oneShots).toHaveLength(68)
       const expectedCategories = Object.keys(VFX_CATEGORY_ZH).filter(cat => oneShots.some(item => item.category === cat))
       expect(dialog.querySelectorAll('[role="tab"]')).toHaveLength(expectedCategories.length + 1)
       expect(dialog.querySelector('input[aria-label="搜索特效"]')).toBeNull()
@@ -166,5 +167,30 @@ describe('VFX picker', () => {
       context.mockRestore()
       vi.useRealTimers()
     }
+  })
+
+  it('lists pure 20 persistent self status effects without category tabs in status mode', async () => {
+    ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    mounts.push(() => { act(() => root.unmount()); host.remove() })
+    const onChoose = vi.fn()
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    try {
+      await act(async () => { root.render(<VfxPickerDialog mode="status" onChoose={onChoose} onClose={() => {}} />) })
+      const dialog = document.body.querySelector<HTMLDialogElement>('dialog.vfx-picker-modal')!
+      expect(dialog.querySelectorAll('[role="tab"]')).toHaveLength(0)
+      expect(dialog.querySelector('input[aria-label="搜索特效"]')).toBeNull()
+      const expected = VFX_CATALOG.filter(item => isStatusVfxId(item.id))
+      expect(expected).toHaveLength(20)
+      const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      expect(options).toHaveLength(20)
+      expect(dialog.textContent).not.toContain('法术特效')
+      const shieldIdx = expected.findIndex(item => item.id === 'shield')
+      await act(async () => options[shieldIdx].click())
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.vfx-picker__choose')!.click())
+      expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ fxId: 'shield' }))
+    } finally { context.mockRestore() }
   })
 })

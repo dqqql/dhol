@@ -8,6 +8,42 @@ function trackSlots(max: number, marked: number): boolean[] {
   return Array.from({ length: max }, (_, idx) => idx < marked)
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function computeCardActionBarPos(
+  cardRect: Pick<DOMRect, 'left' | 'right' | 'top'>,
+  barWidth: number,
+  barHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  gap = 12,
+  margin = 12,
+  topSafe = 72,
+): { side: 'right' | 'left'; left: number; top: number } {
+  const maxTop = Math.max(topSafe, viewportHeight - barHeight - margin)
+  const top = Math.max(topSafe, Math.min(maxTop, Math.round(cardRect.top)))
+  const rightCandidate = Math.round(cardRect.right + gap)
+  if (rightCandidate + barWidth <= viewportWidth - margin) {
+    return { side: 'right', left: rightCandidate, top }
+  }
+  const leftCandidate = Math.max(margin, Math.round(cardRect.left - gap - barWidth))
+  return { side: 'left', left: leftCandidate, top }
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function computePopoverPlacement(
+  triggerRect: Pick<DOMRect, 'left' | 'right'>,
+  popoverWidth: number,
+  viewportWidth: number,
+  margin = 12,
+): { align: 'left' | 'right'; left: number } {
+  const rightEdgeIfLeftAligned = triggerRect.left + popoverWidth
+  if (rightEdgeIfLeftAligned <= viewportWidth - margin) {
+    return { align: 'left', left: Math.max(margin, Math.round(triggerRect.left)) }
+  }
+  const flippedLeft = Math.max(margin, Math.min(viewportWidth - margin - popoverWidth, Math.round(triggerRect.right - popoverWidth)))
+  return { align: 'right', left: flippedLeft }
+}
+
 export default function EnemyHandDock({
   hand,
   selectedId,
@@ -43,7 +79,7 @@ export default function EnemyHandDock({
 }) {
   const cardRefs = useRef(new Map<string, HTMLElement>())
   const actionBarRef = useRef<HTMLDivElement>(null)
-  const [actionBarPos, setActionBarPos] = useState<{ id: string; left: number } | null>(null)
+  const [actionBarPos, setActionBarPos] = useState<{ id: string; side: 'right' | 'left'; left: number; top: number } | null>(null)
 
   const measureAnchor = useCallback(() => {
     if (!selectedId) {
@@ -61,13 +97,16 @@ export default function EnemyHandDock({
       y: rect.top + 8,
     })
     const barWidth = actionBarRef.current?.offsetWidth || 224
-    setActionBarPos({
-      id: selectedId,
-      left: Math.max(12, Math.round(rect.left - 14 - barWidth)),
-    })
+    const barHeight = actionBarRef.current?.offsetHeight || 168
+    const placed = computeCardActionBarPos(rect, barWidth, barHeight, window.innerWidth, window.innerHeight)
+    setActionBarPos({ id: selectedId, ...placed })
   }, [selectedId, onSelectedAnchorChange])
 
   useEffect(() => {
+    if (selectedId) {
+      const el = cardRefs.current.get(selectedId)
+      el?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
+    }
     const rafId = window.requestAnimationFrame(measureAnchor)
     const timer = window.setTimeout(measureAnchor, 220)
     window.addEventListener('resize', measureAnchor)
@@ -76,7 +115,7 @@ export default function EnemyHandDock({
       window.clearTimeout(timer)
       window.removeEventListener('resize', measureAnchor)
     }
-  }, [measureAnchor, hand.length])
+  }, [measureAnchor, selectedId, hand.length])
 
   // Expose rect measurement callback for defeat flight
   const setCardNode = (instanceId: string) => (node: HTMLElement | null) => {
@@ -100,23 +139,33 @@ export default function EnemyHandDock({
   }, [defeatingIds, onMeasureCardRect])
 
   const selectedCard = selectedId ? hand.find(item => item.instanceId === selectedId) ?? null : null
-  const actionBarLeft = selectedId && actionBarPos?.id === selectedId ? actionBarPos.left : null
+  const activeBarPos = selectedId && actionBarPos?.id === selectedId ? actionBarPos : null
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState(false)
 
   if (hand.length === 0) return null
+
+  const toggleCollapsed = () => {
+    setCollapsed(prev => {
+      const next = !prev
+      if (next && selectedId) onSelectCard(null)
+      return next
+    })
+  }
 
   const mid = (hand.length - 1) / 2
 
   return (
-    <div className="enemy-hand-dock" aria-label="敌人手牌区">
-      {/* 选中手牌后的左侧方形确认框 */}
-      {selectedCard && (
+    <div className={`enemy-hand-dock ${collapsed ? 'is-collapsed' : ''}`} aria-label="敌人手牌区">
+      {/* 选中手牌后紧贴该卡片右上角的方形确认框（右边界塞不下时自动翻到卡片左上角） */}
+      {!collapsed && selectedCard && (
         <div
           ref={actionBarRef}
           className="enemy-action-bar"
+          data-side={activeBarPos?.side ?? 'right'}
           role="region"
           aria-label="攻击确认栏"
-          style={actionBarLeft === null ? { visibility: 'hidden' } : { left: `${actionBarLeft}px` }}
+          style={activeBarPos ? { left: `${activeBarPos.left}px`, top: `${activeBarPos.top}px` } : { visibility: 'hidden' }}
         >
           <div className="enemy-action-bar__info">
             <div className="enemy-action-attacker">
@@ -171,11 +220,22 @@ export default function EnemyHandDock({
         </div>
       )}
 
-        <div
-          className="enemy-hand-fan"
-          style={{ ['--hand-count' as string]: Math.max(2, hand.length) }}
-          onScroll={measureAnchor}
+      <div className={`enemy-hand-tray ${collapsed ? 'is-collapsed' : ''}`}>
+        <button
+          type="button"
+          className="enemy-hand-toggle"
+          aria-expanded={!collapsed}
+          onClick={toggleCollapsed}
         >
+          {collapsed ? `展开手牌 (${hand.length})` : '收起手牌'}
+        </button>
+
+        <div className="enemy-hand-backdrop" onScroll={measureAnchor}>
+          <div
+            className="enemy-hand-fan"
+            data-hand-count={hand.length}
+            style={{ ['--hand-count' as string]: Math.max(2, hand.length) }}
+          >
           {hand.map((card, index) => {
             const isSelected = card.instanceId === selectedId
             const isDefeating = defeatingIds.has(card.instanceId)
@@ -361,7 +421,9 @@ export default function EnemyHandDock({
               </article>
             )
           })}
+          </div>
         </div>
+      </div>
     </div>
   )
 }

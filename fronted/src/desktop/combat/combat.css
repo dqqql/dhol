@@ -255,15 +255,15 @@
 .enemy-action-bar {
   pointer-events: auto;
   position: fixed;
-  bottom: 14px;
-  z-index: 60;
-  width: 224px;
+  z-index: 800;
+  width: min(224px, calc(100vw - 24px));
   display: grid;
   gap: 10px;
   padding: 12px;
   background: var(--combat-surface);
   color: var(--combat-ink);
   border: 2px solid var(--combat-border);
+  border-radius: 0;
   box-shadow: 6px 6px 0 var(--combat-shadow);
 }
 
@@ -380,13 +380,18 @@
 }
 
 .enemy-hand-fan {
-  width: 100%;
-  overflow: visible;
+  width: max-content;
+  min-width: 100%;
   pointer-events: none;
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   align-items: flex-end;
-  padding: 18px 18px 0;
+  padding: 28px 24px 8px;
+  box-sizing: border-box;
+}
+
+.enemy-hand-fan[data-hand-count="1"] .enemy-hand-card {
+  margin: 0;
 }
 
 /* 敌人手牌卡片：默认展示名字与战斗数据，悬停仅边框高光，单击完整弹出生命/压力控制 */
@@ -395,7 +400,7 @@
   position: relative;
   width: 290px;
   flex-shrink: 0;
-  margin: 0 clamp(-88px, calc((100vw - 64px - 290px * var(--hand-count, 2)) / (2 * (var(--hand-count, 2) - 1))), -12px);
+  margin: 0 clamp(-68px, calc((100vw - 120px - 290px * var(--hand-count, 2)) / (2 * (var(--hand-count, 2) - 1))), -10px);
   background: var(--combat-surface);
   color: var(--combat-ink);
   border: 2px solid var(--combat-border);
@@ -884,4 +889,79 @@
 @media (prefers-reduced-motion: reduce) {
   .enemy-pip--hp.filled, .btn-combat-entry.is-absorbing { animation: none; }
   .enemy-hand-card, .enemy-card-hp-strip span { transition: none; }
+}
+
+/* 底部手牌区：半透明矩形底板 + 顶部正中央收起/展开开关 */
+.enemy-hand-tray {
+  position: relative;
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  transform: translateY(0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.enemy-hand-tray.is-collapsed {
+  transform: translateY(100%);
+}
+.enemy-hand-toggle {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  min-height: 28px;
+  padding: 4px 14px;
+  border: 2px solid var(--border);
+  border-bottom: 0;
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 2;
+}
+.enemy-hand-toggle:hover {
+  background: var(--ink);
+  color: var(--surface);
+}
+.enemy-hand-backdrop {
+  pointer-events: auto;
+  width: fit-content;
+  min-width: min(340px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  display: flex;
+  justify-content: safe center;
+  border: 2px solid var(--border);
+  border-bottom: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-sizing: border-box;
+}
+.enemy-hand-backdrop::-webkit-scrollbar {
+  height: 6px;
+}
+.enemy-hand-backdrop::-webkit-scrollbar-track {
+  background: transparent;
+}
+.enemy-hand-backdrop::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink-secondary) 45%, transparent);
+  border-radius: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .enemy-hand-tray {
+    transition: none;
+  }
 }

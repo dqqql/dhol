@@ -334,7 +334,7 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 
 【伤害与资源】
 4. deal_damage（造成伤害）:
-   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
+   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, dropLowest?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
    （说明：conditionalBonuses 最多 4 条，按每个命中目标分别判定；按熟练度缩放请填写 scaleByStat: "proficiency"）
 5. modify_resource（增减/恢复资源）:
    { kind: "modify_resource", id, target: "self" | "targets", resource: "hp" | "stress" | "armor" | "hope" | "fear" | "indicator", indicatorName?: "仅indicator必填 1~32字", mode: "heal" | "mark" | "add" | "subtract", amount: DynamicInt(1..99) }
@@ -368,8 +368,9 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
     { kind: "adjust_clock", id, clockName: "<1~60字>", mode: "create" | "tick" | "reset" | "delete", delta?: DynamicInt(-12..12), max?: DynamicInt(2..12) }
 13. broadcast_log（播报叙事卡）:
     { kind: "broadcast_log", id, title?: "<1~80字>", text: "<1~1000字>", tag?: "<1~32字>" }
-14. play_vfx（播放一次性法术特效）:
-    { kind: "play_vfx", id, fxId: "<VFX 目录中一次性非持续项 ID>", anchor: "self" | "selected_target", color?: "#RRGGBB", scale?: <0.25..3>, speed?: <0.25..3> }
+14. play_vfx（播放特效）:
+    { kind: "play_vfx", id, fxId: "<VFX 目录中 65 项一次性特效 + ray/duel/tether>", anchor: "selected_target" | "self" | "line", color?: "#RRGGBB", scale?: <0.25..3>, speed?: <0.25..3> }
+    （注：连线/锥形类特效锁定为 "line"（自身 → 目标）；其余普通特效仅选 "selected_target"（目标）或 "self"（自身））
     （定点/自身特效可选 anchor="self" 或 "selected_target"；line/cone 方向特效固定 anchor="selected_target"，自动从自身向每个已选目标播放。仅播放一次性特效，不更改战斗数值。）
 
 五、标准范例 JSON（严格合法，可直接作为参考）

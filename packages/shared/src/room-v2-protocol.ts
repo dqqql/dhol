@@ -5,7 +5,8 @@ import { parseMapOperation, type MapChange, type MapOperation } from './room-map
 import { MAP_SIZE, type MapPoint } from './room-map'
 import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
 import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
-import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusPolarity } from './action-dsl'
+import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusClearOn, type StatusPolarity } from './action-dsl'
+import { BUILTIN_STATUS_ID_SET, STATUS_CLEAR_ON_VALUES, validateRoomStatusDef, type RoomStatusDef } from './status-dsl'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
@@ -55,6 +56,11 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'character.saveActions'; name: string; generation: number; actions: ActionScript[] }
   | { type: 'status.apply'; status: Omit<ActorStatus, 'createdAt'> }
   | { type: 'status.remove'; actorKey: ActorKey; statusId?: string; id?: string; clearPolarity?: StatusPolarity; stacks?: number }
+  | { type: 'status.tickClear'; actorKey: ActorKey; clearOn: Exclude<StatusClearOn, 'manual'> }
+  | { type: 'statusDef.save'; def: RoomStatusDef }
+  | { type: 'statusDef.delete'; id: string }
+  | { type: 'room.setScene'; active: boolean }
+  | { type: 'map.setSpotlight'; tokenId: string | null }
   | { type: 'action.sendInteraction'; interaction: Omit<ActionInteractionPrompt, 'createdAt'> }
   | { type: 'action.resolveInteraction'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
 )
@@ -88,6 +94,9 @@ export type RoomEvent = EventBase & (
   | { type: 'clock.deleted'; id: string }
   | { type: 'character.actionsChanged'; name: string; generation: number; actions: ActionScript[] }
   | { type: 'status.changed'; statuses: ActorStatus[] }
+  | { type: 'statusDef.changed'; statusDefs: RoomStatusDef[] }
+  | { type: 'room.sceneChanged'; sceneActive: boolean; statuses?: ActorStatus[] }
+  | { type: 'map.spotlightChanged'; spotlightTokenId: string | null; statuses?: ActorStatus[] }
   | { type: 'room.batched'; events: RoomEvent[] }
   | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }
   | { type: 'action.interactionResolved'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
@@ -134,7 +143,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_COMMAND')
   const command = { ...value as Record<string, unknown> }
   if (command.protocolVersion !== 2 || typeof command.requestId !== 'string' || !/^[\w-]{1,128}$/.test(command.requestId)) throw new Error('INVALID_COMMAND')
-  if (typeof command.type === 'string' && command.type.startsWith('map.')) {
+  if (typeof command.type === 'string' && command.type.startsWith('map.') && command.type !== 'map.setSpotlight') {
     return { ...parseMapOperation(command), protocolVersion: 2, requestId: command.requestId }
   }
   if (command.type === 'character.adjustHope' || command.type === 'character.setMark' || command.type === 'character.addIndicator' || command.type === 'character.adjustIndicator' || command.type === 'character.delete') {
@@ -160,6 +169,31 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         (command.id === undefined || (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id))) &&
         (command.clearPolarity === undefined || ['buff','debuff','neutral'].includes(String(command.clearPolarity))) &&
         (command.stacks === undefined || Number.isSafeInteger(command.stacks) && (command.stacks as number) >= 1 && (command.stacks as number) <= 99)) return command as unknown as MutationCommand
+      break
+    case 'status.tickClear':
+      if (typeof command.actorKey === 'string' && /^(pc|enemy):[^:]{1,120}$/.test(command.actorKey) &&
+        typeof command.clearOn === 'string' && command.clearOn !== 'manual' && STATUS_CLEAR_ON_VALUES.includes(command.clearOn as StatusClearOn)) {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, actorKey: command.actorKey as ActorKey, clearOn: command.clearOn as Exclude<StatusClearOn, 'manual'> }
+      }
+      break
+    case 'statusDef.save':
+      try {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, def: validateRoomStatusDef(command.def) }
+      } catch { break }
+    case 'statusDef.delete':
+      if (typeof command.id === 'string' && /^[\w-]{1,64}$/.test(command.id) && !BUILTIN_STATUS_ID_SET.has(command.id)) {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id }
+      }
+      break
+    case 'room.setScene':
+      if (typeof command.active === 'boolean') {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, active: command.active }
+      }
+      break
+    case 'map.setSpotlight':
+      if (command.tokenId === null || (typeof command.tokenId === 'string' && /^[\w-]{1,128}$/.test(command.tokenId))) {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, tokenId: command.tokenId }
+      }
       break
     case 'room.batch':
       if (Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 8) {

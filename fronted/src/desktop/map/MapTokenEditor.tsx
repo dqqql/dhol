@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { mapTokenSize, type ActorStatus, type MapToken, type MapTokenBinding, type MapTokenSize } from '@dhgc/shared/desktop'
+import { mapTokenSize, type ActorStatus, type MapToken, type MapTokenBinding, type MapTokenSize, type RoomStatusDef } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import StatusAddPopover from '../components/StatusAddPopover'
 import { tokenActorKey } from './map-geometry'
@@ -21,6 +21,7 @@ export default function MapTokenEditor({
   canUnbind,
   enemyHand,
   tokenStatuses,
+  statusDefs = [],
   onApplyStatus,
   onRemoveStatus,
 }: {
@@ -36,6 +37,7 @@ export default function MapTokenEditor({
   canUnbind: boolean
   enemyHand: EnemyHandCard[]
   tokenStatuses: ActorStatus[]
+  statusDefs?: readonly RoomStatusDef[]
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
   onRemoveStatus?: (status: ActorStatus) => void
 }) {
@@ -134,7 +136,7 @@ export default function MapTokenEditor({
         </div>}
       </div>
       <div className="room-map-editor-actions">
-        {actionEditorEnabled && actorKey && (
+        {actorKey && (tokenStatuses.length > 0 || onApplyStatus || actionEditorEnabled) && (
           <div className="room-map-token-statuses" aria-label="Token 状态">
             {tokenStatuses.map(status => (
               <span key={status.id} className={`room-map-status-pill room-map-status-pill--${status.polarity}`}>
@@ -142,7 +144,7 @@ export default function MapTokenEditor({
                 {onRemoveStatus && <button type="button" aria-label={`移除 ${status.label}`} onClick={() => onRemoveStatus(status)}>×</button>}
               </span>
             ))}
-            {onApplyStatus && <StatusAddPopover actorKey={actorKey} onApplyStatus={onApplyStatus} map />}
+            {onApplyStatus && <StatusAddPopover actorKey={actorKey} statusDefs={statusDefs} onApplyStatus={onApplyStatus} map />}
           </div>
         )}
         {bindingEnabled && (token.binding ? <span className="room-map-binding-pill"><span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyEnabled && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}

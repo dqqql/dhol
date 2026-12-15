@@ -1,12 +1,12 @@
 import { lazy, Suspense, useState } from 'react'
-import type { ActionScript, ActorStatus, CharacterSummary, TrackResource } from '@dhgc/shared/desktop'
+import type { ActionScript, ActorStatus, CharacterSummary, RoomStatusDef, TrackResource } from '@dhgc/shared/desktop'
 import CharacterSummaryCard from './CharacterSummaryCard'
 import NotesLoadingDialog from './NotesLoadingDialog'
 import { charactersOnPage, pageCount } from './pagination'
 
 const CharacterNotesDialog = lazy(() => import('./CharacterNotesDialog'))
 
-export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onActions, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, memberNames = {}, onBindOwner, actionEditorEnabled = false, characterActions = {}, statuses = [], onApplyStatus, onRemoveStatus }: {
+export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onActions, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, memberNames = {}, onBindOwner, actionEditorEnabled = false, statusAutomationEnabled = false, statusDefs = [], characterActions = {}, statuses = [], onApplyStatus, onRemoveStatus }: {
   roomId: string
   characters: CharacterSummary[]
   page: number
@@ -30,6 +30,8 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
   memberNames?: Record<string, string>
   onBindOwner?: (character: CharacterSummary, playerId: string | null) => void
   actionEditorEnabled?: boolean
+  statusAutomationEnabled?: boolean
+  statusDefs?: readonly RoomStatusDef[]
   characterActions?: Record<string, ActionScript[]>
   statuses?: ActorStatus[]
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
@@ -76,6 +78,8 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
             onQuickRollStat={onQuickRollStat}
             binding={binding}
             actionEditorEnabled={actionEditorEnabled}
+            statusAutomationEnabled={statusAutomationEnabled}
+            statusDefs={statusDefs}
             equippedActionCount={(characterActions[character.name] ?? []).filter(action => action.equipped).length}
             statuses={statuses.filter(status => status.actorKey === `pc:${character.name}`)}
             onApplyStatus={onApplyStatus}

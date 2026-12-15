@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap } from '@dhgc/shared/desktop'
+import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, resolveActorStatusModifiers, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap, type RoomStatusDef } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import { resolveDynamicInt } from '../actions/action-runner'
@@ -76,26 +76,42 @@ function cellIndex(value: number) {
 }
 
 function groundVfxHitRadius(item: MapGroundVfx): number {
-  if (item.geometry.kind === 'line') return 0.65
+  if (item.geometry.kind === 'line' || item.geometry.kind === 'token_line') return 0.65
   const baseRadius = VFX_BY_ID[item.fxId].radiusCells * (item.scale ?? 1)
   return clamp(baseRadius > 0 ? baseRadius * 0.5 : 0.75, 0.75, 2.0)
 }
 
-function groundVfxDistance(item: MapGroundVfx, point: MapPoint): number {
+function resolveGroundVfxLine(item: MapGroundVfx, tokens: ReadonlyMap<string, MapToken>): [MapPoint, MapPoint] | null {
+  if (item.geometry.kind === 'line') return [item.geometry.from, item.geometry.to]
+  if (item.geometry.kind === 'token_line') {
+    const { fromTokenId, toTokenId } = item.geometry
+    const fromToken = tokens.get(fromTokenId)
+    const toToken = tokens.get(toTokenId)
+    if (!fromToken || !toToken) return null
+    const fromHalf = mapTokenSize(fromToken) / 2
+    const toHalf = mapTokenSize(toToken) / 2
+    return [[fromToken.x + fromHalf, fromToken.y + fromHalf], [toToken.x + toHalf, toToken.y + toHalf]]
+  }
+  return null
+}
+
+function groundVfxDistance(item: MapGroundVfx, point: MapPoint, tokens: ReadonlyMap<string, MapToken>): number {
   if (item.geometry.kind === 'point') {
     return Math.hypot(point[0] - item.geometry.point[0], point[1] - item.geometry.point[1])
   }
-  const [a, b] = [item.geometry.from, item.geometry.to]
+  const segment = resolveGroundVfxLine(item, tokens)
+  if (!segment) return Infinity
+  const [a, b] = segment
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const t = dx || dy ? clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy), 0, 1) : 0
   return Math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dy)
 }
 
-function findGroundVfxAt(items: readonly MapGroundVfx[], point: MapPoint): MapGroundVfx | null {
+function findGroundVfxAt(items: readonly MapGroundVfx[], point: MapPoint, tokens: ReadonlyMap<string, MapToken>): MapGroundVfx | null {
   let best: MapGroundVfx | null = null
   let bestDist = Infinity
   for (const item of items) {
-    const dist = groundVfxDistance(item, point)
+    const dist = groundVfxDistance(item, point, tokens)
     if (dist <= groundVfxHitRadius(item) && dist < bestDist) {
       best = item
       bestDist = dist
@@ -271,6 +287,11 @@ export default function MapPanel({
   characters,
   characterActions = {},
   statuses = [],
+  statusDefs = [],
+  sceneActive = false,
+  spotlightTokenId = null,
+  onToggleScene,
+  onSetSpotlight,
   onMapAttack,
   onExecuteAction,
   tokenMoveModes = {},
@@ -291,6 +312,11 @@ export default function MapPanel({
   characters: CharacterSummary[]
   characterActions?: Record<string, ActionScript[]>
   statuses?: ActorStatus[]
+  statusDefs?: readonly RoomStatusDef[]
+  sceneActive?: boolean
+  spotlightTokenId?: string | null
+  onToggleScene?: () => void
+  onSetSpotlight?: (tokenId: string | null) => void
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
   onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargets: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) => Promise<void>
   tokenMoveModes?: Record<string, 'knockback' | 'pull'>
@@ -663,7 +689,7 @@ export default function MapPanel({
   }
 
   function eraseGroundVfx(point: MapPoint) {
-    const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+    const hit = findGroundVfxAt(map.groundVfx ?? [], point, projected.tokens)
     if (hit) {
       submit({ type: 'map.vfx.delete', id: hit.id })
       setHoverGroundVfxId(null)
@@ -755,6 +781,11 @@ export default function MapPanel({
       const token = projected.tokens.get(id)
       setSelectedId(id)
       if (token) {
+        const key = tokenActorKey(token)
+        if (automation.statusAutomationEnabled && key && resolveActorStatusModifiers(key, statuses, true, statusDefs).flags.preventMovement) {
+          sync.ui.setNotice(`「${token.name}」处于禁止移动状态，无法拖动`)
+          return
+        }
         const offset: MapPoint = [
           Number(node?.getAttribute('data-offset-x')),
           Number(node?.getAttribute('data-offset-y')),
@@ -803,7 +834,7 @@ export default function MapPanel({
       if (strokeId) {
         setHoverGroundVfxId(null)
       } else {
-        const hit = findGroundVfxAt(map.groundVfx ?? [], point)
+        const hit = findGroundVfxAt(map.groundVfx ?? [], point, projected.tokens)
         setHoverGroundVfxId(hit?.id ?? null)
       }
     }
@@ -841,13 +872,15 @@ export default function MapPanel({
     if (!active || active.pointer !== event.pointerId) return
     gesture.current = null
 
-    if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId && automation.enabled) {
+    if (!cancelled && active.type === 'pan' && active.button === 2 && !active.moved && Math.hypot(event.clientX - active.startClient[0], event.clientY - active.startClient[1]) < 4 && active.tokenId) {
       const token = projected.tokens.get(active.tokenId)
       const binding = token?.binding
-      if (binding?.kind === 'enemy' && automation.enemyEnabled && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
+      if (automation.enabled && binding?.kind === 'enemy' && automation.enemyEnabled && automation.mapCombatBinding && isGm && enemyHand.some(card => card.instanceId === binding.enemyId)) {
         openContextMenu({ kind: 'enemy', tokenId: active.tokenId, x: event.clientX, y: event.clientY })
-      } else if (binding?.kind === 'character' && automation.actionEditor && (isGm || binding.characterName === myBoundCharacterName)) {
+      } else if (automation.enabled && binding?.kind === 'character' && automation.actionEditor && (isGm || binding.characterName === myBoundCharacterName)) {
         openContextMenu({ kind: 'character', tokenId: active.tokenId, characterName: binding.characterName, x: event.clientX, y: event.clientY })
+      } else if (token && onSetSpotlight) {
+        openContextMenu({ kind: 'token', tokenId: active.tokenId, tokenName: token.name, x: event.clientX, y: event.clientY })
       }
     }
 
@@ -889,6 +922,7 @@ export default function MapPanel({
   const mapBoard = (
         <svg
           ref={board}
+          data-spotlight-active={spotlightTokenId ? 'true' : undefined}
           className={`room-map-board ${isPanning ? 'is-panning' : ''} ${isSpaceHeld ? 'is-space-held' : ''}`}
           data-tool={minimized ? 'readonly' : tool}
           aria-label="40 × 40 格房间地图"
@@ -948,8 +982,9 @@ export default function MapPanel({
                 </g>
               )
             }
-            const [x1, y1] = item.geometry.from
-            const [x2, y2] = item.geometry.to
+            const segment = resolveGroundVfxLine(item, projected.tokens)
+            if (!segment) return null
+            const [[x1, y1], [x2, y2]] = segment
             return (
               <g key={`vfx-${item.id}`} data-ground-vfx-id={item.id} data-vfx-hovered={isHovered || undefined} pointerEvents="none">
                 {isHovered && (
@@ -1060,6 +1095,7 @@ export default function MapPanel({
                   )
                 )
                 const isSelected = !minimized && selectedId === token.id
+                const isSpotlighted = spotlightTokenId === token.id
                 const isAttackTarget = Boolean((aiming && targetCharacter(token)) || actionAiming)
                 const isActionSelected = effectiveActionTargetIds.has(token.id)
                 const inRange = !minimized && !isSelected && rangeSource !== null && activeRange !== null && tokenTouchesRange(rangeSource, activeRange.radius, token)
@@ -1073,6 +1109,7 @@ export default function MapPanel({
                     data-token-id={token.id}
                     data-cell={`${token.x},${token.y}`}
                     data-token-size={footprint}
+                    data-spotlighted={isSpotlighted || undefined}
                     data-in-range={inRange || undefined}
                     data-token-status={projected.pendingTokens.has(token.id) ? 'pending' : 'confirmed'}
                     data-move-mode={tokenMoveModes[token.id] ?? 'knockback'}
@@ -1085,7 +1122,15 @@ export default function MapPanel({
                       {token.name}
                     </title>
 
-                    {/* 选中高亮光环 */}
+                    {/* 聚焦：地面柔影 + 整个 Token 轻微悬浮、倾斜并缓慢呼吸（其余 Token 在 CSS 中退居次层） */}
+                    {isSpotlighted && (
+                      <ellipse className="room-map-spotlight-shadow" data-spotlight-token={token.id} cx={centerX} cy={centerY + size / 2 - 0.02} rx={size * 0.36} ry={size * 0.07} pointerEvents="none" />
+                    )}
+                    <g
+                      className={isSpotlighted ? 'room-map-spotlight-float' : undefined}
+                      style={isSpotlighted ? { transformOrigin: `${centerX}px ${centerY}px` } : undefined}
+                    >
+{/* 选中高亮光环 */}
                     {isSelected && (
                       <g className="room-map-selection-halo">
                         <circle
@@ -1101,7 +1146,7 @@ export default function MapPanel({
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
                     {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
-                    {!minimized && automation.enabled && automation.actionEditor && tokenStatuses.length > 0 && (
+                    {!minimized && tokenStatuses.length > 0 && (
                       <TokenStatusBadges token={token} statuses={tokenStatuses} />
                     )}
                     {isAttackTarget && <circle className="room-map-range-highlight" cx={centerX} cy={centerY} r={size / 2 + 0.035} fill="none" stroke={aiming?.targetId === token.id || isActionSelected ? 'var(--semantic-enemy)' : 'var(--theme-mapHighlight)'} strokeWidth={aiming?.targetId === token.id || isActionSelected ? '0.085' : '0.065'} pointerEvents="none" />}
@@ -1135,6 +1180,7 @@ export default function MapPanel({
                       </g>
                     )}
                     <circle cx={centerX} cy={centerY} r={size / 2} fill="transparent" />
+                    </g>
                   </g>
                 )
               })
@@ -1202,6 +1248,16 @@ export default function MapPanel({
           </p>
         </div>
         <div className="room-map-window-actions">
+          {isGm && onToggleScene && (
+            <button
+              type="button"
+              className={`room-map-close room-map-scene-btn ${sceneActive ? 'is-active' : ''}`}
+              disabled={!connected}
+              onClick={onToggleScene}
+            >
+              {sceneActive ? '结束场景' : '开始场景'}
+            </button>
+          )}
           <button type="button" className="room-map-close" onClick={minimizeMap}>最小化</button>
           <button type="button" className="room-map-close" onClick={closeMap}>关闭</button>
         </div>
@@ -1379,7 +1435,7 @@ export default function MapPanel({
       <div className="room-map-board-container">
         <div className="room-map-vfx-stage">
           {mapBoard}
-          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} />}
+          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
         </div>
       </div>
 
@@ -1403,6 +1459,11 @@ export default function MapPanel({
         <MapContextMenu
           menu={contextMenu}
           actions={contextMenu.kind === 'character' ? characterActions[contextMenu.characterName] : undefined}
+          isSpotlighted={spotlightTokenId === contextMenu.tokenId}
+          onToggleSpotlight={onSetSpotlight ? () => {
+            onSetSpotlight(spotlightTokenId === contextMenu.tokenId ? null : contextMenu.tokenId)
+            dismissContextMenu()
+          } : undefined}
           onDismiss={dismissContextMenu}
           onAttack={() => {
             const token = projected.tokens.get(contextMenu.tokenId)
@@ -1503,6 +1564,7 @@ export default function MapPanel({
               const key = tokenActorKey(selected)
               return key ? statuses.filter(s => s.actorKey === key) : []
             })()}
+            statusDefs={statusDefs}
             onApplyStatus={onApplyStatus}
             onRemoveStatus={onRemoveStatus}
           />

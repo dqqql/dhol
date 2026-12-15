@@ -1,4 +1,4 @@
-import { VFX_BY_ID, isGroundPlaceableVfxId, isValidHexColor } from './vfx-catalog'
+import { VFX_BY_ID, isGroundPlaceableVfxId, isTokenLineVfxId, isValidHexColor } from './vfx-catalog'
 
 export const MAP_SIZE = 40
 export const MAP_MESSAGE_BYTES = 16 * 1024
@@ -26,7 +26,10 @@ export type MapPoint = [number, number]
 export interface MapEnemyStatus { hpMarked: number; hpMax: number; stressMarked: number; stressMax: number }
 export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
-export type MapVfxGeometry = { kind: 'point'; point: MapPoint } | { kind: 'line'; from: MapPoint; to: MapPoint }
+export type MapVfxGeometry =
+  | { kind: 'point'; point: MapPoint }
+  | { kind: 'line'; from: MapPoint; to: MapPoint }
+  | { kind: 'token_line'; fromTokenId: string; toTokenId: string }
 export interface MapGroundVfx { id: string; fxId: import('./vfx-catalog').VfxId; geometry: MapVfxGeometry; color?: string; scale?: number; speed?: number; createdBy: string }
 export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; groundVfx?: MapGroundVfx[]; overlay?: string | null }
 export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [], groundVfx: [] }
@@ -145,12 +148,21 @@ function point(value: unknown): MapPoint {
 }
 function groundVfx(value: unknown, createdBy?: string): MapGroundVfx {
   const item = record(value)
-  if (!isGroundPlaceableVfxId(item.fxId)) invalid()
   const geometry = record(item.geometry)
-  const shape: MapVfxGeometry = geometry.kind === 'point'
-    ? { kind: 'point', point: point(geometry.point) }
-    : geometry.kind === 'line' ? { kind: 'line', from: point(geometry.from), to: point(geometry.to) } : invalid()
-  if (VFX_BY_ID[item.fxId].spatial !== shape.kind) invalid()
+  let shape: MapVfxGeometry
+  if (geometry.kind === 'token_line') {
+    if (!isTokenLineVfxId(item.fxId)) invalid()
+    const fromTokenId = identifier(geometry.fromTokenId)
+    const toTokenId = identifier(geometry.toTokenId)
+    if (fromTokenId === toTokenId) invalid()
+    shape = { kind: 'token_line', fromTokenId, toTokenId }
+  } else {
+    if (!isGroundPlaceableVfxId(item.fxId)) invalid()
+    shape = geometry.kind === 'point'
+      ? { kind: 'point', point: point(geometry.point) }
+      : geometry.kind === 'line' ? { kind: 'line', from: point(geometry.from), to: point(geometry.to) } : invalid()
+    if (VFX_BY_ID[item.fxId].spatial !== shape.kind) invalid()
+  }
   if (item.color !== undefined && !isValidHexColor(item.color)) invalid()
   if (item.scale !== undefined && (typeof item.scale !== 'number' || !Number.isFinite(item.scale) || item.scale < 0.25 || item.scale > 3)) invalid()
   if (item.speed !== undefined && (typeof item.speed !== 'number' || !Number.isFinite(item.speed) || item.speed < 0.25 || item.speed > 3)) invalid()
