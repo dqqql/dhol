@@ -9,6 +9,7 @@ import {
   THEME_ZONES,
   computePillPositions,
   computePopoverPosition,
+  zoneDisplayLabel,
   type CustomKey,
   type MeasuredZone,
   type PresetId,
@@ -326,6 +327,9 @@ export default function ThemeEditOverlay({
   const contrastWarning = currentSlot ? getContrastWarning(draft, currentSlot.key) : null
   const isCustomSlot = currentSlot ? isHexColor(draft.custom[currentSlot.key]) : false
   const pageZone = THEME_ZONES.find(z => z.isPage)!
+  const isLanding = zones.some(z => z.isLanding) || Boolean(document.querySelector('.desktop-landing'))
+  const activeLabel = activeZone ? zoneDisplayLabel(activeZone, isLanding) : ''
+  const currentSlotLabel = currentSlot ? zoneDisplayLabel(currentSlot, isLanding) : ''
 
   const content = (
     <div
@@ -353,7 +357,7 @@ export default function ThemeEditOverlay({
           <span className="theme-edit-bar__dot" aria-hidden="true" />
           <strong>调色编辑模式</strong>
           <span className="theme-edit-bar__hint">
-            {activeZone ? `正在编辑：${activeZone.label}` : '点击任意高亮区域修改颜色'}
+            {activeZone ? `正在编辑：${activeLabel}` : '点击任意高亮区域修改颜色'}
           </span>
         </div>
         <div className="theme-edit-bar__actions">
@@ -376,9 +380,10 @@ export default function ThemeEditOverlay({
         </div>
       </div>
 
-      {zones.map(({ spec, rect }, index) => {
+      {zones.map(({ spec, rect, isLanding: zoneIsLanding }, index) => {
         const isActive = activeZoneId === spec.id
         const previewColor = resolveColor(draft, spec.slots[0].key)
+        const label = zoneDisplayLabel(spec, zoneIsLanding ?? isLanding)
         return (
           <button
             key={spec.id}
@@ -392,7 +397,7 @@ export default function ThemeEditOverlay({
               height: `${rect.height}px`,
               '--zone-index': index,
             } as CSSProperties}
-            aria-label={`编辑${spec.label}颜色`}
+            aria-label={`编辑${label}颜色`}
             aria-pressed={isActive}
             onClick={event => {
               event.stopPropagation()
@@ -404,7 +409,7 @@ export default function ThemeEditOverlay({
               className="theme-edit-zone__pill"
             >
               <i className="theme-edit-zone__swatch" style={{ background: previewColor }} aria-hidden="true" />
-              <span>{spec.label}</span>
+              <span>{label}</span>
             </span>
           </button>
         )
@@ -435,14 +440,14 @@ export default function ThemeEditOverlay({
           ref={popoverRef}
           className="theme-edit-popover"
           role="dialog"
-          aria-label={`调整${activeZone.label}颜色`}
+          aria-label={`调整${activeLabel}颜色`}
           style={{ left: `${popoverPos.left}px`, top: `${popoverPos.top}px`, maxHeight: `calc(100dvh - ${barBottom + 24}px)` }}
           onClick={event => event.stopPropagation()}
         >
           <div className="theme-edit-popover__head">
             <div>
               <small>{presets[draft.preset].name}</small>
-              <strong>{activeZone.label}</strong>
+              <strong>{activeLabel}</strong>
             </div>
             <button
               type="button"
@@ -476,7 +481,7 @@ export default function ThemeEditOverlay({
                     }}
                   >
                     <i style={{ background: slotColor }} aria-hidden="true" />
-                    <span>{slot.label}</span>
+                    <span>{zoneDisplayLabel(slot, isLanding)}</span>
                   </button>
                 )
               })}
@@ -485,10 +490,10 @@ export default function ThemeEditOverlay({
 
           <div className="theme-edit-popover__picker">
             <label className="theme-edit-popover__color-label">
-              <span>{currentSlot.label}</span>
+              <span>{currentSlotLabel}</span>
               <input
                 type="color"
-                aria-label={`${activeZone.label} ${currentSlot.label} 取色器`}
+                aria-label={`${activeLabel} ${currentSlotLabel} 取色器`}
                 value={currentColor}
                 onChange={event => applyColor(currentSlot.key, event.target.value.toUpperCase())}
               />

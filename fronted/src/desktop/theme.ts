@@ -348,6 +348,7 @@ export function computePopoverPosition(
 export interface ThemeZoneSlot {
   key: CustomKey
   label: string
+  landingLabel?: string
 }
 
 export type PillPlacement =
@@ -371,6 +372,7 @@ export type PillPlacement =
 export interface ThemeZoneSpec {
   id: string
   label: string
+  landingLabel?: string
   selectors: string[]
   slots: ThemeZoneSlot[]
   isPage?: boolean
@@ -380,20 +382,24 @@ export interface ThemeZoneSpec {
   priority?: number
 }
 
+export function zoneDisplayLabel(spec: Pick<ThemeZoneSpec, 'label' | 'landingLabel'>, isLanding = false): string {
+  return isLanding && spec.landingLabel ? spec.landingLabel : spec.label
+}
+
 export const THEME_ZONES: ThemeZoneSpec[] = [
   { id: 'topbar', label: '顶部导航底色', selectors: ['.room-toolbar', '.landing-window__head'], slots: [{ key: 'topbarBg', label: '顶部导航底色' }], placements: ['outside-bottom-right', 'outside-top-right', 'border-top-right', 'outside-bottom-left', 'inside-tr'], landingPlacements: ['outside-top-center', 'outside-bottom-right', 'outside-top-right'], priority: 2 },
   { id: 'topbarText', label: '导航文字', selectors: ['.room-toolbar__brand', '.landing-window__head h1'], slots: [{ key: 'topbarText', label: '导航文字' }], placements: ['outside-top-left', 'outside-right-center', 'outside-bottom-left', 'border-top-left'], landingPlacements: ['outside-top-left', 'outside-left-center', 'outside-right-center'], priority: 1 },
   { id: 'topbarBorder', label: '导航分隔线', selectors: ['.room-toolbar__actions', '.landing-window__head'], slots: [{ key: 'topbarBorder', label: '导航分隔线' }], placements: ['outside-bottom-center', 'outside-top-center', 'outside-bottom-left', 'border-top-left', 'inside-tr'], landingPlacements: ['outside-bottom-center', 'outside-bottom-right', 'inside-tr'], priority: 2 },
   { id: 'topbarStatus', label: '连接状态', selectors: ['.connection-badge'], slots: [{ key: 'topbarStatus', label: '连接状态' }], compactPlacements: ['outside-bottom-center', 'outside-right-center', 'outside-left-center', 'outside-top-center'], priority: 1 },
   { id: 'panelBg', label: '次级底色与表头', selectors: ['.section-head', '.landing-announcements__head', '.landing-window__body'], slots: [{ key: 'panelBg', label: '次级底色' }], placements: ['bar-right', 'outside-bottom-right', 'inside-br', 'inside-tr'], landingPlacements: ['outside-top-right', 'outside-bottom-right', 'outside-right-center'], priority: 2 },
-  { id: 'status', label: '状态面板底色', selectors: ['.status-grid > :first-child', '.landing-identity-bar'], slots: [{ key: 'sidebarBg', label: '状态面板底色' }], placements: ['border-top-left', 'outside-top-right', 'outside-top-left', 'inside-tl'], landingPlacements: ['border-top-left', 'outside-top-left', 'inside-tl'], priority: 2 },
+  { id: 'status', label: '状态面板底色', landingLabel: '称呼栏底色', selectors: ['.status-grid > :first-child', '.landing-identity-bar'], slots: [{ key: 'sidebarBg', label: '状态面板底色', landingLabel: '称呼栏底色' }], placements: ['border-top-left', 'outside-top-right', 'outside-top-left', 'inside-tl'], landingPlacements: ['border-top-left', 'outside-top-left', 'inside-tl'], priority: 2 },
   { id: 'sidebarText', label: '面板文字', selectors: ['.character-card__identity', '.status-grid h3', '.landing-grid > :nth-child(3)', '.landing-action-cell'], slots: [{ key: 'sidebarText', label: '面板文字' }], placements: ['border-top-right', 'outside-top-right', 'inside-tr'], landingPlacements: ['outside-bottom-center', 'outside-top-left', 'outside-top-center'], priority: 1 },
-  { id: 'characters', label: '角色卡底色', selectors: ['.character-card', '.landing-grid > :nth-child(1)', '.landing-action-cell'], slots: [{ key: 'sidebarCard', label: '角色卡底色' }], placements: ['border-top-left', 'outside-top-left', 'inside-tl'], landingPlacements: ['outside-top-left', 'border-top-left', 'inside-tl'], priority: 2 },
-  { id: 'sidebarBorder', label: '角色卡分隔线', selectors: ['.character-card__attributes', '.landing-grid > :nth-child(2)', '.landing-action-cell'], slots: [{ key: 'sidebarBorder', label: '卡片分隔线' }], placements: ['outside-bottom-left', 'border-top-right', 'outside-top-right', 'inside-tr'], landingPlacements: ['outside-bottom-center', 'outside-top-center', 'outside-right-center'], priority: 2 },
+  { id: 'characters', label: '角色卡底色', landingLabel: '操作卡片底色', selectors: ['.character-card', '.landing-grid > :nth-child(1)', '.landing-action-cell'], slots: [{ key: 'sidebarCard', label: '角色卡底色', landingLabel: '操作卡片底色' }], placements: ['border-top-left', 'outside-top-left', 'inside-tl'], landingPlacements: ['outside-top-left', 'border-top-left', 'inside-tl'], priority: 2 },
+  { id: 'sidebarBorder', label: '角色卡分隔线', landingLabel: '卡片分隔线', selectors: ['.character-card__attributes', '.landing-grid > :nth-child(2)', '.landing-action-cell'], slots: [{ key: 'sidebarBorder', label: '卡片分隔线' }], placements: ['outside-bottom-left', 'border-top-right', 'outside-top-right', 'inside-tr'], landingPlacements: ['outside-bottom-center', 'outside-top-center', 'outside-right-center'], priority: 2 },
   { id: 'map', label: '地图画布', selectors: ['.room-map-board'], slots: [{ key: 'mapBg', label: '地图画布底色' }], placements: ['border-top-left', 'inside-tl'], priority: 2 },
   { id: 'mapGrid', label: '地图网格线', selectors: ['.room-map-board svg'], slots: [{ key: 'mapGrid', label: '网格线' }], placements: ['border-top-right', 'inside-tr'], priority: 2 },
   { id: 'mapHighlight', label: '地图 Token 高亮', selectors: ['.room-map-tokens'], slots: [{ key: 'mapHighlight', label: 'Token 高亮' }], placements: ['inside-bl', 'inside-br'], priority: 2 },
-  { id: 'dice', label: '骰子面板底色', selectors: ['.dice-box', '.landing-announcements'], slots: [{ key: 'diceBg', label: '骰子面板底色' }], placements: ['border-top-left', 'outside-top-left', 'inside-tl'], landingPlacements: ['outside-top-left', 'outside-top-center', 'outside-bottom-left'], priority: 2 },
+  { id: 'dice', label: '骰子面板底色', landingLabel: '公告面板底色', selectors: ['.dice-box', '.landing-announcements'], slots: [{ key: 'diceBg', label: '骰子面板底色', landingLabel: '公告面板底色' }], placements: ['border-top-left', 'outside-top-left', 'inside-tl'], landingPlacements: ['outside-top-left', 'outside-top-center', 'outside-bottom-left'], priority: 2 },
   { id: 'diceCard', label: '日志卡片底色', selectors: ['.history-item'], slots: [{ key: 'diceCard', label: '日志卡片底色' }], compactPlacements: ['outside-top-right', 'outside-top-center', 'inside-br', 'outside-bottom-center'], placements: ['outside-top-right', 'inside-br'], priority: 1 },
   { id: 'diceAccent', label: '日志边线', selectors: ['.history-card'], slots: [{ key: 'diceAccent', label: '日志边线' }], placements: ['border-top-left', 'outside-top-left', 'outside-top-right', 'inside-tr'], priority: 2 },
   { id: 'hope', label: '希望强调色', selectors: ['.duality-card--hope', '.hope-control'], slots: [{ key: 'hope', label: '希望强调色' }], compactPlacements: ['outside-top-center', 'outside-top-right', 'outside-bottom-center', 'outside-right-center'], placements: ['border-top-left', 'inside-tl', 'outside-top-left'], priority: 1 },

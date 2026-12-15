@@ -473,4 +473,63 @@ describe('WYSIWYG visual theme editor', () => {
     expect(btn.classList.contains('button--ghost')).toBe(false)
     act(() => root.unmount())
   })
+
+  it('uses landing-specific zone and popover labels on landing without changing room labels', () => {
+    const landing = document.createElement('main')
+    landing.className = 'desktop-landing'
+    const grid = document.createElement('div')
+    grid.className = 'landing-grid'
+    const c1 = document.createElement('div')
+    const c2 = document.createElement('div')
+    const c3 = document.createElement('div')
+    grid.append(c1, c2, c3)
+    const idBar = document.createElement('section')
+    idBar.className = 'landing-identity-bar'
+    const ann = document.createElement('section')
+    ann.className = 'landing-announcements'
+    landing.append(idBar, grid, ann)
+    document.body.appendChild(landing)
+
+    const rectOf = (left: number, top: number, width: number, height: number) => () =>
+      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) })
+    idBar.getBoundingClientRect = rectOf(40, 120, 700, 80)
+    c1.getBoundingClientRect = rectOf(40, 220, 220, 180)
+    c2.getBoundingClientRect = rectOf(280, 220, 220, 180)
+    c3.getBoundingClientRect = rectOf(520, 220, 220, 180)
+    ann.getBoundingClientRect = rectOf(780, 120, 320, 320)
+
+    const container = document.createElement('div')
+    landing.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(createElement(ThemeControl, { variant: 'landing' }))
+    })
+
+    openDialogAndEnterEdit(container)
+
+    const statusPill = document.body.querySelector('[data-theme-zone="status"] .theme-edit-zone__pill')
+    const charsPill = document.body.querySelector('[data-theme-zone="characters"] .theme-edit-zone__pill')
+    const borderPill = document.body.querySelector('[data-theme-zone="sidebarBorder"] .theme-edit-zone__pill')
+    const dicePill = document.body.querySelector('[data-theme-zone="dice"] .theme-edit-zone__pill')
+
+    expect(statusPill?.textContent?.trim()).toBe('称呼栏底色')
+    expect(charsPill?.textContent?.trim()).toBe('操作卡片底色')
+    expect(borderPill?.textContent?.trim()).toBe('卡片分隔线')
+    expect(dicePill?.textContent?.trim()).toBe('公告面板底色')
+
+    // Click 操作卡片底色 -> popover title & picker label match landing terminology
+    const charsZone = document.body.querySelector('[data-theme-zone="characters"]') as HTMLButtonElement
+    act(() => charsZone.click())
+    expect(document.body.querySelector('.theme-edit-popover__head strong')?.textContent).toBe('操作卡片底色')
+    expect(document.body.querySelector('.theme-edit-popover__color-label span')?.textContent).toBe('操作卡片底色')
+    expect(document.body.querySelector('.theme-edit-bar__hint')?.textContent).toBe('正在编辑：操作卡片底色')
+
+    // Room labels remain unchanged in THEME_ZONES
+    expect(THEME_ZONES.find(z => z.id === 'characters')?.label).toBe('角色卡底色')
+    expect(THEME_ZONES.find(z => z.id === 'sidebarBorder')?.label).toBe('角色卡分隔线')
+    expect(THEME_ZONES.find(z => z.id === 'dice')?.label).toBe('骰子面板底色')
+    expect(THEME_ZONES.find(z => z.id === 'status')?.label).toBe('状态面板底色')
+
+    act(() => root.unmount())
+  })
 })
