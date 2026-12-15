@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest'
+import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, clampVfxScale, isGroundPlaceableVfxId, isOneShotVfxId, isValidHexColor, isValidVfxId } from '../vfx-catalog'
+
+describe('VFX catalog', () => {
+  it('freezes 107 unique presets across 14 categories with the sandbox shape counts', () => {
+    expect(VFX_CATALOG).toHaveLength(107)
+    expect(new Set(VFX_CATALOG.map(item => item.id)).size).toBe(107)
+    expect(Object.keys(VFX_CATEGORY_ZH)).toHaveLength(14)
+    expect(Object.keys(VFX_BY_ID)).toHaveLength(107)
+    expect(VFX_CATALOG.reduce<Record<string, number>>((counts, item) => {
+      counts[item.spatial] = (counts[item.spatial] ?? 0) + 1
+      return counts
+    }, {})).toEqual({ point: 44, line: 27, cone: 4, self: 32 })
+    expect(VFX_CATALOG.filter(item => item.persistent)).toHaveLength(40)
+  })
+
+  it('only exposes 14 point effects and three reviewed scene lines on the ground', () => {
+    const placeable = VFX_CATALOG.filter(item => item.groundPlaceable)
+    expect(placeable).toHaveLength(17)
+    expect(placeable.filter(item => item.spatial === 'point')).toHaveLength(14)
+    expect(placeable.filter(item => item.spatial === 'line').map(item => item.id).sort()).toEqual(['icewall', 'portal', 'wall'])
+    expect(placeable.every(item => item.persistent && item.spatial !== 'self')).toBe(true)
+    expect(isGroundPlaceableVfxId('ground')).toBe(true)
+    expect(isGroundPlaceableVfxId('duel')).toBe(false)
+    expect(isGroundPlaceableVfxId('shield')).toBe(false)
+  })
+
+  it('validates stable IDs, colors and scale bounds', () => {
+    expect(isValidVfxId('fireball')).toBe(true)
+    expect(isValidVfxId('__missing__')).toBe(false)
+    expect(isOneShotVfxId('fireball')).toBe(true)
+    expect(isOneShotVfxId('ground')).toBe(false)
+    expect(isValidHexColor('#Aa19fF')).toBe(true)
+    expect(isValidHexColor('#abc')).toBe(false)
+    expect(isValidHexColor('red')).toBe(false)
+    expect(clampVfxScale(0)).toBe(0.25)
+    expect(clampVfxScale(9)).toBe(3)
+    expect(clampVfxScale(Number.NaN)).toBe(1)
+  })
+})
