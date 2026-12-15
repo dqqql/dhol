@@ -1681,3 +1681,55 @@ input, select, textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* 房间顶栏「更多 ▾」瑞士直角下拉菜单 */
+.room-more {
+  position: relative;
+}
+.room-more__menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 240;
+  min-width: 172px;
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: 6px 6px 0 var(--border);
+}
+.room-more__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.room-more__item:last-child {
+  border-bottom: 0;
+}
+.room-more__item:hover {
+  background: var(--surface-subtle);
+  color: var(--blue);
+}
+.room-more__item--danger {
+  color: var(--red);
+}
+.room-more__item--danger:hover {
+  background: var(--red);
+  color: var(--on-color);
+}

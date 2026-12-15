@@ -885,3 +885,60 @@
   .enemy-pip--hp.filled, .btn-combat-entry.is-absorbing { animation: none; }
   .enemy-hand-card, .enemy-card-hp-strip span { transition: none; }
 }
+
+/* 底部手牌区：半透明矩形底板 + 顶部正中央收起/展开开关 */
+.enemy-hand-tray {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  transform: translateY(0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.enemy-hand-tray.is-collapsed {
+  transform: translateY(100%);
+}
+.enemy-hand-toggle {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  min-height: 28px;
+  padding: 4px 14px;
+  border: 2px solid var(--border);
+  border-bottom: 0;
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 2;
+}
+.enemy-hand-toggle:hover {
+  background: var(--ink);
+  color: var(--surface);
+}
+.enemy-hand-backdrop {
+  pointer-events: auto;
+  width: min(100%, 1180px);
+  display: flex;
+  justify-content: center;
+  border: 2px solid var(--border);
+  border-bottom: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .enemy-hand-tray {
+    transition: none;
+  }
+}

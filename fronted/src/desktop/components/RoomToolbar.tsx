@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { buildRoomLink } from '../room-links'
 import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings, type RoomMember } from '@dhgc/shared/desktop'
-import ThemeControl from './ThemeControl'
+import ThemeControl, { type ThemeControlHandle } from './ThemeControl'
 
 export default function RoomToolbar({
   roomName,
@@ -40,7 +40,10 @@ export default function RoomToolbar({
   const [shareLink, setShareLink] = useState('')
   const [shareStatus, setShareStatus] = useState('')
   const [membersOpen, setMembersOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const membersRef = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLDivElement>(null)
+  const themeRef = useRef<ThemeControlHandle>(null)
   const isGm = Boolean(gmId && gmId === currentPlayerId)
   const gmOnline = Boolean(gmId && members.some(member => member.id === gmId && member.online))
   useEffect(() => {
@@ -51,6 +54,14 @@ export default function RoomToolbar({
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [membersOpen])
+  useEffect(() => {
+    if (!moreOpen) return
+    const outside = (event: PointerEvent) => { if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreOpen(false) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+  }, [moreOpen])
   const activeAutomationCount = Number(automation.reactionRollToggle) + Number(automation.autoFearOnFearRoll) + Number(automation.autoHopeOnHopeRoll) + Number(automation.mapCombatBinding) + Number(automation.damagePromptOnHit) + Number(automation.actionEditor)
   async function share() {
     const link = buildRoomLink(window.location.href, inviteCode)
@@ -96,10 +107,7 @@ export default function RoomToolbar({
       </div>}
     </div>
     <div className="room-toolbar__actions">
-      <ThemeControl />
       {xCardNode}
-      {onStatusEditor && <button type="button" className="button button--ghost" onClick={onStatusEditor}>状态库</button>}
-      {onAutomation && <button type="button" className="button button--ghost automation-entry" onClick={onAutomation}>自动化{automation.enabled && activeAutomationCount > 0 && <span className="automation-entry__count">{activeAutomationCount}</span>}</button>}
       <div className="room-share">
         <button type="button" className="button button--ghost" aria-expanded={Boolean(shareLink)} onClick={() => void share()}>分享链接</button>
         {shareLink && <div className="room-share__popover" role="group" aria-label="房间分享链接">
@@ -108,9 +116,88 @@ export default function RoomToolbar({
           <button type="button" className="button button--ghost" onClick={() => setShareLink('')}>关闭分享链接</button>
         </div>}
       </div>
-      <button type="button" className="button button--ghost" onClick={onExport}>导出</button>
       <button type="button" className="button button--ghost" onClick={onLeave}>退出房间</button>
-      {onDelete && <button type="button" className="button button--danger" onClick={onDelete}>删除房间</button>}
+      <div className="room-more" ref={moreRef}>
+        <button
+          type="button"
+          className="button button--ghost room-more__trigger"
+          aria-expanded={moreOpen}
+          aria-controls="room-more-menu"
+          onClick={() => setMoreOpen(open => !open)}
+        >
+          更多 <span aria-hidden="true">▾</span>
+        </button>
+        {moreOpen && (
+          <div id="room-more-menu" className="room-more__menu" role="menu" aria-label="更多房间操作">
+            <button
+              type="button"
+              role="menuitem"
+              className="room-more__item theme-entry"
+              onClick={() => {
+                setMoreOpen(false)
+                themeRef.current?.open()
+              }}
+            >
+              <span>主题</span>
+            </button>
+            {onStatusEditor && (
+              <button
+                type="button"
+                role="menuitem"
+                className="room-more__item"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onStatusEditor()
+                }}
+              >
+                <span>状态编辑器</span>
+              </button>
+            )}
+            {onAutomation && (
+              <button
+                type="button"
+                role="menuitem"
+                className="room-more__item automation-entry"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onAutomation()
+                }}
+              >
+                <span>自动化</span>
+                {automation.enabled && activeAutomationCount > 0 && (
+                  <span className="automation-entry__count">{activeAutomationCount}</span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              className="room-more__item"
+              onClick={() => {
+                setMoreOpen(false)
+                onExport()
+              }}
+            >
+              <span>导出</span>
+            </button>
+            {onDelete && (
+              <button
+                type="button"
+                role="menuitem"
+                className="room-more__item room-more__item--danger"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onDelete()
+                }}
+              >
+                <span>删除房间</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {/* ThemeControl remains mounted outside the dropdown so its dialog and edit overlay never unmount when 更多 closes. */}
+      <ThemeControl ref={themeRef} hideTrigger />
     </div>
   </header>
 }

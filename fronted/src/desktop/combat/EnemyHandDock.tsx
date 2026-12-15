@@ -102,15 +102,24 @@ export default function EnemyHandDock({
   const selectedCard = selectedId ? hand.find(item => item.instanceId === selectedId) ?? null : null
   const actionBarLeft = selectedId && actionBarPos?.id === selectedId ? actionBarPos.left : null
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState(false)
 
   if (hand.length === 0) return null
+
+  const toggleCollapsed = () => {
+    setCollapsed(prev => {
+      const next = !prev
+      if (next && selectedId) onSelectCard(null)
+      return next
+    })
+  }
 
   const mid = (hand.length - 1) / 2
 
   return (
-    <div className="enemy-hand-dock" aria-label="敌人手牌区">
+    <div className={`enemy-hand-dock ${collapsed ? 'is-collapsed' : ''}`} aria-label="敌人手牌区">
       {/* 选中手牌后的左侧方形确认框 */}
-      {selectedCard && (
+      {!collapsed && selectedCard && (
         <div
           ref={actionBarRef}
           className="enemy-action-bar"
@@ -171,11 +180,22 @@ export default function EnemyHandDock({
         </div>
       )}
 
-        <div
-          className="enemy-hand-fan"
-          style={{ ['--hand-count' as string]: Math.max(2, hand.length) }}
-          onScroll={measureAnchor}
+      <div className={`enemy-hand-tray ${collapsed ? 'is-collapsed' : ''}`}>
+        <button
+          type="button"
+          className="enemy-hand-toggle"
+          aria-expanded={!collapsed}
+          onClick={toggleCollapsed}
         >
+          {collapsed ? `展开手牌 (${hand.length})` : '收起手牌'}
+        </button>
+
+        <div className="enemy-hand-backdrop">
+          <div
+            className="enemy-hand-fan"
+            style={{ ['--hand-count' as string]: Math.max(2, hand.length) }}
+            onScroll={measureAnchor}
+          >
           {hand.map((card, index) => {
             const isSelected = card.instanceId === selectedId
             const isDefeating = defeatingIds.has(card.instanceId)
@@ -361,7 +381,9 @@ export default function EnemyHandDock({
               </article>
             )
           })}
+          </div>
         </div>
+      </div>
     </div>
   )
 }

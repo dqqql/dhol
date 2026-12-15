@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import {
   applyTheme,
   cloneThemeSettings,
@@ -15,7 +15,11 @@ import {
 import ThemeEditOverlay from './ThemeEditOverlay'
 import './theme-control.css'
 
-export default function ThemeControl({ variant = 'toolbar' }: { variant?: 'toolbar' | 'landing' }) {
+export interface ThemeControlHandle {
+  open: () => void
+}
+
+const ThemeControl = forwardRef<ThemeControlHandle, { variant?: 'toolbar' | 'landing'; hideTrigger?: boolean }>(function ThemeControl({ variant = 'toolbar', hideTrigger = false }, ref) {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [enteringEdit, setEnteringEdit] = useState(false)
@@ -24,6 +28,15 @@ export default function ThemeControl({ variant = 'toolbar' }: { variant?: 'toolb
   const snapshotRef = useRef<ThemeSettings | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const enterTimer = useRef<number | null>(null)
+
+  const openDialog = useCallback(() => {
+    const current = readTheme()
+    setSettings(current)
+    applyTheme(current)
+    setOpen(true)
+  }, [])
+
+  useImperativeHandle(ref, () => ({ open: openDialog }), [openDialog])
 
   useEffect(() => () => {
     if (enterTimer.current !== null) window.clearTimeout(enterTimer.current)
@@ -142,18 +155,15 @@ export default function ThemeControl({ variant = 'toolbar' }: { variant?: 'toolb
 
   return (
     <>
-      <button
-        type="button"
-        className={variant === 'landing' ? 'landing-theme-btn theme-entry' : 'button button--ghost theme-entry'}
-        onClick={() => {
-          const current = readTheme()
-          setSettings(current)
-          applyTheme(current)
-          setOpen(true)
-        }}
-      >
-        主题
-      </button>
+      {!hideTrigger && (
+        <button
+          type="button"
+          className={variant === 'landing' ? 'landing-theme-btn theme-entry' : 'button button--ghost theme-entry'}
+          onClick={openDialog}
+        >
+          主题
+        </button>
+      )}
 
       {open && (
         <dialog
@@ -212,4 +222,6 @@ export default function ThemeControl({ variant = 'toolbar' }: { variant?: 'toolb
       )}
     </>
   )
-}
+})
+
+export default ThemeControl

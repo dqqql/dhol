@@ -14,6 +14,7 @@ import {
 import StatusEditorDialog from '../desktop/status/StatusEditorDialog'
 import CharacterSummaryCard from '../desktop/components/character-panel/CharacterSummaryCard'
 import CombatDamageModal from '../desktop/combat/CombatDamageModal'
+import EnemyHandDock from '../desktop/combat/EnemyHandDock'
 import { runActionScript } from '../desktop/actions/action-runner'
 
 function mockDialogMethods() {
@@ -126,6 +127,14 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
     })
 
     expect(container.textContent).toContain('创建你的第一条房间状态')
+    expect(container.textContent).not.toContain('只读参考')
+    expect(container.textContent).not.toContain('复制为自定义')
+    act(() => {
+      findButton(container, '复制').click()
+    })
+    const duplicatedInput = container.querySelector('input[placeholder*="奥术护盾"]') as HTMLInputElement
+    expect(duplicatedInput.value).toContain('副本')
+
     act(() => {
       findButton(container, '+ 新建状态').click()
     })
@@ -194,6 +203,91 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
     const armorButton = findButton(container, '禁止标记护甲槽')
     expect(armorButton.disabled).toBe(true)
     expect(container.textContent).toContain('「破甲」禁止标记护甲槽')
+  })
+
+  it('renders EnemyHandDock translucent backdrop and collapses/expands smoothly via centered toggle', () => {
+    const onSelectCard = vi.fn()
+    const makeCard = (instanceId: string, name: string) => ({
+      instanceId,
+      templateId: instanceId,
+      name,
+      tier: 1,
+      role: '标准',
+      difficulty: 12,
+      majorThreshold: 7,
+      severeThreshold: 14,
+      hpMax: 5,
+      hpMarked: 1,
+      stressMax: 3,
+      stressMarked: 0,
+      attackModifier: 2,
+      attackName: '利爪',
+      attackRange: '近战',
+      damageFormula: '1d8+2',
+      damageType: 'phy' as const,
+      features: [],
+      addedAt: new Date().toISOString(),
+    })
+
+    // Empty hand renders nothing
+    act(() => {
+      root.render(
+        <EnemyHandDock
+          hand={[]}
+          selectedId={null}
+          defeatingIds={new Set()}
+          targetCharacter={null}
+          advantage="normal"
+          attacking={false}
+          ready={true}
+          onSelectCard={onSelectCard}
+          onChangeAdvantage={vi.fn()}
+          onUpdateMark={vi.fn()}
+          onRemoveCard={vi.fn()}
+          onConfirmAttack={vi.fn()}
+          onCancel={vi.fn()}
+          onSelectedAnchorChange={vi.fn()}
+          onMeasureCardRect={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('.enemy-hand-dock')).toBeNull()
+
+    // Non-empty hand renders translucent backdrop + 收起手牌 toggle
+    act(() => {
+      root.render(
+        <EnemyHandDock
+          hand={[makeCard('e1', '哥布林'), makeCard('e2', '魔像')]}
+          selectedId="e1"
+          defeatingIds={new Set()}
+          targetCharacter={null}
+          advantage="normal"
+          attacking={false}
+          ready={true}
+          onSelectCard={onSelectCard}
+          onChangeAdvantage={vi.fn()}
+          onUpdateMark={vi.fn()}
+          onRemoveCard={vi.fn()}
+          onConfirmAttack={vi.fn()}
+          onCancel={vi.fn()}
+          onSelectedAnchorChange={vi.fn()}
+          onMeasureCardRect={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('.enemy-hand-backdrop')).toBeTruthy()
+    const toggleBtn = findButton(container, '收起手牌')
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+
+    act(() => { toggleBtn.click() })
+    expect(container.querySelector('.enemy-hand-tray.is-collapsed')).toBeTruthy()
+    expect(onSelectCard).toHaveBeenCalledWith(null)
+    const expandBtn = findButton(container, '展开手牌 (2)')
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
+
+    act(() => { expandBtn.click() })
+    expect(container.querySelector('.enemy-hand-tray.is-collapsed')).toBeNull()
+    expect(findButton(container, '收起手牌').getAttribute('aria-expanded')).toBe('true')
   })
 })
 

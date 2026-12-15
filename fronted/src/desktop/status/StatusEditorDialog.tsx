@@ -413,7 +413,6 @@ export default function StatusEditorDialog({
           <section className="ae-zone" aria-label="内置标准状态">
             <div className="ae-zone__head">
               <h3>内置标准状态 ({BUILTIN_ROOM_STATUS_DEFS.length})</h3>
-              <p>只读参考，可一键复制为自定义状态</p>
             </div>
             <ul className="ae-action-list">
               {BUILTIN_ROOM_STATUS_DEFS.map(def => (
@@ -434,7 +433,7 @@ export default function StatusEditorDialog({
                   </button>
                   <div className="ae-action-item__meta">
                     <span className="ae-action-item__tags">
-                      <span className="ae-tag">内置只读</span>
+                      <span className="ae-tag">内置</span>
                     </span>
                     <div className="ae-action-item__ops">
                       <button
@@ -444,7 +443,7 @@ export default function StatusEditorDialog({
                           handleDuplicate(def)
                         }}
                       >
-                        复制为自定义
+                        复制
                       </button>
                     </div>
                   </div>
@@ -513,7 +512,7 @@ export default function StatusEditorDialog({
                     <div className="ae-block__head">
                       <span className="ae-block__title">主积木 · 基础信息</span>
                       <span className="ae-block__cat">
-                        {isBuiltinSelected ? '内置标准状态（只读）' : '固定 · 不可删除'}
+                        {isBuiltinSelected ? '内置标准状态' : '固定 · 不可删除'}
                       </span>
                     </div>
                     <div className="ae-block__body">
