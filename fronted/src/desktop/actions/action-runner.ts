@@ -942,7 +942,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             : block.anchor === 'map_point' ? [{ kind: 'point', point: block.point! }]
               : (block.targetMode === 'first' ? targets.slice(0, 1) : targets).map(target => asAnchor(room.map?.tokens.find(token => token.id === target.actor?.tokenId)))
           const spatial = VFX_BY_ID[block.fxId].spatial
-          const valid = destinations.filter((anchor): anchor is VfxAnchor => !!anchor && (spatial !== 'line' && spatial !== 'cone' || !!sourceAnchor))
+          const isLine = block.anchor === 'line' || (block.anchor !== 'self' && (spatial === 'line' || spatial === 'cone'))
+          const valid = destinations.filter((anchor): anchor is VfxAnchor => !!anchor && (!isLine || !!sourceAnchor))
           if (!valid.length) { step.text = '未找到特效落点'; break }
           const available = Math.max(0, 12 - vfxCount)
           const selected = valid.slice(0, available)
@@ -951,7 +952,12 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           vfxCount += selected.length
           if (options.mode === 'live' && room.automation?.mapVfxEnabled && options.sync?.playVfx) {
             flush()
-            for (const end of selected) options.sync.playVfx({ fxId: block.fxId, anchors: { self: end, start: sourceAnchor ?? end, end }, color: block.color, scale: block.scale, speed: block.speed })
+            for (const end of selected) {
+              const anchors = isLine
+                ? { self: sourceAnchor!, start: sourceAnchor!, end }
+                : { self: end, start: sourceAnchor ?? end, end }
+              options.sync.playVfx({ fxId: block.fxId, anchors, color: block.color, scale: block.scale, speed: block.speed })
+            }
           }
           break
         }

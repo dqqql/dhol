@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, clampVfxScale, clampVfxSpeed, isGroundPlaceableVfxId, isOneShotVfxId, isValidHexColor, isValidVfxId } from '../vfx-catalog'
+import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, clampVfxScale, clampVfxSpeed, isActionVfxId, isGroundPlaceableVfxId, isOneShotVfxId, isStatusVfxId, isValidHexColor, isValidVfxId } from '../vfx-catalog'
 
 describe('VFX catalog', () => {
   it('freezes 105 unique presets across 14 categories with the production shape counts', () => {
@@ -29,7 +29,13 @@ describe('VFX catalog', () => {
     expect(isValidVfxId('fireball')).toBe(true)
     expect(isValidVfxId('__missing__')).toBe(false)
     expect(isOneShotVfxId('fireball')).toBe(true)
+    expect(isActionVfxId('duel')).toBe(true)
+    expect(isActionVfxId('ray')).toBe(true)
+    expect(isActionVfxId('tether')).toBe(true)
     expect(isOneShotVfxId('ground')).toBe(false)
+    expect(isOneShotVfxId('shield')).toBe(false)
+    expect(VFX_CATALOG.filter(item => isActionVfxId(item.id))).toHaveLength(68)
+    expect(VFX_CATALOG.filter(item => isStatusVfxId(item.id))).toHaveLength(20)
     expect(isValidHexColor('#Aa19fF')).toBe(true)
     expect(isValidHexColor('#abc')).toBe(false)
     expect(isValidHexColor('red')).toBe(false)

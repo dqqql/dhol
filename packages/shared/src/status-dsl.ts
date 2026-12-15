@@ -338,8 +338,7 @@ export function renderStatusSummaryZh(def: RoomStatusDef): string[] {
   if (def.vfx) {
     const entry = VFX_BY_ID[def.vfx.fxId]
     const vfxBranch = hasModifiers || hasTriggers ? '├─ ' : '└─ '
-    const modeLabel = entry.spatial === 'line' ? '施法者 ↔ 目标连线' : '跟随目标自身'
-    lines.push(`${vfxBranch}持续播放「${entry.nameZh}」（${modeLabel}）`)
+    lines.push(`${vfxBranch}持续播放「${entry.nameZh}」（跟随目标自身）`)
   }
   if (hasModifiers) {
     const modBranch = hasTriggers ? '├─ ' : '└─ '

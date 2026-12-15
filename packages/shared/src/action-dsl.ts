@@ -59,7 +59,7 @@ export type ActionCondition =
   | { kind: 'resource_check'; target: 'self' | 'room'; resource: 'hope' | 'fear' | 'indicator'; indicatorName?: string; op: 'gte' | 'lte'; value: number }
 export interface DamageConditionalBonus { id: string; condition?: ActionCondition; formula: string; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; label?: string }
 export type ActionBlock =
-  | { kind: 'play_vfx'; id: string; fxId: VfxId; anchor: 'self' | 'selected_target' | 'map_point'; targetMode?: 'first' | 'each'; point?: MapPoint; color?: string; scale?: number; speed?: number }
+  | { kind: 'play_vfx'; id: string; fxId: VfxId; anchor: 'self' | 'selected_target' | 'line' | 'map_point'; targetMode?: 'first' | 'each'; point?: MapPoint; color?: string; scale?: number; speed?: number }
   | { kind: 'pay_resource'; id: string; actor: 'self' | 'room'; resource: ActionResourceKind; indicatorName?: string; amount: DynamicInt; onInsufficient?: 'warn' | 'abort' }
   | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: DynamicInt }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: DynamicInt; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
@@ -179,12 +179,15 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'adjust_clock': valid = str(b.clockName,60) && enums(b.mode,['create','tick','reset','delete']) && (b.delta === undefined || dynamicIntValid(b.delta,-12,12)) && (b.max === undefined || dynamicIntValid(b.max,2,12)); break
         case 'broadcast_log': valid = str(b.text,1000) && (b.title === undefined || str(b.title,80)) && (b.tag === undefined || str(b.tag,32)); break
         case 'play_vfx': {
-          valid = isOneShotVfxId(b.fxId) && enums(b.anchor, ['self', 'selected_target', 'map_point']) &&
-            (b.targetMode === undefined || b.anchor === 'selected_target' && enums(b.targetMode, ['first', 'each'])) &&
+          const spatial = VFX_BY_ID[b.fxId as VfxId]?.spatial
+          const isDirectional = spatial === 'line' || spatial === 'cone'
+          valid = isOneShotVfxId(b.fxId) && enums(b.anchor, ['self', 'selected_target', 'line', 'map_point']) &&
+            (b.targetMode === undefined || (b.anchor === 'selected_target' || b.anchor === 'line') && enums(b.targetMode, ['first', 'each'])) &&
             (b.point === undefined && b.anchor !== 'map_point' || b.anchor === 'map_point' && Array.isArray(b.point) && b.point.length === 2 && b.point.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= MAP_SIZE)) &&
             (b.color === undefined || isValidHexColor(b.color)) && (b.scale === undefined || typeof b.scale === 'number' && Number.isFinite(b.scale) && b.scale >= 0.25 && b.scale <= 3) &&
             (b.speed === undefined || typeof b.speed === 'number' && Number.isFinite(b.speed) && b.speed >= 0.25 && b.speed <= 3) &&
-            (b.anchor !== 'self' || VFX_BY_ID[b.fxId as VfxId]?.spatial !== 'line' && VFX_BY_ID[b.fxId as VfxId]?.spatial !== 'cone')
+            (!isDirectional || b.anchor !== 'self') &&
+            (isDirectional || b.anchor !== 'line')
           break
         }
       }
@@ -300,9 +303,11 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
         if (b.scale !== undefined) modifiers.push(`${b.scale} 倍`)
         if (b.speed !== undefined && b.speed !== 1) modifiers.push(`${b.speed} 倍速`)
         const suffix = modifiers.length ? `（${modifiers.join(' · ')}）` : ''
+        if (b.anchor === 'line' || ((effect.spatial === 'line' || effect.spatial === 'cone') && b.anchor !== 'map_point')) {
+          return `以连线方式播放「${effect.nameZh}」${suffix}`
+        }
         if (effect.spatial === 'line' || effect.spatial === 'cone') {
-          const dest = b.anchor === 'map_point' ? '地图落点' : '目标'
-          return `从自身向${dest}播放「${effect.nameZh}」${suffix}`
+          return `从自身向地图落点播放「${effect.nameZh}」${suffix}`
         }
         const origin = b.anchor === 'self' ? '自身' : b.anchor === 'map_point' ? '地图落点' : '目标'
         return `在${origin}播放「${effect.nameZh}」${suffix}`

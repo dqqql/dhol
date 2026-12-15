@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { VFX_BY_ID, findStatusDef, mapTokenSize, type ActorStatus, type MapGroundVfx, type RoomMap, type RoomStatusDef, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import { VFX_BY_ID, clampVfxSpeed, findStatusDef, isStatusVfxId, mapTokenSize, type ActorStatus, type MapGroundVfx, type RoomMap, type RoomStatusDef, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import type { RoomSync } from '../state/room-sync'
 import type { VfxAnchors, VfxEngine, VfxHandle, VfxPoint } from '../vfx/types'
 import { tokenActorKey } from './map-geometry'
@@ -55,27 +55,15 @@ export default function MapVfxLayer({
     for (const status of statusesRef.current) {
       const def = findStatusDef(status.statusId, defs)
       const vfx = def?.vfx
-      if (!vfx) continue
+      if (!vfx || !isStatusVfxId(vfx.fxId)) continue
       const targetToken = tokens.find(token => tokenActorKey(token) === status.actorKey)
       if (!targetToken) continue
-      const entry = VFX_BY_ID[vfx.fxId]
-      let anchorRefs: VfxPlayMessage['anchors']
-      let sourcePart = ''
-      if (entry.spatial === 'line') {
-        if (!status.sourceTokenId || !tokens.some(token => token.id === status.sourceTokenId)) continue
-        sourcePart = status.sourceTokenId
-        anchorRefs = {
-          start: { kind: 'token', tokenId: status.sourceTokenId },
-          end: { kind: 'token', tokenId: targetToken.id },
-        }
-      } else {
-        anchorRefs = {
-          self: { kind: 'token', tokenId: targetToken.id },
-          start: { kind: 'token', tokenId: targetToken.id },
-          end: { kind: 'token', tokenId: targetToken.id },
-        }
+      const anchorRefs: VfxPlayMessage['anchors'] = {
+        self: { kind: 'token', tokenId: targetToken.id },
+        start: { kind: 'token', tokenId: targetToken.id },
+        end: { kind: 'token', tokenId: targetToken.id },
       }
-      const key = `${status.id}|${targetToken.id}|${sourcePart}|${vfx.fxId}|${vfx.color ?? ''}|${vfx.scale ?? ''}|${vfx.speed ?? ''}`
+      const key = `${status.id}|${targetToken.id}|${vfx.fxId}|${vfx.color ?? ''}|${vfx.scale ?? ''}|${vfx.speed ?? ''}`
       desired.set(key, { fxId: vfx.fxId, anchorRefs, color: vfx.color, scale: vfx.scale, speed: vfx.speed })
     }
 
@@ -135,10 +123,19 @@ export default function MapVfxLayer({
       if (!engine) { pending.current.push(message); return }
       play(message, engine)
     })
+    const autoStopTimers = new Set<number>()
     const play = (message: VfxPlayMessage, engine: VfxEngine) => {
       const anchors: VfxAnchors = {}
       refs.current.set(anchors, message.anchors)
-      engine.playPreset(message.fxId, anchors, { color: message.color, scale: message.scale, speed: message.speed })
+      const handle = engine.playPreset(message.fxId, anchors, { color: message.color, scale: message.scale, speed: message.speed })
+      if (handle && VFX_BY_ID[message.fxId]?.persistent) {
+        const durationMs = Math.round(1400 / clampVfxSpeed(message.speed ?? 1))
+        const timer = window.setTimeout(() => {
+          autoStopTimers.delete(timer)
+          if (active && engineRef.current === engine) engine.stop(handle)
+        }, durationMs)
+        autoStopTimers.add(timer)
+      }
     }
     const observer = new ResizeObserver(resize)
     observer.observe(stage)
@@ -158,6 +155,8 @@ export default function MapVfxLayer({
       unsubscribe()
       observer.disconnect()
       window.removeEventListener('resize', resize)
+      for (const timer of autoStopTimers) window.clearTimeout(timer)
+      autoStopTimers.clear()
       pending.current = []
       engineRef.current?.destroy()
       engineRef.current = null

@@ -754,4 +754,40 @@ describe('action runner', () => {
     expect(applyCmd?.status?.statusId).toBe('duel_mark')
     expect(applyCmd?.status?.sourceTokenId).toBe('tok-hero')
   })
+
+  it('plays line VFX (duel) with start=sourceToken and end=targetToken in live mode', async () => {
+    const state = room()
+    state.automation = { ...state.automation!, mapVfxEnabled: true }
+    state.map = {
+      tokens: [
+        { id: 'tok-hero', name: 'Hero', x: 2, y: 2, image: '', labelColor: '#2563eb', binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'tok-enemy-1', name: '哥布林', x: 6, y: 2, image: '', labelColor: '#dc2626', binding: { kind: 'enemy', enemyId: 'e-1', enemyName: '哥布林' } },
+      ],
+      strokes: [],
+    }
+    const played: Array<{ fxId: string; anchors: Record<string, unknown> }> = []
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{ kind: 'play_vfx' as const, id: 'fx-duel', fxId: 'duel' as const, anchor: 'line' as const }],
+    }
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: {
+        submit() { return 'req-vfx' },
+        playVfx(payload) { played.push({ fxId: payload.fxId, anchors: payload.anchors as Record<string, unknown> }); return true },
+      },
+    })
+    expect(played).toEqual([{
+      fxId: 'duel',
+      anchors: {
+        self: { kind: 'token', tokenId: 'tok-hero' },
+        start: { kind: 'token', tokenId: 'tok-hero' },
+        end: { kind: 'token', tokenId: 'tok-enemy-1' },
+      },
+    }])
+  })
 })

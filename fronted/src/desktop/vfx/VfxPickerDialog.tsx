@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { VFX_CATALOG, VFX_CATEGORY_ZH, isStatusVfxId, isValidHexColor, type VfxCategory, type VfxId, type VfxSpatial } from '@dhgc/shared/desktop'
+import { VFX_CATALOG, VFX_CATEGORY_ZH, isOneShotVfxId, isStatusVfxId, isValidHexColor, type VfxCategory, type VfxId, type VfxSpatial } from '@dhgc/shared/desktop'
 import type { VfxEngine } from './types'
 import { PREVIEW_DEFAULT_HEIGHT, PREVIEW_DEFAULT_WIDTH, previewLayoutFor } from './preview-layout'
 import './vfx.css'
@@ -25,7 +25,7 @@ export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
         ? item.groundPlaceable
         : mode === 'status'
           ? isStatusVfxId(item.id)
-          : (!item.persistent && !item.groundPlaceable),
+          : isOneShotVfxId(item.id),
     ),
     [mode],
   )

@@ -40,15 +40,17 @@ describe('map VFX canvas', () => {
     } finally { host.remove(); vi.unstubAllGlobals() }
   })
 
-  it('mounts and stops persistent status VFX for both self and line statuses', async () => {
+  it('mounts/stops self status VFX and auto-stops transient persistent line VFX after display duration', async () => {
     ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.useFakeTimers()
     engine.playPreset.mockClear()
     engine.stop.mockClear()
     engine.destroy.mockClear()
     vi.stubGlobal('ResizeObserver', class { observe = vi.fn(); disconnect = vi.fn() })
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D)
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 750, height: 500 } as DOMRect)
-    const sync = { subscribeVfx() { return () => {} } } as unknown as RoomSync
+    const listeners = new Set<(message: VfxPlayMessage) => void>()
+    const sync = { subscribeVfx(listener: (message: VfxPlayMessage) => void) { listeners.add(listener); return () => { listeners.delete(listener) } } } as unknown as RoomSync
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
@@ -62,35 +64,56 @@ describe('map VFX canvas', () => {
     }
     const statusDefs: RoomStatusDef[] = [
       { id: 'arcane_shield', name: '奥术护盾', polarity: 'buff', clearOn: 'manual', modifiers: [], triggers: [], vfx: { fxId: 'shield', color: '#38bdf8', scale: 1.2, speed: 1.1 } },
-      { id: 'duel_mark', name: '决斗印记', polarity: 'debuff', clearOn: 'manual', modifiers: [], triggers: [], vfx: { fxId: 'duel' } },
     ]
     const statuses: ActorStatus[] = [
       { id: 'st-1', actorKey: 'pc:阿岚', statusId: 'arcane_shield', label: '奥术护盾', polarity: 'buff', stacks: 1, visibility: 'public', expiresOn: 'manual' },
-      { id: 'st-2', actorKey: 'enemy:e-1', statusId: 'duel_mark', label: '决斗印记', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', sourceTokenId: 'tok-hero' },
-      { id: 'st-3', actorKey: 'enemy:e-1', statusId: 'duel_mark', label: '决斗印记', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' }, // missing sourceTokenId -> skipped
     ]
     try {
       await act(async () => {
         root.render(<MapVfxLayer map={map} sync={sync} view={{ x: 5, y: 10, zoom: 1 }} statuses={statuses} statusDefs={statusDefs} />)
       })
-      expect(engine.playPreset).toHaveBeenCalledTimes(2)
+      expect(engine.playPreset).toHaveBeenCalledTimes(1)
       expect(engine.playPreset).toHaveBeenNthCalledWith(1, 'shield', expect.any(Object), { color: '#38bdf8', scale: 1.2, speed: 1.1 })
-      expect(engine.playPreset).toHaveBeenNthCalledWith(2, 'duel', expect.any(Object), { color: undefined, scale: undefined, speed: undefined })
       const selfAnchors = engine.playPreset.mock.calls[0][1]
-      const lineAnchors = engine.playPreset.mock.calls[1][1]
-      // cell = 750 / 15 = 50; tok-hero at (6,11) size 1 -> center (6.5, 11.5) -> ((6.5-5)*50, (11.5-10)*50) = (75, 75)
       expect(resolve(selfAnchors, 'self')).toEqual({ x: 75, y: 75 })
-      // tok-enemy at (8,11) size 1 -> center (8.5, 11.5) -> (175, 75)
+
+      // Transient vfx.play for persistent line VFX ('duel', speed 2) auto-stops after 1400/2 = 700ms
+      await act(async () => {
+        for (const listener of listeners) {
+          listener({
+            protocolVersion: 2,
+            type: 'vfx.play',
+            playId: 'play-duel-1',
+            fxId: 'duel',
+            createdBy: 'player-1',
+            anchors: {
+              start: { kind: 'token', tokenId: 'tok-hero' },
+              end: { kind: 'token', tokenId: 'tok-enemy' },
+            },
+            speed: 2,
+          })
+        }
+      })
+      expect(engine.playPreset).toHaveBeenCalledTimes(2)
+      const lineAnchors = engine.playPreset.mock.calls[1][1]
       expect(resolve(lineAnchors, 'start')).toEqual({ x: 75, y: 75 })
       expect(resolve(lineAnchors, 'end')).toEqual({ x: 175, y: 75 })
+      expect(engine.stop).toHaveBeenCalledTimes(0)
 
-      // Remove one status -> stop called once
-      await act(async () => {
-        root.render(<MapVfxLayer map={map} sync={sync} view={{ x: 5, y: 10, zoom: 1 }} statuses={[statuses[0]]} statusDefs={statusDefs} />)
-      })
+      await act(async () => { vi.advanceTimersByTime(700) })
       expect(engine.stop).toHaveBeenCalledTimes(1)
 
+      // Remove status -> stop called once more
+      await act(async () => {
+        root.render(<MapVfxLayer map={map} sync={sync} view={{ x: 5, y: 10, zoom: 1 }} statuses={[]} statusDefs={statusDefs} />)
+      })
+      expect(engine.stop).toHaveBeenCalledTimes(2)
+
       await act(async () => { root.unmount() })
-    } finally { host.remove(); vi.unstubAllGlobals() }
+    } finally {
+      host.remove()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })

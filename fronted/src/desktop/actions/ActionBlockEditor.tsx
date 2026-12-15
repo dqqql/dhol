@@ -1100,12 +1100,12 @@ function BlockFields({
         </label>
         {isDirectional ? (
           <div className="ae-field">
-            <span>起止方向</span>
-            <span className="ae-vfx-direction">自身 → 目标</span>
+            <span>播放方式</span>
+            <span className="ae-vfx-direction">连线（自身 → 目标）</span>
           </div>
         ) : (
           <label className="ae-field">
-            <span>播放原点</span>
+            <span>播放方式</span>
             <select
               value={block.anchor === 'self' ? 'self' : 'selected_target'}
               onChange={event => {
@@ -1113,14 +1113,14 @@ function BlockFields({
                 onChange({ ...block, anchor, point: undefined, targetMode: undefined })
               }}
             >
-              <option value="self">自身</option>
               <option value="selected_target">目标</option>
+              <option value="self">自身</option>
             </select>
           </label>
         )}
         {vfxPickerOpen && <Suspense fallback={null}><VfxPickerDialog mode="one_shot" value={{ fxId: block.fxId, color: block.color, scale: block.scale, speed: block.speed }} onChoose={(choice: VfxSelection) => {
           const spatial = VFX_BY_ID[choice.fxId].spatial
-          const anchor = spatial === 'self' ? 'self' : 'selected_target'
+          const anchor = (spatial === 'line' || spatial === 'cone') ? 'line' : spatial === 'self' ? 'self' : 'selected_target'
           onChange({ ...block, ...choice, anchor, point: undefined, targetMode: undefined })
           setVfxPickerOpen(false)
         }} onClose={() => setVfxPickerOpen(false)} /></Suspense>}

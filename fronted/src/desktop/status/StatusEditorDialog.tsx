@@ -624,12 +624,11 @@ export default function StatusEditorDialog({
                   {/* 1.5 持续特效积木（可选，最多 1 块） */}
                   {activeDef.vfx && (() => {
                     const effect = VFX_BY_ID[activeDef.vfx.fxId]
-                    const isLine = effect.spatial === 'line'
                     return (
                       <div className="ae-block ae-block--slate">
                         <div className="ae-block__head">
                           <span className="ae-block__title">播放特效</span>
-                          <span className="ae-block__cat">持续视觉特效 · {isLine ? '施法者 ↔ 目标连线' : '跟随目标自身'}</span>
+                          <span className="ae-block__cat">持续视觉特效 · 跟随目标自身</span>
                           {!isBuiltinSelected && (
                             <div className="ae-block__controls">
                               <button
@@ -663,7 +662,7 @@ export default function StatusEditorDialog({
                             </label>
                             <div className="ae-field">
                               <span>附着方式</span>
-                              <span className="ae-vfx-direction">{isLine ? '施法者 ↔ 目标连线' : '跟随目标自身'}</span>
+                              <span className="ae-vfx-direction">跟随目标自身</span>
                             </div>
                           </div>
                         </div>
