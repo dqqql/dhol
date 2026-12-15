@@ -46,7 +46,7 @@ export const BLOCK_CATALOG: BlockMeta[] = [
   { kind: 'move_token', label: '移动棋子', category: 'slate', categoryLabel: '目标与世界' },
   { kind: 'adjust_clock', label: '调整倒计时', category: 'slate', categoryLabel: '目标与世界' },
   { kind: 'broadcast_log', label: '播报叙事卡', category: 'slate', categoryLabel: '目标与世界' },
-  { kind: 'play_vfx', label: '播放法术特效', category: 'slate', categoryLabel: '目标与世界' },
+  { kind: 'play_vfx', label: '播放特效', category: 'slate', categoryLabel: '目标与世界' },
 ]
 
 export const BLOCK_META_MAP: Record<ActionBlock['kind'], BlockMeta> = Object.fromEntries(

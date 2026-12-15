@@ -11,6 +11,7 @@ import {
   type StatusTriggerBlock,
 } from './action-dsl'
 import { ACTION_POLARITY_ZH, termZh } from './action-terms-zh'
+import { VFX_BY_ID, clampVfxScale, clampVfxSpeed, isStatusVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
 
 export type StatusRollScope = 'all' | 'weapon' | 'spellcast'
 export const STATUS_ROLL_SCOPES: readonly StatusRollScope[] = ['all', 'weapon', 'spellcast']
@@ -74,6 +75,13 @@ export interface StatusTrigger {
   blocks: StatusTriggerBlock[]
 }
 
+export interface StatusVfxConfig {
+  fxId: VfxId
+  color?: string
+  scale?: number
+  speed?: number
+}
+
 export interface RoomStatusDef {
   id: string
   name: string
@@ -81,6 +89,7 @@ export interface RoomStatusDef {
   reminderText?: string
   clearOn: StatusClearOn
   clearCount?: number
+  vfx?: StatusVfxConfig
   modifiers: StatusModifier[]
   triggers: StatusTrigger[]
 }
@@ -239,6 +248,23 @@ export function validateRoomStatusDef(input: unknown): RoomStatusDef {
   if (!Array.isArray(input.triggers) || input.triggers.length > MAX_STATUS_TRIGGERS) throw new Error('INVALID_STATUS_DEF')
   const triggers = input.triggers.map(validateTrigger)
   if (new Set(triggers.map(item => item.id)).size !== triggers.length) throw new Error('INVALID_STATUS_DEF')
+  let vfx: StatusVfxConfig | undefined
+  if (input.vfx !== undefined) {
+    if (!isRecord(input.vfx) || !isStatusVfxId(input.vfx.fxId)) throw new Error('INVALID_STATUS_DEF')
+    if (input.vfx.color !== undefined && !isValidHexColor(input.vfx.color)) throw new Error('INVALID_STATUS_DEF')
+    if (input.vfx.scale !== undefined && (typeof input.vfx.scale !== 'number' || !Number.isFinite(input.vfx.scale) || input.vfx.scale < 0.25 || input.vfx.scale > 3)) {
+      throw new Error('INVALID_STATUS_DEF')
+    }
+    if (input.vfx.speed !== undefined && (typeof input.vfx.speed !== 'number' || !Number.isFinite(input.vfx.speed) || input.vfx.speed < 0.25 || input.vfx.speed > 3)) {
+      throw new Error('INVALID_STATUS_DEF')
+    }
+    vfx = {
+      fxId: input.vfx.fxId,
+      ...(input.vfx.color !== undefined ? { color: input.vfx.color } : {}),
+      ...(input.vfx.scale !== undefined ? { scale: clampVfxScale(input.vfx.scale) } : {}),
+      ...(input.vfx.speed !== undefined ? { speed: clampVfxSpeed(input.vfx.speed) } : {}),
+    }
+  }
   return {
     id: input.id,
     name,
@@ -246,6 +272,7 @@ export function validateRoomStatusDef(input: unknown): RoomStatusDef {
     ...(reminderText !== undefined ? { reminderText } : {}),
     clearOn: input.clearOn,
     ...(clearCount !== undefined ? { clearCount } : {}),
+    ...(vfx !== undefined ? { vfx } : {}),
     modifiers,
     triggers,
   }
@@ -279,7 +306,7 @@ export function effectiveStatusClearOn(status: Pick<ActorStatus, 'clearOn' | 'ex
 export function statusDefToActorStatus(
   def: RoomStatusDef,
   actorKey: ActorKey,
-  options?: { id?: string; stacks?: number; visibility?: 'public' | 'gm_only' },
+  options?: { id?: string; stacks?: number; visibility?: 'public' | 'gm_only'; sourceTokenId?: string },
 ): Omit<ActorStatus, 'createdAt'> {
   return {
     id: options?.id ?? crypto.randomUUID(),
@@ -293,6 +320,7 @@ export function statusDefToActorStatus(
     clearOn: def.clearOn,
     ...(def.clearOn !== 'manual' ? { remainingCount: def.clearCount ?? 1 } : {}),
     ...(def.reminderText ? { reminderText: def.reminderText } : {}),
+    ...(options?.sourceTokenId ? { sourceTokenId: options.sourceTokenId } : {}),
   }
 }
 
@@ -305,8 +333,15 @@ export function renderStatusSummaryZh(def: RoomStatusDef): string[] {
   if (def.reminderText?.trim()) {
     lines.push(`├─ 提醒：${def.reminderText.trim()}`)
   }
+  const hasModifiers = def.modifiers.length > 0
   const hasTriggers = def.triggers.length > 0
-  if (def.modifiers.length > 0) {
+  if (def.vfx) {
+    const entry = VFX_BY_ID[def.vfx.fxId]
+    const vfxBranch = hasModifiers || hasTriggers ? '├─ ' : '└─ '
+    const modeLabel = entry.spatial === 'line' ? '施法者 ↔ 目标连线' : '跟随目标自身'
+    lines.push(`${vfxBranch}持续播放「${entry.nameZh}」（${modeLabel}）`)
+  }
+  if (hasModifiers) {
     const modBranch = hasTriggers ? '├─ ' : '└─ '
     const modChildPrefix = hasTriggers ? '│  ' : '   '
     lines.push(`${modBranch}常驻修正（${def.modifiers.length} 项）`)
@@ -349,7 +384,7 @@ export function renderStatusSummaryZh(def: RoomStatusDef): string[] {
       }
     })
   }
-  if (def.modifiers.length === 0 && def.triggers.length === 0) {
+  if (!def.vfx && def.modifiers.length === 0 && def.triggers.length === 0) {
     lines.push('└─ 纯标记状态（无常驻修正或触发器）')
   }
   return lines

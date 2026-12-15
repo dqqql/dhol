@@ -1432,7 +1432,7 @@ export default function MapPanel({
       <div className="room-map-board-container">
         <div className="room-map-vfx-stage">
           {mapBoard}
-          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} />}
+          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
         </div>
       </div>
 

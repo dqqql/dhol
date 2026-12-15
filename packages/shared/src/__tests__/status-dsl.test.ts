@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   BUILTIN_ROOM_STATUS_DEFS,
   MAX_ROOM_STATUS_DEFS,
+  VFX_CATALOG,
   computeEffectiveCharacter,
   formatStatBreakdownTooltip,
+  isStatusVfxId,
   parseMutationCommand,
   renderStatusSummaryZh,
   statusDefToActorStatus,
+  validateActorStatus,
   validateRoomStatusDef,
   validateRoomStatusDefs,
   type ActorStatus,
@@ -190,5 +193,39 @@ describe('computeEffectiveCharacter', () => {
     expect(lines.some(line => line.includes('场景结束（1 次后解除）'))).toBe(true)
     expect(lines.some(line => line.includes('施法检定 +2'))).toBe(true)
     expect(lines.some(line => line.includes('标记护甲槽时'))).toBe(true)
+  })
+
+  it('validates status VFX catalog (23 items: 20 self + 3 line), RoomStatusDef.vfx, and ActorStatus.sourceTokenId', () => {
+    const statusEffects = VFX_CATALOG.filter(entry => isStatusVfxId(entry.id))
+    expect(statusEffects).toHaveLength(23)
+    expect(statusEffects.filter(entry => entry.spatial === 'self')).toHaveLength(20)
+    expect(statusEffects.filter(entry => entry.spatial === 'line').map(entry => entry.id).sort()).toEqual(['duel', 'ray', 'tether'])
+    expect(isStatusVfxId('fireball')).toBe(false)
+    expect(isStatusVfxId('fog')).toBe(false)
+
+    const withSelfVfx = validateRoomStatusDef({
+      ...arcaneShieldDef,
+      vfx: { fxId: 'shield', color: '#38bdf8', scale: 1.2, speed: 1.5 },
+    })
+    expect(withSelfVfx.vfx).toEqual({ fxId: 'shield', color: '#38bdf8', scale: 1.2, speed: 1.5 })
+    expect(renderStatusSummaryZh(withSelfVfx).some(line => line.includes('持续播放「护甲护盾」（跟随目标自身）'))).toBe(true)
+
+    const withLineVfx = validateRoomStatusDef({
+      ...arcaneShieldDef,
+      id: 'duel_mark',
+      vfx: { fxId: 'duel' },
+    })
+    expect(renderStatusSummaryZh(withLineVfx).some(line => line.includes('持续播放「嘲讽 / 决斗」（施法者 ↔ 目标连线）'))).toBe(true)
+
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, vfx: { fxId: 'fireball' } })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, vfx: { fxId: 'fog' } })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, vfx: { fxId: 'shield', color: 'not-hex' } })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({ ...arcaneShieldDef, vfx: { fxId: 'shield', scale: 99 } })).toThrow('INVALID_STATUS_DEF')
+
+    const applied = statusDefToActorStatus(withLineVfx, 'enemy:e1', { id: 'st-line', sourceTokenId: 'tok-caster' })
+    expect(applied.sourceTokenId).toBe('tok-caster')
+    expect(validateActorStatus(applied).sourceTokenId).toBe('tok-caster')
+    expect(() => validateActorStatus({ ...applied, sourceTokenId: '' })).toThrow('INVALID_STATUS')
+    expect(() => validateActorStatus({ ...applied, sourceTokenId: 'x'.repeat(129) })).toThrow('INVALID_STATUS')
   })
 })

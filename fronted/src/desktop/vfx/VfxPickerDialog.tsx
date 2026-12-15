@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { VFX_CATALOG, VFX_CATEGORY_ZH, isValidHexColor, type VfxCategory, type VfxId, type VfxSpatial } from '@dhgc/shared/desktop'
+import { VFX_CATALOG, VFX_CATEGORY_ZH, isStatusVfxId, isValidHexColor, type VfxCategory, type VfxId, type VfxSpatial } from '@dhgc/shared/desktop'
 import type { VfxEngine } from './types'
 import { PREVIEW_DEFAULT_HEIGHT, PREVIEW_DEFAULT_WIDTH, previewLayoutFor } from './preview-layout'
 import './vfx.css'
@@ -14,20 +14,26 @@ const VFX_SPATIAL_ZH: Record<VfxSpatial, string> = {
 
 export interface VfxSelection { fxId: VfxId; color?: string; scale?: number; speed?: number }
 export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
-  mode: 'one_shot' | 'ground'
+  mode: 'one_shot' | 'ground' | 'status'
   value?: VfxSelection
   onChoose(value: VfxSelection): void
   onClose(): void
 }) {
   const choices = useMemo(
-    () => VFX_CATALOG.filter(item => mode === 'ground' ? item.groundPlaceable : (!item.persistent && !item.groundPlaceable)),
+    () => VFX_CATALOG.filter(item =>
+      mode === 'ground'
+        ? item.groundPlaceable
+        : mode === 'status'
+          ? isStatusVfxId(item.id)
+          : (!item.persistent && !item.groundPlaceable),
+    ),
     [mode],
   )
   const availableCategories = useMemo(
     () => (Object.entries(VFX_CATEGORY_ZH) as Array<[VfxCategory, string]>).filter(([id]) => choices.some(item => item.category === id)),
     [choices],
   )
-  const showCategoryTabs = mode !== 'ground' && availableCategories.length > 0
+  const showCategoryTabs = mode === 'one_shot' && availableCategories.length > 0
   const [category, setCategory] = useState<string>('all')
   const [selectedId, setSelectedId] = useState<VfxId>(choices.some(item => item.id === value?.fxId) ? value!.fxId : choices[0].id)
   const [hoveredId, setHoveredId] = useState<VfxId | null>(null)
@@ -105,8 +111,8 @@ export default function VfxPickerDialog({ mode, value, onChoose, onClose }: {
     }
   }, [choices, factory, previewId, previewColor, scale, speed])
 
-  const heading = mode === 'ground' ? '选择地面特效' : '选择法术特效'
-  const subtitle = mode === 'ground' ? '地图地面特效' : '法术特效目录'
+  const heading = mode === 'ground' ? '选择地面特效' : mode === 'status' ? '选择状态特效' : '选择特效'
+  const subtitle = mode === 'ground' ? '地图地面特效' : mode === 'status' ? '状态持续特效' : '特效目录'
 
   const content = (
     <dialog

@@ -1,16 +1,32 @@
 import { useEffect, useRef } from 'react'
-import { mapTokenSize, type MapGroundVfx, type RoomMap, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import { VFX_BY_ID, findStatusDef, mapTokenSize, type ActorStatus, type MapGroundVfx, type RoomMap, type RoomStatusDef, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import type { RoomSync } from '../state/room-sync'
 import type { VfxAnchors, VfxEngine, VfxHandle, VfxPoint } from '../vfx/types'
+import { tokenActorKey } from './map-geometry'
 
 interface View { x: number; y: number; zoom: number }
 
-export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: RoomSync; view: View }) {
+export default function MapVfxLayer({
+  map,
+  sync,
+  view,
+  statuses = [],
+  statusDefs = [],
+}: {
+  map: RoomMap
+  sync: RoomSync
+  view: View
+  statuses?: readonly ActorStatus[]
+  statusDefs?: readonly RoomStatusDef[]
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<VfxEngine | null>(null)
   const handlesRef = useRef(new Map<string, VfxHandle>())
+  const statusHandlesRef = useRef(new Map<string, VfxHandle>())
   const viewRef = useRef(view)
   const mapRef = useRef(map)
+  const statusesRef = useRef(statuses)
+  const statusDefsRef = useRef(statusDefs)
   const refs = useRef(new WeakMap<VfxAnchors, VfxPlayMessage['anchors']>())
   const pending = useRef<VfxPlayMessage[]>([])
 
@@ -28,7 +44,64 @@ export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: R
     }
   }
 
-  useEffect(() => { mapRef.current = map; syncGround() }, [map])
+  const syncStatuses = () => {
+    const engine = engineRef.current
+    if (!engine) return
+    const tokens = mapRef.current.tokens
+    const defs = statusDefsRef.current
+    const current = statusHandlesRef.current
+    const desired = new Map<string, { fxId: NonNullable<RoomStatusDef['vfx']>['fxId']; anchorRefs: VfxPlayMessage['anchors']; color?: string; scale?: number; speed?: number }>()
+
+    for (const status of statusesRef.current) {
+      const def = findStatusDef(status.statusId, defs)
+      const vfx = def?.vfx
+      if (!vfx) continue
+      const targetToken = tokens.find(token => tokenActorKey(token) === status.actorKey)
+      if (!targetToken) continue
+      const entry = VFX_BY_ID[vfx.fxId]
+      let anchorRefs: VfxPlayMessage['anchors']
+      let sourcePart = ''
+      if (entry.spatial === 'line') {
+        if (!status.sourceTokenId || !tokens.some(token => token.id === status.sourceTokenId)) continue
+        sourcePart = status.sourceTokenId
+        anchorRefs = {
+          start: { kind: 'token', tokenId: status.sourceTokenId },
+          end: { kind: 'token', tokenId: targetToken.id },
+        }
+      } else {
+        anchorRefs = {
+          self: { kind: 'token', tokenId: targetToken.id },
+          start: { kind: 'token', tokenId: targetToken.id },
+          end: { kind: 'token', tokenId: targetToken.id },
+        }
+      }
+      const key = `${status.id}|${targetToken.id}|${sourcePart}|${vfx.fxId}|${vfx.color ?? ''}|${vfx.scale ?? ''}|${vfx.speed ?? ''}`
+      desired.set(key, { fxId: vfx.fxId, anchorRefs, color: vfx.color, scale: vfx.scale, speed: vfx.speed })
+    }
+
+    for (const [key, handle] of current) {
+      if (!desired.has(key)) {
+        engine.stop(handle)
+        current.delete(key)
+      }
+    }
+    for (const [key, spec] of desired) {
+      if (!current.has(key)) {
+        const anchors: VfxAnchors = {}
+        refs.current.set(anchors, spec.anchorRefs)
+        const handle = engine.playPreset(spec.fxId, anchors, { color: spec.color, scale: spec.scale, speed: spec.speed })
+        if (handle) current.set(key, handle)
+      }
+    }
+  }
+
+  useEffect(() => {
+    mapRef.current = map
+    statusesRef.current = statuses
+    statusDefsRef.current = statusDefs
+    syncGround()
+    syncStatuses()
+  }, [map, statuses, statusDefs])
   useEffect(() => {
     let active = true
     const canvas = canvasRef.current
@@ -75,9 +148,11 @@ export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: R
       engineRef.current = create(ctx, resolve, 50)
       resize()
       syncGround()
+      syncStatuses()
       for (const message of pending.current.splice(0)) play(message, engineRef.current)
     })
     const handles = handlesRef.current
+    const statusHandles = statusHandlesRef.current
     return () => {
       active = false
       unsubscribe()
@@ -87,6 +162,7 @@ export default function MapVfxLayer({ map, sync, view }: { map: RoomMap; sync: R
       engineRef.current?.destroy()
       engineRef.current = null
       handles.clear()
+      statusHandles.clear()
     }
   }, [sync])
   useEffect(() => {

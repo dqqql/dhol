@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import {
   BUILTIN_ROOM_STATUS_DEFS,
   BUILTIN_STATUS_ID_SET,
@@ -15,6 +15,7 @@ import {
   STATUS_ROLL_SCOPE_ZH,
   STATUS_TRIGGER_WHEN_VALUES,
   STATUS_TRIGGER_WHEN_ZH,
+  VFX_BY_ID,
   renderStatusSummaryZh,
   statusDefToActorStatus,
   validateRoomStatusDef,
@@ -33,8 +34,11 @@ import { TriggerLeafBlockFields } from '../actions/ActionBlockEditor'
 import { useModalDialog } from '../components/useModalDialog'
 import TokenIcon from '../map/token-icons'
 import TokenStatusBadges from '../map/TokenStatusBadges'
+import type { VfxSelection } from '../vfx/VfxPickerDialog'
 import '../actions/action-editor.css'
 import './status-editor.css'
+
+const VfxPickerDialog = lazy(() => import('../vfx/VfxPickerDialog'))
 
 const PREVIEW_TOKEN: MapToken = {
   id: 'status-preview-token',
@@ -94,6 +98,7 @@ export default function StatusEditorDialog({
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
+  const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
 
   const isBuiltinSelected = selectedId !== null && BUILTIN_STATUS_ID_SET.has(selectedId)
   const activeDef: RoomStatusDef | null = useMemo(() => {
@@ -498,6 +503,18 @@ export default function StatusEditorDialog({
                     >
                       + 添加触发器
                     </button>
+                    <button
+                      type="button"
+                      className="ae-palette-chip ae-palette-chip--slate"
+                      onClick={() => {
+                        if (!activeDef.vfx) {
+                          updateDraft(curr => ({ ...curr, vfx: { fxId: 'shield', color: VFX_BY_ID.shield.color, scale: 1, speed: 1 } }))
+                        }
+                        setVfxPickerOpen(true)
+                      }}
+                    >
+                      + 播放特效
+                    </button>
                   </div>
                   <span className="se-palette-hint">
                     修正 {activeDef.modifiers.length}/{MAX_STATUS_MODIFIERS} · 触发器 {activeDef.triggers.length}/{MAX_STATUS_TRIGGERS}
@@ -603,6 +620,56 @@ export default function StatusEditorDialog({
                       </div>
                     </div>
                   </div>
+
+                  {/* 1.5 持续特效积木（可选，最多 1 块） */}
+                  {activeDef.vfx && (() => {
+                    const effect = VFX_BY_ID[activeDef.vfx.fxId]
+                    const isLine = effect.spatial === 'line'
+                    return (
+                      <div className="ae-block ae-block--slate">
+                        <div className="ae-block__head">
+                          <span className="ae-block__title">播放特效</span>
+                          <span className="ae-block__cat">持续视觉特效 · {isLine ? '施法者 ↔ 目标连线' : '跟随目标自身'}</span>
+                          {!isBuiltinSelected && (
+                            <div className="ae-block__controls">
+                              <button
+                                type="button"
+                                className="is-danger"
+                                aria-label="删除持续特效"
+                                onClick={() => updateDraft(curr => {
+                                  const next = { ...curr }
+                                  delete next.vfx
+                                  return next
+                                })}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="ae-block__body">
+                          <div className="ae-field-row">
+                            <label className="ae-field">
+                              <span>特效</span>
+                              <button
+                                type="button"
+                                className="ae-vfx-pick-btn"
+                                disabled={isBuiltinSelected}
+                                onClick={() => setVfxPickerOpen(true)}
+                              >
+                                <span className="ae-vfx-swatch" style={{ backgroundColor: activeDef.vfx.color ?? effect.color }} aria-hidden="true" />
+                                <span>{effect.nameZh}</span>
+                              </button>
+                            </label>
+                            <div className="ae-field">
+                              <span>附着方式</span>
+                              <span className="ae-vfx-direction">{isLine ? '施法者 ↔ 目标连线' : '跟随目标自身'}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                   {/* 2. 常驻修正积木卡片（蓝条，同款 .ae-block ae-block--blue） */}
                   {activeDef.modifiers.map((mod, index) => (
@@ -911,6 +978,19 @@ export default function StatusEditorDialog({
           </div>
         </aside>
       </div>
+      {vfxPickerOpen && !isBuiltinSelected && activeDef && (
+        <Suspense fallback={null}>
+          <VfxPickerDialog
+            mode="status"
+            value={activeDef.vfx}
+            onChoose={(choice: VfxSelection) => {
+              updateDraft(curr => ({ ...curr, vfx: choice }))
+              setVfxPickerOpen(false)
+            }}
+            onClose={() => setVfxPickerOpen(false)}
+          />
+        </Suspense>
+      )}
     </dialog>
   )
 }

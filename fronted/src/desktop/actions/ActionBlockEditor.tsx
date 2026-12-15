@@ -1092,7 +1092,7 @@ function BlockFields({
       const isDirectional = effect.spatial === 'line' || effect.spatial === 'cone'
       return <div className="ae-field-row">
         <label className="ae-field">
-          <span>法术特效</span>
+          <span>特效</span>
           <button type="button" className="ae-vfx-pick-btn" onClick={() => setVfxPickerOpen(true)}>
             <span className="ae-vfx-swatch" style={{ backgroundColor: block.color ?? effect.color }} aria-hidden="true" />
             <span>{effect.nameZh}</span>

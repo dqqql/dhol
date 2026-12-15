@@ -36,6 +36,7 @@ export interface ActorStatus {
   clearOn?: StatusClearOn
   remainingCount?: number
   reminderText?: string
+  sourceTokenId?: string
   effects?: StatusEffect[]
   createdAt?: string
 }
@@ -107,7 +108,8 @@ export function validateActorStatus(input: unknown): ActorStatus {
     !enums(input.expiresOn, expiry) || !effectsValid(input.effects) ||
     (input.clearOn !== undefined && !enums(input.clearOn, clearOnValues)) ||
     (input.remainingCount !== undefined && !int(input.remainingCount, 1, 20)) ||
-    (input.reminderText !== undefined && !str(input.reminderText, 160, 0))
+    (input.reminderText !== undefined && !str(input.reminderText, 160, 0)) ||
+    (input.sourceTokenId !== undefined && (!str(input.sourceTokenId, 128) || !identifier.test(input.sourceTokenId)))
   ) throw new Error('INVALID_STATUS')
   return input as unknown as ActorStatus
 }

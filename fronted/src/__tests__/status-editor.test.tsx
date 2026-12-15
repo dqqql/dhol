@@ -172,6 +172,42 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
     expect(saved.triggers[0].blocks[0].kind).toBe('deal_damage')
   })
 
+  it('adds, displays, saves, and removes the persistent VFX block in StatusEditorDialog', async () => {
+    const onSaveDef = vi.fn()
+    act(() => {
+      root.render(
+        <StatusEditorDialog
+          statusDefs={[arcaneShieldDef]}
+          statusAutomationEnabled={true}
+          ready={true}
+          onSaveDef={onSaveDef}
+          onDeleteDef={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    await act(async () => {
+      findButton(container, '+ 播放特效').click()
+    })
+    expect(container.querySelector('.ae-block--slate')).toBeTruthy()
+    expect(container.textContent).toContain('跟随目标自身')
+    expect(container.textContent).toContain('持续播放「护甲护盾」（跟随目标自身）')
+
+    await act(async () => {
+      findButton(container, '保存状态').click()
+    })
+    expect(onSaveDef).toHaveBeenCalledTimes(1)
+    expect((onSaveDef.mock.calls[0][0] as RoomStatusDef).vfx?.fxId).toBe('shield')
+
+    const deleteVfxBtn = container.querySelector('.ae-block--slate button[aria-label="删除持续特效"]') as HTMLButtonElement
+    expect(deleteVfxBtn).toBeTruthy()
+    await act(async () => {
+      deleteVfxBtn.click()
+    })
+    expect(container.querySelector('.ae-block--slate')).toBeNull()
+  })
+
   it('disables armor mark button with clear hint in CombatDamageModal when preventArmorMark is true', () => {
     act(() => {
       root.render(

@@ -368,7 +368,7 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
     { kind: "adjust_clock", id, clockName: "<1~60字>", mode: "create" | "tick" | "reset" | "delete", delta?: DynamicInt(-12..12), max?: DynamicInt(2..12) }
 13. broadcast_log（播报叙事卡）:
     { kind: "broadcast_log", id, title?: "<1~80字>", text: "<1~1000字>", tag?: "<1~32字>" }
-14. play_vfx（播放一次性法术特效）:
+14. play_vfx（播放一次性特效）:
     { kind: "play_vfx", id, fxId: "<VFX 目录中一次性非持续项 ID>", anchor: "self" | "selected_target", color?: "#RRGGBB", scale?: <0.25..3>, speed?: <0.25..3> }
     （定点/自身特效可选 anchor="self" 或 "selected_target"；line/cone 方向特效固定 anchor="selected_target"，自动从自身向每个已选目标播放。仅播放一次性特效，不更改战斗数值。）
 

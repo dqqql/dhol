@@ -704,4 +704,54 @@ describe('action runner', () => {
     })
     expect(flatRes.trace[0].total).toBe(6)
   })
+
+  it('writes actor sourceTokenId when apply_status creates a status', async () => {
+    const state = room()
+    state.map = {
+      tokens: [
+        { id: 'tok-hero', name: 'Hero', x: 2, y: 2, image: '', labelColor: '#2563eb', binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'tok-enemy-1', name: '哥布林', x: 5, y: 2, image: '', labelColor: '#dc2626', binding: { kind: 'enemy', enemyId: 'e-1', enemyName: '哥布林' } },
+      ],
+      strokes: [],
+    }
+    state.statusDefs = [{
+      id: 'duel_mark',
+      name: '决斗印记',
+      polarity: 'debuff',
+      clearOn: 'scene_end',
+      clearCount: 1,
+      modifiers: [],
+      triggers: [],
+      vfx: { fxId: 'duel' },
+    }]
+    const submitted: Array<Record<string, unknown>> = []
+    const script = {
+      ...PLAYER_ACTION_PRESETS[5],
+      body: [{
+        kind: 'apply_status' as const,
+        id: 'st_duel',
+        target: 'targets' as const,
+        statusId: 'duel_mark',
+        label: '决斗印记',
+        polarity: 'debuff' as const,
+        expiresOn: 'end_of_scene' as const,
+      }],
+    }
+    await runActionScript({
+      mode: 'live',
+      script,
+      actor: { kind: 'character', name: 'Hero' },
+      room: state,
+      targets: [{ name: '哥布林', actor: { kind: 'enemy', instanceId: 'e-1', enemyName: '哥布林', tokenId: 'tok-enemy-1' }, defense: 10, thresholdMajor: 5, thresholdSevere: 10 }],
+      sync: { submit(command) { submitted.push(command as Record<string, unknown>); return 'req-duel' } },
+    })
+    const allInnerCommands = submitted.flatMap(cmd =>
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands)
+        ? (cmd.commands as Array<Record<string, unknown>>)
+        : [cmd],
+    )
+    const applyCmd = allInnerCommands.find(c => c.type === 'status.apply') as { status?: { sourceTokenId?: string; statusId?: string } } | undefined
+    expect(applyCmd?.status?.statusId).toBe('duel_mark')
+    expect(applyCmd?.status?.sourceTokenId).toBe('tok-hero')
+  })
 })

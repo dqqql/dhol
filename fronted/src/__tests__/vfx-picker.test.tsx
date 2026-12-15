@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH } from '@dhgc/shared/desktop'
+import { VFX_BY_ID, VFX_CATALOG, VFX_CATEGORY_ZH, isStatusVfxId } from '@dhgc/shared/desktop'
 import VfxPickerDialog from '../desktop/vfx/VfxPickerDialog'
 import { previewLayoutFor } from '../desktop/vfx/preview-layout'
 
@@ -166,5 +166,30 @@ describe('VFX picker', () => {
       context.mockRestore()
       vi.useRealTimers()
     }
+  })
+
+  it('lists all 23 persistent status effects without category tabs in status mode', async () => {
+    ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    mounts.push(() => { act(() => root.unmount()); host.remove() })
+    const onChoose = vi.fn()
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    try {
+      await act(async () => { root.render(<VfxPickerDialog mode="status" onChoose={onChoose} onClose={() => {}} />) })
+      const dialog = document.body.querySelector<HTMLDialogElement>('dialog.vfx-picker-modal')!
+      expect(dialog.querySelectorAll('[role="tab"]')).toHaveLength(0)
+      expect(dialog.querySelector('input[aria-label="搜索特效"]')).toBeNull()
+      const expected = VFX_CATALOG.filter(item => isStatusVfxId(item.id))
+      expect(expected).toHaveLength(23)
+      const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      expect(options).toHaveLength(23)
+      expect(dialog.textContent).not.toContain('法术特效')
+      const duelIdx = expected.findIndex(item => item.id === 'duel')
+      await act(async () => options[duelIdx].click())
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.vfx-picker__choose')!.click())
+      expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ fxId: 'duel' }))
+    } finally { context.mockRestore() }
   })
 })

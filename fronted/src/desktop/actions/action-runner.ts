@@ -746,12 +746,24 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'apply_status': {
           const stacks = resolveDynamicInt(block.stacks ?? 1, actor, 1, 99, getEffectiveActor())
           const matchedDef = findStatusDef(block.statusId, room.statusDefs)
+          const sourceTokenId = findSourceToken()?.id
           for (const target of block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets) {
             const targetKey = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
             if (targetKey === actorKey) flushPendingOnRollTick()
             const status: ActorStatus = matchedDef
-              ? statusDefToActorStatus(matchedDef, targetKey, { stacks: stacks.value, visibility: block.visibility ?? 'public' })
-              : { id: crypto.randomUUID(), actorKey: targetKey, statusId: block.statusId, label: block.label, polarity: block.polarity, stacks: stacks.value, visibility: block.visibility ?? 'public', expiresOn: block.expiresOn, effects: block.effects }
+              ? statusDefToActorStatus(matchedDef, targetKey, { stacks: stacks.value, visibility: block.visibility ?? 'public', sourceTokenId })
+              : {
+                  id: crypto.randomUUID(),
+                  actorKey: targetKey,
+                  statusId: block.statusId,
+                  label: block.label,
+                  polarity: block.polarity,
+                  stacks: stacks.value,
+                  visibility: block.visibility ?? 'public',
+                  expiresOn: block.expiresOn,
+                  effects: block.effects,
+                  ...(sourceTokenId ? { sourceTokenId } : {}),
+                }
             statuses.push(status)
             submit({ type: 'status.apply', status })
             if (statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
