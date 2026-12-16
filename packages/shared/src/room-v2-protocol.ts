@@ -44,7 +44,7 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'character.bindOwner'; name: string; generation: number; playerId: string | null }
   | { type: 'combat.sendDamagePrompt'; prompt: Omit<CombatDamagePrompt, 'createdAt'> }
   | { type: 'combat.resolveDamagePrompt'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarks: number; armorMarks: number }
-  | { type: 'dice.roll'; payload: DiceRollRequest; enemyId?: string }
+  | { type: 'dice.roll'; payload: DiceRollRequest; enemyId?: string; silentLog?: boolean }
   | { type: 'dice.clearHistory' }
   | { type: 'room.appendLog'; text: string; tag?: string; notice?: RoomNoticePayload }
   | { type: 'room.clearLog' }
@@ -334,6 +334,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
       if (command.payload && typeof command.payload === 'object' && !Array.isArray(command.payload)) {
         const payload = command.payload as Record<string, unknown>
         if (command.enemyId !== undefined && (typeof command.enemyId !== 'string' || !/^[\w-]{1,120}$/.test(command.enemyId))) break
+        if (command.silentLog !== undefined && typeof command.silentLog !== 'boolean') break
         if ((payload.mode !== 'standard' && payload.mode !== 'dual') || !['normal', 'advantage', 'disadvantage'].includes(String(payload.modifier_mode)) ||
           typeof payload.repeat !== 'number' || !Number.isInteger(payload.repeat) || typeof payload.modifier !== 'number' || !Number.isInteger(payload.modifier) || !Array.isArray(payload.dice) ||
           (payload.reaction !== undefined && typeof payload.reaction !== 'boolean') ||

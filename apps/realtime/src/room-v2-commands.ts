@@ -99,7 +99,8 @@ export class RoomV2Commands {
           ? [...(this.db.statuses?.() ?? [])]
           : undefined
         const change = this.applyCommand(actor, nickname, command, seq, loadCommandContext(metaRow))
-        if (change.event && command.type !== 'room.batch') {
+        const skipLog = command.type === 'dice.roll' && command.silentLog === true
+        if (change.event && command.type !== 'room.batch' && !skipLog) {
           const built = buildRoomActionLog(command, change.event, {
             actorName: nickname,
             deletedClockName,

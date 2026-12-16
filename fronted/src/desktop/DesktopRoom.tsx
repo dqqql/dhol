@@ -26,7 +26,7 @@ import ReactionRollModal from './actions/ReactionRollModal'
 import GmReactionRollModal, { type GmReactionRollMode, type GmReactionRollPrompt } from './actions/GmReactionRollModal'
 import StatusEditorDialog from './status/StatusEditorDialog'
 import { runCommittedTriggers, runStatusTriggers } from './status/status-triggers'
-import { ActionInterruptedError, formatActionNoticeSteps, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
+import { ActionInterruptedError, formatActionConciseSummary, formatActionNoticeSteps, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -1016,11 +1016,13 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       })
       const publicSummary = formatActionRoomSummary(result.trace)
       const localSummary = formatActionRoomSummary(result.trace, { includeHidden: isGm })
+      const concisePublic = formatActionConciseSummary(result.trace)
+      const conciseLocal = formatActionConciseSummary(result.trace, { includeHidden: isGm })
       const publicSteps = formatActionNoticeSteps(result.trace)
       const targetLabel = targets.map(t => t.name).join('、') || undefined
       const hasPublicStep = result.trace.some(step => !step.hidden && step.kind !== 'select_targets' && step.kind !== 'if_else' && step.kind !== 'prompt_choice')
-      const publicResult = (result.aborted ? `行动中止：${publicSummary}` : publicSummary).slice(0, 200)
-      const localResult = (result.aborted ? `行动中止：${localSummary}` : localSummary).slice(0, 200)
+      const publicResult = (result.aborted ? `行动中止：${concisePublic}` : concisePublic).slice(0, 200)
+      const localResult = (result.aborted ? `行动中止：${conciseLocal}` : conciseLocal).slice(0, 200)
       const undoEntries = result.undo.length > 0 ? result.undo : undefined
       let logRequestId: string | null = null
       if (hasPublicStep) {
@@ -1118,6 +1120,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     const modifier = effectiveTarget?.attributes[prompt.trait]?.effective ?? (Number(targetChar?.attributes[prompt.trait]) || 0)
     const reqId = sync.submit({
       type: 'dice.roll',
+      silentLog: true,
       payload: {
         mode: 'dual',
         reaction: true,

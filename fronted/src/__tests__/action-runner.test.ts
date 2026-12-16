@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { statusDefToActorStatus, validateRoomStatusDef, normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
+import { statusDefToActorStatus, validateRoomStatusDef, normalizeRoomAutomation, type CharacterSummary, type RoomEvent, type RoomV2Model } from '@dhgc/shared/desktop'
 import { LEGACY_TEST_PRESETS as PLAYER_ACTION_PRESETS } from './legacy-action-presets'
 import { actionCostBadge } from '../desktop/actions/action-editor-helpers'
-import { ActionInterruptedError, formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
+import { ActionInterruptedError, formatActionConciseSummary, formatActionNoticeSteps, formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
 import { runCommittedTriggers, runStatusTriggers } from '../desktop/status/status-triggers'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
@@ -1106,5 +1106,88 @@ describe('confirmed action and status effects', () => {
     })
     expect(playVfx).not.toHaveBeenCalled()
     expect(result.trace.map(s => s.text)).toContain('后续步骤继续执行')
+  })
+
+  it('routes action check, player-triggered enemy reaction rolls, and damage rolls through silentLog dice.roll with concise summary and detailed step faces', async () => {
+    const state = room()
+    const tA = { ...target, name: '士兵', defense: 12, actor: { kind: 'enemy' as const, instanceId: 'e1', tokenId: 't1' } }
+    const tB = { ...target, name: '幽灵', defense: 12, actor: { kind: 'enemy' as const, instanceId: 'e2', tokenId: 't2' } }
+    const submittedRolls: Array<Record<string, unknown>> = []
+    let seq = 1
+    let reqCount = 0
+    const pendingEvents = new Map<string, RoomEvent>()
+    const submit = vi.fn((cmd: Record<string, unknown>) => {
+      const id = `req-${++reqCount}`
+      if (cmd.type === 'dice.roll') {
+        submittedRolls.push(cmd)
+        const payload = cmd.payload as { mode: 'dual' | 'standard'; reaction?: boolean; modifier: number; dice: Array<{ sides: number; count: number }> }
+        if (payload.mode === 'dual' && !payload.reaction) {
+          pendingEvents.set(id, {
+            type: 'dice.rolled', seq: ++seq, requestId: id,
+            roll: {
+              id: `r-${id}`, created_at: new Date().toISOString(), actor_player_id: 'p1', actor_name: 'Hero',
+              normalized_formula: '希望 d12 + 恐惧 d12 + 2', request: { ...payload, modifier_mode: 'normal', repeat: 1 }, mode: 'dual', modifier_mode: 'normal',
+              results: [{ total: 17, critical: false, outcome: 'hope', hope: 9, fear: 6, primary_rolls: [9, 6], terms: [] }],
+            },
+          })
+        } else if (payload.mode === 'dual' && payload.reaction) {
+          const isFirst = submittedRolls.filter(item => (item.payload as { reaction?: boolean }).reaction).length === 1
+          const hope = isFirst ? 8 : 5
+          const fear = isFirst ? 7 : 4
+          pendingEvents.set(id, {
+            type: 'dice.rolled', seq: ++seq, requestId: id,
+            roll: {
+              id: `r-${id}`, created_at: new Date().toISOString(), actor_player_id: 'p1', actor_name: 'Hero',
+              normalized_formula: '希望 d12 + 恐惧 d12', request: { ...payload, modifier_mode: 'normal', repeat: 1 }, mode: 'dual', modifier_mode: 'normal', reaction: true,
+              results: [{ total: hope + fear, critical: false, outcome: 'hope', hope, fear, primary_rolls: [hope, fear], terms: [] }],
+            },
+          })
+        } else {
+          pendingEvents.set(id, {
+            type: 'dice.rolled', seq: ++seq, requestId: id,
+            roll: {
+              id: `r-${id}`, created_at: new Date().toISOString(), actor_player_id: 'p1', actor_name: 'Hero',
+              normalized_formula: '2d6 + 2', request: { ...payload, modifier_mode: 'normal', repeat: 1 }, mode: 'standard', modifier_mode: 'normal',
+              results: [{ total: 10, critical: false, primary_rolls: [], terms: [{ notation: '2d6', sides: 6, count: 2, rolls: [5, 3], subtotal: 8 }] }],
+            },
+          })
+        }
+      }
+      return id
+    })
+    const waitForEvent = vi.fn(async (_match: unknown, opts?: { requestId?: string }) => pendingEvents.get(opts?.requestId ?? '')!)
+
+    const res = await runActionScript({
+      mode: 'live',
+      actor: hero,
+      room: state,
+      targets: [tA, tB],
+      sync: { submit, waitForEvent: waitForEvent as never },
+      script: {
+        ...PLAYER_ACTION_PRESETS[0],
+        name: '烈焰波',
+        body: [
+          { kind: 'roll_action_check', id: 'chk', trait: 'agility', advantage: 'normal', difficulty: 'target_defense' },
+          { kind: 'request_reaction_roll', id: 'rr', trait: 'agility', difficulty: 13 },
+          { kind: 'deal_damage', id: 'dmg', formula: '2d6+2', damageType: 'magic' },
+        ],
+      },
+    })
+
+    // 1 action check + 2 enemy reaction rolls (even without promptGmReaction!) + 1 damage roll = 4 dice.roll calls, all silentLog: true
+    expect(submittedRolls).toHaveLength(4)
+    expect(submittedRolls.every(item => item.silentLog === true)).toBe(true)
+    expect(submittedRolls.filter(item => (item.payload as { reaction?: boolean }).reaction === true)).toHaveLength(2)
+    expect(submittedRolls.filter(item => (item.payload as { mode: string }).mode === 'standard')).toHaveLength(1)
+
+    // Concise outer/Toast summary omits reaction details and keeps core conclusion
+    expect(formatActionConciseSummary(res.trace)).toBe('动作检定 17 · 命中 · 对 士兵、幽灵 造成 10 伤害')
+
+    // Expanded steps retain exact dice faces for check, each target reaction, and damage roll
+    const steps = formatActionNoticeSteps(res.trace)
+    expect(steps[0].value).toContain('希望[9] + 恐惧[6]')
+    expect(steps[1].value).toContain('士兵 希望[8]+恐惧[7]=15（成功）')
+    expect(steps[1].value).toContain('幽灵 希望[5]+恐惧[4]=9（失败）')
+    expect(steps[2].value).toContain('2d6[5,3]')
   })
 })

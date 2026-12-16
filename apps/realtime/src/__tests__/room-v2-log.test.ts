@@ -7,6 +7,7 @@ function createCommandFixture() {
   let seq = 0
   const events: RoomEvent[] = []
   const logs: RoomLogEntry[] = []
+  const savedDice: unknown[] = []
   const statuses: ActorStatus[] = []
   const tokens = new Map<string, MapToken>()
   const receipts = new Map<string, { payload_hash: string; seq: number; result_json: string }>()
@@ -33,8 +34,8 @@ function createCommandFixture() {
     saveResources: () => undefined,
     saveCharacter: () => undefined,
     deleteCharacter: () => undefined,
-    saveDice: () => undefined,
-    clearDice: () => undefined,
+    saveDice: (_seq, roll) => { savedDice.push(roll) },
+    clearDice: () => { savedDice.length = 0 },
     saveRoomLog: (_seq, entry) => { logs.push(entry) },
     clearRoomLog: () => { logs.length = 0 },
     clocks: () => [],
@@ -63,6 +64,7 @@ function createCommandFixture() {
     db,
     events,
     logs,
+    savedDice,
     statuses,
     tokens,
     commands: new RoomV2Commands(db, event => events.push(event), { randomInt: () => 4 }),
@@ -194,6 +196,26 @@ describe('Room V2 structured logs & notice_json persistence', () => {
       actor: '阿岚',
       action: '掷敏捷',
     })
+
+    const logCountBefore = fx.logs.length
+    const silentRoll = await fx.commands.mutate('p1', '玩家甲', {
+      type: 'dice.roll',
+      protocolVersion: 2,
+      requestId: 'roll-silent-1',
+      silentLog: true,
+      payload: {
+        mode: 'standard',
+        modifier_mode: 'normal',
+        repeat: 1,
+        modifier: 2,
+        dice: [{ sides: 8, count: 2 }],
+        label: '旋风斩 · 伤害',
+      },
+    })
+    expect(silentRoll.event?.type).toBe('dice.rolled')
+    expect(silentRoll.event?.log).toBeUndefined()
+    expect(fx.logs.length).toBe(logCountBefore)
+    expect(fx.savedDice.length).toBeGreaterThanOrEqual(2)
   })
 
   it('migrates panel_v2_room_log notice_json safely and reads legacy NULL rows', () => {

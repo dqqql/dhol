@@ -55,7 +55,7 @@ import { MAX_STATUS_TRIGGER_DEPTH, runStatusTriggers } from '../status/status-tr
 export const MAX_STEPS = 120
 export const MAX_TARGETS = 12
 export interface ActionTarget { name: string; actor?: ActorRef; defense: number; thresholdMajor: number; thresholdSevere: number; statuses?: ActorStatus[] }
-export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; total?: number; outcome?: string; hidden?: boolean }
+export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; detail?: string; summary?: string; total?: number; outcome?: string; hidden?: boolean }
 const ROOM_LOG_OMITTED_KINDS = new Set<ActionBlock['kind']>(['select_targets', 'if_else'])
 const ACTION_STEP_LABEL_ZH: Partial<Record<ActionBlock['kind'], string>> = {
   pay_resource: '消耗',
@@ -74,13 +74,32 @@ export function formatActionNoticeSteps(trace: readonly DryRunStep[], options?: 
   return trace
     .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind) && step.kind !== 'prompt_choice' && (options?.includeHidden || !step.hidden))
     .map(step => {
-      const value = step.text.replace(/（引用[^）]*）/g, '').trim()
+      const value = (step.detail ?? step.text).replace(/（引用[^）]*）/g, '').trim()
       if (!value) return null
       const label = ACTION_STEP_LABEL_ZH[step.kind]
       return { ...(label ? { label } : {}), value: value.slice(0, 240) } as RoomNoticeStep
     })
     .filter((step): step is RoomNoticeStep => Boolean(step))
     .slice(0, 12)
+}
+const CONCISE_SECONDARY_KINDS = new Set<ActionBlock['kind']>(['request_reaction_roll', 'pay_resource', 'play_vfx'])
+export function formatActionConciseSummary(trace: readonly DryRunStep[], options?: { includeHidden?: boolean }): string {
+  const visible = trace.filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind) && step.kind !== 'prompt_choice' && (options?.includeHidden || !step.hidden))
+  const hasDamage = visible.some(step => step.kind === 'deal_damage')
+  const parts: string[] = []
+  for (const step of visible) {
+    if (CONCISE_SECONDARY_KINDS.has(step.kind)) continue
+    if (step.kind === 'roll_action_check' || step.kind === 'deal_damage') {
+      const piece = (step.summary ?? step.text).replace(/（引用[^）]*）/g, '').trim()
+      if (piece) parts.push(piece)
+      continue
+    }
+    if (!hasDamage) {
+      const piece = (step.summary ?? step.text).replace(/（引用[^）]*）/g, '').trim()
+      if (piece) parts.push(piece)
+    }
+  }
+  return parts.join(' · ') || formatActionRoomSummary(trace, options)
 }
 export function formatActionRoomSummary(trace: readonly DryRunStep[], options?: { includeHidden?: boolean }): string {
   return (
@@ -570,8 +589,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           }
           const totalRollModifier = traitBonus + modifier.value + statusRollBonus + improvised.experienceBonus
           await flush()
-          const requestId=submit({type:'dice.roll',payload:{mode:'dual',source_character_name:actor?.name,modifier_mode:advantage,...(advantage === 'normal' ? {} : { advantage_count: advantageCount }),repeat:1,modifier:totalRollModifier,dice:[]}})
-          let result: Pick<DiceRollResult, 'total' | 'critical' | 'outcome'>
+          const requestId=submit({type:'dice.roll',silentLog:true,payload:{mode:'dual',source_character_name:actor?.name,label:script.name.slice(0,48),modifier_mode:advantage,...(advantage === 'normal' ? {} : { advantage_count: advantageCount }),repeat:1,modifier:totalRollModifier,dice:[]}})
+          let result: Pick<DiceRollResult, 'total' | 'critical' | 'outcome' | 'hope' | 'fear' | 'advantage_roll' | 'advantage_rolls'>
           if (requestId && options.sync?.waitForEvent) {
             const event = await options.sync.waitForEvent(
               (item): item is Extract<RoomEvent, { type: 'dice.rolled' }> => item.type === 'dice.rolled' && item.requestId === requestId,
@@ -580,11 +599,16 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             result = event.roll.results[0]
           } else {
             const a = roll(12), b = roll(12)
-            const bonus = advantage === 'normal' ? 0 : Math.max(...Array.from({ length: advantageCount }, () => roll(6))) * (advantage === 'advantage' ? 1 : -1)
+            const advRolls = advantage === 'normal' ? [] : Array.from({ length: advantageCount }, () => roll(6))
+            const advMax = advRolls.length ? Math.max(...advRolls) : undefined
+            const bonus = advMax === undefined ? 0 : advMax * (advantage === 'advantage' ? 1 : -1)
             result = {
               total: a + b + bonus + totalRollModifier,
               critical: a === b,
               outcome: a === b ? 'critical' : a > b ? 'hope' : 'fear',
+              hope: a,
+              fear: b,
+              ...(advMax !== undefined ? { advantage_roll: advMax, advantage_rolls: advRolls } : {}),
             }
           }
           const { text, ...outcome } = resolveRollOutcome(result.total, result.critical, result.outcome ?? 'fear')
@@ -592,6 +616,19 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           step.total = outcome.total
           step.outcome = outcome.outcome
           step.text = text
+          step.summary = `动作检定 ${outcome.total} · ${termZh(ACTION_OUTCOME_ZH, outcome.outcome)}`
+          const advDetail = result.advantage_roll !== undefined
+            ? ` ${advantage === 'disadvantage' ? '−' : '+'} ${(result.advantage_rolls ?? [result.advantage_roll]).length}d6[${(result.advantage_rolls ?? [result.advantage_roll]).join(',')}]取高${result.advantage_roll}`
+            : ''
+          const modDetail = totalRollModifier !== 0 ? ` ${totalRollModifier > 0 ? '+' : '−'} ${Math.abs(totalRollModifier)}` : ''
+          const hopeFearTag = outcome.critical ? '关键成功' : outcome.hopeOrFear === 'hope' ? '希望' : '恐惧'
+          const faceDetail = result.hope !== undefined && result.fear !== undefined
+            ? `希望[${result.hope}] + 恐惧[${result.fear}]${advDetail}${modDetail} = ${outcome.total}`
+            : `总计 ${outcome.total}`
+          const targetDetail = outcome.hitTargets && targets.length > 1
+            ? `；命中 ${outcome.hitTargets.map(t => t.name).join('、') || '无'}${outcome.missedTargets?.length ? `，未中 ${outcome.missedTargets.map(t => `${t.name}(${effectiveTargetDefense(t)})`).join('、')}` : ''}`
+            : ''
+          step.detail = `${faceDetail}（${termZh(ACTION_OUTCOME_ZH, outcome.outcome)} · ${hopeFearTag}${targetDetail}）`
           // Strict order: 1. Enjoy modifiers (done above) -> 2. Run on_roll & on_hit triggers -> 3. Tick/clear on_roll statuses.
           if (statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH) {
             room.statuses = [...statuses]
@@ -638,17 +675,25 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const succeededTargets: ActionTarget[] = []
           const failedTargets: ActionTarget[] = []
           const ignoredTargets: ActionTarget[] = []
-          const rollReactionFor = async (t: ActionTarget | undefined): Promise<{ total: number; critical: boolean; succeeded: boolean }> => {
+          const targetRecords: Array<{ name: string; status: 'success' | 'fail' | 'ignore'; total?: number; rollDetail?: string }> = []
+          const formatReactionFaces = (hope: number | undefined, fear: number | undefined, mod: number, total: number): string => {
+            if (hope === undefined || fear === undefined) return `${total}`
+            const modText = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : ''
+            return `希望[${hope}]+恐惧[${fear}]${modText}=${total}`
+          }
+          const rollReactionFor = async (t: ActionTarget | undefined): Promise<{ total: number; critical: boolean; succeeded: boolean; rollDetail: string }> => {
             const targetChar = t ? characterFor(t) : undefined
             const effectiveTarget = targetChar ? computeEffectiveCharacter(targetChar, statuses, statusAutomationEnabled, room.statusDefs) : undefined
             const traitBonus = targetChar ? (effectiveTarget?.attributes[block.trait]?.effective ?? number(targetChar.attributes[block.trait])) : 0
             if (options.mode === 'live' && options.sync?.waitForEvent) {
               const reqId = submit({
                 type: 'dice.roll',
+                silentLog: true,
                 payload: {
                   mode: 'dual',
                   reaction: true,
                   ...(targetChar ? { source_character_name: targetChar.name } : {}),
+                  label: `${t ? `${t.name} · ` : ''}${traitZh}反应`.slice(0, 48),
                   modifier_mode: 'normal',
                   repeat: 1,
                   modifier: traitBonus,
@@ -662,30 +707,46 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                     { requestId: reqId, timeoutMs: 10_000 },
                   )
                   const first = rolled.roll.results[0]
-                  if (first) return { total: first.total, critical: Boolean(first.critical), succeeded: isDualRollSuccess(first, difficulty) }
+                  if (first) {
+                    return {
+                      total: first.total,
+                      critical: Boolean(first.critical),
+                      succeeded: isDualRollSuccess(first, difficulty),
+                      rollDetail: formatReactionFaces(first.hope, first.fear, traitBonus, first.total),
+                    }
+                  }
                 } catch { /* fall back to local dice on timeout */ }
               }
             }
             const a = roll(12), b = roll(12)
             const total = a + b + traitBonus
             const critical = a === b
-            return { total, critical, succeeded: isDualRollSuccess({ total, critical }, difficulty) }
+            return {
+              total,
+              critical,
+              succeeded: isDualRollSuccess({ total, critical }, difficulty),
+              rollDetail: formatReactionFaces(a, b, traitBonus, total),
+            }
           }
           if (options.mode === 'dry_run') {
             const pool = targets.length > 0 ? targets : [undefined]
             let lastTotal = 0
             const summaries: string[] = []
+            const details: string[] = []
             for (const t of pool) {
               const res = await rollReactionFor(t)
               lastTotal = res.total
               if (t) (res.succeeded ? succeededTargets : failedTargets).push(t)
-              summaries.push(`${t ? t.name : '目标'} ${res.total}(${res.succeeded ? '成功' : '失败'})`)
+              const targetLabel = t ? t.name : '目标'
+              summaries.push(`${targetLabel} ${res.total}(${res.succeeded ? '成功' : '失败'})`)
+              details.push(`${targetLabel} ${res.rollDetail}（${res.succeeded ? '成功' : '失败'}）`)
             }
             const outcome = failedTargets.length > 0 ? 'reaction_fail' : succeededTargets.length > 0 ? 'reaction_success' : (lastTotal >= difficulty ? 'reaction_success' : 'reaction_fail')
             lastRoll = { ...lastRoll, total: lastTotal, outcome, reactionSucceededTargets: succeededTargets, reactionFailedTargets: failedTargets }
             step.total = lastTotal
             step.outcome = outcome
             step.text = `模拟${traitZh}反应掷骰（难度 ${difficulty}）：${summaries.join('、')}，${termZh(ACTION_OUTCOME_ZH, outcome)}`
+            step.detail = `${traitZh}反应（难度 ${difficulty}）｜ ${details.join('、')}`
             break
           }
           await flush()
@@ -706,6 +767,11 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               if (item.outcome === 'success') succeededTargets.push(item.target)
               else if (item.outcome === 'fail') failedTargets.push(item.target)
               else ignoredTargets.push(item.target)
+              targetRecords.push({
+                name: item.target.name,
+                status: item.outcome,
+                ...(item.rollTotal ? { total: item.rollTotal } : {}),
+              })
             }
           }
           if (gmTargets.length > 0) {
@@ -716,17 +782,27 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                   const res = await rollReactionFor(t)
                   lastTotal = res.total
                   ;(res.succeeded ? succeededTargets : failedTargets).push(t)
+                  targetRecords.push({ name: t.name, status: res.succeeded ? 'success' : 'fail', total: res.total, rollDetail: res.rollDetail })
                 }
               } else if (gmMode === 'group') {
                 const res = await rollReactionFor(gmTargets[0])
                 lastTotal = res.total
                 if (res.succeeded) succeededTargets.push(...gmTargets)
                 else failedTargets.push(...gmTargets)
+                for (const t of gmTargets) {
+                  targetRecords.push({ name: t.name, status: res.succeeded ? 'success' : 'fail', total: res.total, rollDetail: res.rollDetail })
+                }
               } else {
                 ignoredTargets.push(...gmTargets)
+                for (const t of gmTargets) targetRecords.push({ name: t.name, status: 'ignore' })
               }
             } else {
-              ignoredTargets.push(...gmTargets)
+              for (const t of gmTargets) {
+                const res = await rollReactionFor(t)
+                lastTotal = res.total
+                ;(res.succeeded ? succeededTargets : failedTargets).push(t)
+                targetRecords.push({ name: t.name, status: res.succeeded ? 'success' : 'fail', total: res.total, rollDetail: res.rollDetail })
+              }
             }
           }
           const outcome = failedTargets.length > 0 ? 'reaction_fail' : 'reaction_success'
@@ -738,20 +814,86 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           if (failedTargets.length) parts.push(`失败：${failedTargets.map(t => t.name).join('、')}`)
           if (ignoredTargets.length) parts.push(`已忽略：${ignoredTargets.map(t => t.name).join('、')}`)
           step.text = `${traitZh}反应掷骰（难度 ${difficulty}）${parts.length ? ` · ${parts.join('；')}` : ''}`
+          if (targetRecords.length > 0) {
+            const detailList = targetRecords.map(rec => rec.status === 'ignore'
+              ? `${rec.name}（已忽略）`
+              : `${rec.name} ${rec.rollDetail ?? rec.total ?? '?'}（${rec.status === 'success' ? '成功' : '失败'}）`)
+            step.detail = `${traitZh}反应（难度 ${difficulty}）｜ ${detailList.join('、')}`
+          }
           break
         }
         case 'deal_damage': {
           const effectiveActor = getEffectiveActor()
           const actorMods = getActorMods()
-          const rollDamage = (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }, dropLowest = false) => {
+          const rollDamage = async (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }, dropLowest = false, rollLabel?: string) => {
             if (formula.kind === 'error') throw new Error('INVALID_DICE_FORMULA')
-            if (formula.kind === 'flat') return { total: formula.value, detail: '', dropNote: '' }
+            if (formula.kind === 'flat') return { total: formula.value, detail: '', dropNote: '', breakdown: `固定 ${formula.value}` }
             const stat = formula.dice.some(({ count }) => count > 0) ? effectiveDamageScaleStat(scale) : null
             const multiplier = stat ? resolveDynamicInt({ kind: 'stat', stat, min: 1 }, actor, 1, 20, effectiveActor) : null
-            let total = formula.modifier
+            const scaledDice = formula.dice
+              .map(({ count, sides }) => ({ sides, count: multiplier ? Math.min(20, count * multiplier.value) : count }))
+              .filter(entry => entry.count > 0)
+            const critBonus = lastRoll.critical ? scaledDice.reduce((sum, entry) => sum + entry.sides, 0) : 0
+            const modSuffix = formula.modifier !== 0 ? ` ${formula.modifier > 0 ? '+' : '−'} ${Math.abs(formula.modifier)}` : ''
+            const critSuffix = critBonus > 0 ? ` + 暴击${critBonus}` : ''
+
+            if (options.mode === 'live' && options.sync?.waitForEvent && scaledDice.length > 0) {
+              const requestDice = dropLowest
+                ? scaledDice.map(entry => ({ sides: entry.sides, count: entry.count + 1 }))
+                : scaledDice
+              const reqId = submit({
+                type: 'dice.roll',
+                silentLog: true,
+                payload: {
+                  mode: 'standard',
+                  label: (rollLabel ?? `${script.name} · 伤害`).slice(0, 48),
+                  modifier_mode: 'normal',
+                  repeat: 1,
+                  modifier: formula.modifier,
+                  dice: requestDice,
+                },
+              })
+              if (reqId) {
+                try {
+                  const rolledEvent = await options.sync.waitForEvent(
+                    (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === reqId,
+                    { requestId: reqId, timeoutMs: 10_000 },
+                  )
+                  const first = rolledEvent.roll.results[0]
+                  if (first) {
+                    let total = formula.modifier + critBonus
+                    const dropNotes: string[] = []
+                    const termTexts: string[] = []
+                    for (const term of first.terms) {
+                      if (dropLowest && term.rolls.length > 1) {
+                        const minVal = Math.min(...term.rolls)
+                        const minIdx = term.rolls.indexOf(minVal)
+                        for (let i = 0; i < term.rolls.length; i++) {
+                          if (i !== minIdx) total += term.rolls[i]
+                        }
+                        const note = `掷 ${term.count}d${term.sides}[${term.rolls.join(',')}] 弃最小 ${minVal}`
+                        dropNotes.push(note)
+                        termTexts.push(note)
+                      } else {
+                        total += term.subtotal
+                        termTexts.push(`${term.notation}[${term.rolls.join(',')}]`)
+                      }
+                    }
+                    return {
+                      total,
+                      detail: multiplier?.detail ?? '',
+                      dropNote: dropNotes.join('，'),
+                      breakdown: `${termTexts.join(' + ')}${modSuffix}${critSuffix} = ${total}`,
+                    }
+                  }
+                } catch { /* fall back to local dice on timeout */ }
+              }
+            }
+
+            let total = formula.modifier + critBonus
             const dropNotes: string[] = []
-            for (const { count, sides } of formula.dice) {
-              const scaledCount = multiplier ? Math.min(20, count * multiplier.value) : count
+            const termTexts: string[] = []
+            for (const { count: scaledCount, sides } of scaledDice) {
               if (dropLowest && scaledCount > 0) {
                 const rolled: number[] = []
                 for (let i = 0; i < scaledCount + 1; i++) rolled.push(roll(sides))
@@ -760,39 +902,54 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 for (let i = 0; i < rolled.length; i++) {
                   if (i !== minIdx) total += rolled[i]
                 }
-                dropNotes.push(`掷 ${scaledCount + 1}d${sides}[${rolled.join(',')}] 弃最小 ${minVal}`)
+                const note = `掷 ${scaledCount + 1}d${sides}[${rolled.join(',')}] 弃最小 ${minVal}`
+                dropNotes.push(note)
+                termTexts.push(note)
               } else {
-                for (let i = 0; i < scaledCount; i++) total += roll(sides)
+                const rolled: number[] = []
+                for (let i = 0; i < scaledCount; i++) {
+                  const face = roll(sides)
+                  rolled.push(face)
+                  total += face
+                }
+                termTexts.push(`${scaledCount}d${sides}[${rolled.join(',')}]`)
               }
-              if (lastRoll.critical) total += sides
             }
-            return { total, detail: multiplier?.detail ?? '', dropNote: dropNotes.join('，') }
+            const breakdown = termTexts.length
+              ? `${termTexts.join(' + ')}${modSuffix}${critSuffix} = ${total}`
+              : `${total}`
+            return { total, detail: multiplier?.detail ?? '', dropNote: dropNotes.join('，'), breakdown }
           }
           const weaponDamage = block.useWeapon === 'primary' ? actor?.primaryWeaponDamage : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage : null
           const weapon = weaponDamage ? parseWeaponFormula(weaponDamage) : null
-          const base = rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block, Boolean(block.dropLowest))
+          const base = await rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block, Boolean(block.dropLowest))
           const statusDamageBonus = triggerDepth === 0 ? actorMods.numeric.damageBonus.total : 0
           const baseTotal = Math.max(0, base.total + statusDamageBonus)
-          const bonusRolls=new Map<string,{ total: number; detail: string }>()
-          const targetDamages: Array<{ name: string; total: number; hpNote?: string }> = []
+          const bonusRolls = new Map<string, { total: number; detail: string; breakdown: string }>()
+          const targetDamages: Array<{ name: string; total: number; hpNote?: string; modifiers: string[] }> = []
           for (const target of allowMissDamage ? targets : lastRoll.hitTargets ?? targets) {
-            let total=baseTotal
-            const parts=[`基础 ${block.formula}${base.detail ? `（${base.detail}）` : ''}${base.dropNote ? `（${base.dropNote}）` : ''} = ${base.total}`]
+            let total = baseTotal
+            const parts = [`基础 ${base.breakdown}${base.detail ? `（${base.detail}）` : ''}`]
+            const targetMods: string[] = []
             if (statusDamageBonus !== 0) {
-              parts.push(`状态伤害修正 ${statusDamageBonus >= 0 ? `+${statusDamageBonus}` : statusDamageBonus}`)
+              const modText = `状态伤害修正 ${statusDamageBonus >= 0 ? `+${statusDamageBonus}` : statusDamageBonus}`
+              parts.push(modText)
+              targetMods.push(modText)
             }
             for (const bonus of block.conditionalBonuses ?? []) {
               if (bonus.condition && !condition(bonus.condition,target)) continue
               if (!bonusRolls.has(bonus.id)) {
-                bonusRolls.set(bonus.id, rollDamage(parseDamageFormula(bonus.formula, 0), bonus))
+                bonusRolls.set(bonus.id, await rollDamage(parseDamageFormula(bonus.formula, 0), bonus, false, `${script.name} · ${bonus.label ?? '附加伤害'}`))
               }
-              const extra=bonusRolls.get(bonus.id)!
-              total+=extra.total
-              parts.push(`${bonus.label ?? bonus.formula}${extra.detail ? `（${extra.detail}）` : ''} +${extra.total}`)
+              const extra = bonusRolls.get(bonus.id)!
+              total += extra.total
+              const bonusText = `${bonus.label ?? bonus.formula} ${extra.breakdown}`
+              parts.push(bonusText)
+              targetMods.push(`+${extra.total}(${bonus.label ?? bonus.formula})`)
             }
-            if (block.halfDamage) { total=Math.floor(total/2); parts.push('半伤') }
-            const key=target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
-            if (statusAutomationEnabled && [...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total=Math.floor(total/2); parts.push('抗性减半') }
+            if (block.halfDamage) { total = Math.floor(total / 2); parts.push('半伤'); targetMods.push('半伤') }
+            const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
+            if (statusAutomationEnabled && [...statuses,...(target.statuses ?? [])].some(s=>s.actorKey===key && s.effects?.some(e=>e.kind===(block.damageType==='physical'?'resistance_physical':'resistance_magic')))) { total = Math.floor(total / 2); parts.push('抗性减半'); targetMods.push('抗性减半') }
             const thresholds = effectiveTargetThresholds(target)
             const severity = damageSeverity(total, thresholds.major, thresholds.severe)
             let enemyHpNote = ''
@@ -837,7 +994,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 trace.push({ blockId: `${block.id}_on_damage_taken`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
               }
             }
-            targetDamages.push({ name: target.name, total, hpNote: enemyHpNote })
+            targetDamages.push({ name: target.name, total, hpNote: enemyHpNote, modifiers: targetMods })
           }
           const damageLabel = `${termZh(ACTION_DAMAGE_TYPE_ZH, block.damageType)}伤害`
           step.total = targetDamages.length === 1 ? targetDamages[0].total : undefined
@@ -845,15 +1002,29 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           if (targetDamages.length === 0) {
             const noTargetTotal = block.halfDamage ? Math.floor(baseTotal / 2) : baseTotal
             step.text = `造成 ${noTargetTotal} 点${damageLabel}${dropSuffix}`
+            step.summary = `造成 ${noTargetTotal} 伤害`
           } else if (targetDamages.length === 1) {
             step.text = `对 ${targetDamages[0].name} 造成 ${targetDamages[0].total} 点${damageLabel}${dropSuffix}`
+            step.summary = `对 ${targetDamages[0].name} 造成 ${targetDamages[0].total} 伤害`
           } else if (targetDamages.every(item => item.total === targetDamages[0].total)) {
-            step.text = `对 ${targetDamages.map(item => item.name).join('、')} 各造成 ${targetDamages[0].total} 点${damageLabel}${dropSuffix}`
+            const names = targetDamages.map(item => item.name).join('、')
+            step.text = `对 ${names} 各造成 ${targetDamages[0].total} 点${damageLabel}${dropSuffix}`
+            step.summary = `对 ${names} 造成 ${targetDamages[0].total} 伤害`
           } else {
+            const names = targetDamages.map(item => item.name).join('、')
+            const totals = targetDamages.map(item => item.total).join('、')
             step.text = `对 ${targetDamages.map(item => `${item.name} 造成 ${item.total} 点`).join('、')}${damageLabel}${dropSuffix}`
+            step.summary = `对 ${names} 分别造成 ${totals} 伤害`
           }
           const hpNotes = targetDamages.map(item => item.hpNote).filter(Boolean)
           if (hpNotes.length) step.text += `；自动扣血 ${hpNotes.join('、')}`
+          const statusModSuffix = statusDamageBonus !== 0 ? `，状态修正 ${statusDamageBonus >= 0 ? `+${statusDamageBonus}` : statusDamageBonus}` : ''
+          const targetDetailParts = targetDamages.map(item => {
+            const modNote = item.modifiers.length ? `（${item.modifiers.join('、')}）` : ''
+            const hpSuffix = item.hpNote ? ` · 扣血 ${item.hpNote}` : ''
+            return `${item.name} ${item.total}${modNote}${hpSuffix}`
+          })
+          step.detail = `${damageLabel} ${base.breakdown}${statusModSuffix}${targetDetailParts.length ? `｜ ${targetDetailParts.join('、')}` : ''}`
           break
         }
         case 'modify_resource': {
