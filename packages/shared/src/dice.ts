@@ -51,6 +51,7 @@ export function normalizeDiceRollRequest(input: DiceRollRequest): DiceRollReques
     mode,
     ...(mode === 'dual' && input.reaction === true ? { reaction: true } : {}),
     ...(typeof input.source_character_name === 'string' && input.source_character_name.trim().length > 0 && input.source_character_name.trim().length <= 64 ? { source_character_name: input.source_character_name.trim() } : {}),
+    ...(typeof input.label === 'string' && input.label.trim().length > 0 && input.label.trim().length <= 48 ? { label: input.label.trim() } : {}),
     modifier_mode: modifierMode,
     ...(modifierMode === 'normal' ? {} : { advantage_count: advantageCount }),
     repeat,

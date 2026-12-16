@@ -1,4 +1,4 @@
-import type { DiceModifierMode } from '@dhgc/shared/desktop'
+import type { DiceModifierMode, RoomNoticeTone } from '@dhgc/shared/desktop'
 import type { ResourceUndoEntry } from '../actions/action-runner'
 
 export interface EnemyTemplate {
@@ -45,6 +45,16 @@ export interface CombatToastData {
   damageDetail?: string
   actionSummary?: string
   undoEntries?: ResourceUndoEntry[]
+}
+
+export interface TopToastData {
+  id: string
+  actor: string
+  action: string
+  result: string
+  tone: RoomNoticeTone
+  undoEntries?: ResourceUndoEntry[]
+  isLocalInitiator?: boolean
 }
 
 export interface LightAbsorbFlight {

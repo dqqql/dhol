@@ -58,7 +58,7 @@ export class RoomV2Storage {
       CREATE TABLE IF NOT EXISTS panel_v2_characters (name TEXT PRIMARY KEY, generation INTEGER NOT NULL, position INTEGER NOT NULL, source_json TEXT NOT NULL, summary_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_resources (name TEXT PRIMARY KEY, resources_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_dice (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, record_json TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS panel_v2_room_log (seq INTEGER PRIMARY KEY, entry_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS panel_v2_room_log (seq INTEGER PRIMARY KEY, entry_json TEXT NOT NULL, notice_json TEXT);
       CREATE TABLE IF NOT EXISTS panel_v2_clocks (id TEXT PRIMARY KEY, position INTEGER NOT NULL, clock_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS panel_v2_map (kind TEXT NOT NULL, id TEXT NOT NULL, item_json TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (kind, id));
       CREATE TABLE IF NOT EXISTS panel_v2_map_overlay (id INTEGER PRIMARY KEY CHECK (id = 1), image TEXT NOT NULL);
@@ -74,6 +74,10 @@ export class RoomV2Storage {
     if (!metaColumns.some(column => column.name === 'spotlight_token_id')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN spotlight_token_id TEXT')
     const promptColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_damage_prompts)').toArray()
     if (!promptColumns.some(column => column.name === 'created_at_ms')) this.storage.sql.exec('ALTER TABLE panel_v2_damage_prompts ADD COLUMN created_at_ms INTEGER NOT NULL DEFAULT 0')
+    const logColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_room_log)').toArray()
+    if (!logColumns.some(column => column.name === 'notice_json')) {
+      try { this.storage.sql.exec('ALTER TABLE panel_v2_room_log ADD COLUMN notice_json TEXT') } catch { /* already migrated */ }
+    }
     this.storage.sql.exec('INSERT OR IGNORE INTO panel_v2_receipt_gc (id, legacy_epoch_ms) VALUES (1, ?)', Date.now())
   }
 
@@ -309,11 +313,30 @@ export class RoomV2Storage {
   }
 
   roomLog(): RoomLogEntry[] {
-    return this.storage.sql.exec<{ entry_json: string }>('SELECT entry_json FROM panel_v2_room_log ORDER BY seq DESC LIMIT 50').toArray().reverse().map(row => JSON.parse(row.entry_json) as RoomLogEntry)
+    return this.storage.sql
+      .exec<{ entry_json: string; notice_json: string | null }>('SELECT entry_json, notice_json FROM panel_v2_room_log ORDER BY seq DESC LIMIT 50')
+      .toArray()
+      .reverse()
+      .map(row => {
+        const entry = JSON.parse(row.entry_json) as RoomLogEntry
+        if (row.notice_json) {
+          try {
+            entry.notice = JSON.parse(row.notice_json) as RoomLogEntry['notice']
+          } catch { /* ignore malformed notice_json */ }
+        }
+        return entry
+      })
   }
 
   saveRoomLog(seq: number, entry: RoomLogEntry): void {
-    this.storage.sql.exec('INSERT INTO panel_v2_room_log (seq, entry_json) VALUES (?, ?)', seq, JSON.stringify(entry))
+    const { notice, ...base } = entry
+    const noticeJson = notice ? JSON.stringify(notice) : null
+    this.storage.sql.exec(
+      'INSERT INTO panel_v2_room_log (seq, entry_json, notice_json) VALUES (?, ?, ?)',
+      seq,
+      JSON.stringify(base),
+      noticeJson,
+    )
     this.storage.sql.exec('DELETE FROM panel_v2_room_log WHERE seq NOT IN (SELECT seq FROM panel_v2_room_log ORDER BY seq DESC LIMIT 50)')
   }
 

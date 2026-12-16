@@ -39,6 +39,7 @@ import {
   type ActorStatus,
   type MapToken,
   type RoomEvent,
+  type RoomNoticeStep,
   type RoomV2Model,
   type StatusRollScope,
   type VfxAnchor,
@@ -56,6 +57,31 @@ export const MAX_TARGETS = 12
 export interface ActionTarget { name: string; actor?: ActorRef; defense: number; thresholdMajor: number; thresholdSevere: number; statuses?: ActorStatus[] }
 export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; total?: number; outcome?: string; hidden?: boolean }
 const ROOM_LOG_OMITTED_KINDS = new Set<ActionBlock['kind']>(['select_targets', 'if_else'])
+const ACTION_STEP_LABEL_ZH: Partial<Record<ActionBlock['kind'], string>> = {
+  pay_resource: '消耗',
+  roll_action_check: '掷骰',
+  request_reaction_roll: '反应',
+  deal_damage: '伤害',
+  modify_resource: '资源',
+  apply_status: '状态',
+  remove_status: '状态',
+  move_token: '移动',
+  adjust_clock: '倒计时',
+  broadcast_log: '播报',
+  play_vfx: '特效',
+}
+export function formatActionNoticeSteps(trace: readonly DryRunStep[], options?: { includeHidden?: boolean }): RoomNoticeStep[] {
+  return trace
+    .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind) && step.kind !== 'prompt_choice' && (options?.includeHidden || !step.hidden))
+    .map(step => {
+      const value = step.text.replace(/（引用[^）]*）/g, '').trim()
+      if (!value) return null
+      const label = ACTION_STEP_LABEL_ZH[step.kind]
+      return { ...(label ? { label } : {}), value: value.slice(0, 240) } as RoomNoticeStep
+    })
+    .filter((step): step is RoomNoticeStep => Boolean(step))
+    .slice(0, 12)
+}
 export function formatActionRoomSummary(trace: readonly DryRunStep[], options?: { includeHidden?: boolean }): string {
   return (
     trace
@@ -449,6 +475,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 statusesOverride: statuses,
                 depth: triggerDepth,
                 roll: options.roll,
+                suppressRoomLog: true,
               })
               for (const entry of payTriggers.entries) {
                 trace.push({ blockId: `${block.id}_${block.resource}`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
@@ -577,6 +604,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               statusesOverride: statuses,
               depth: triggerDepth,
               roll: options.roll,
+              suppressRoomLog: true,
             })
             for (const entry of rollTriggers.entries) {
               trace.push({ blockId: `${block.id}_on_roll`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
@@ -593,6 +621,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 targetRefs: hitRefs.length ? hitRefs : undefined,
                 depth: triggerDepth,
                 roll: options.roll,
+                suppressRoomLog: true,
               })
               for (const entry of hitTriggers.entries) {
                 trace.push({ blockId: `${block.id}_on_hit`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
@@ -802,6 +831,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 targetRefs: [options.actor],
                 depth: triggerDepth,
                 roll: options.roll,
+                suppressRoomLog: true,
               })
               for (const entry of dmgTriggers.entries) {
                 trace.push({ blockId: `${block.id}_on_damage_taken`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
@@ -871,6 +901,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                   targetRefs: block.target === 'targets' ? [options.actor] : undefined,
                   depth: triggerDepth,
                   roll: options.roll,
+                  suppressRoomLog: true,
                 })
                 for (const entry of resTriggers.entries) {
                   trace.push({ blockId: `${block.id}_${triggeredWhen}`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
@@ -946,6 +977,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 statusesOverride: [status],
                 depth: triggerDepth,
                 roll: options.roll,
+                suppressRoomLog: true,
               })
               for (const entry of appliedTriggers.entries) {
                 trace.push({ blockId: `${block.id}_on_applied`, kind: 'broadcast_log', text: entry.text, ...(isHidden || entry.hidden ? { hidden: true } : {}) })
@@ -1168,7 +1200,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           step.text=`${termZh(ACTION_MODE_ZH, block.mode)}倒计时「${block.clockName}」${detail}`
           break
         }
-        case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.title?`${block.title}：${block.text}`:block.text; break
+        case 'broadcast_log': step.text=block.title?`${block.title}：${block.text}`:block.text; break
         case 'play_vfx': {
           if (options.mode === 'live' && (room.betaFeaturesEnabled === false || !room.automation?.mapVfxEnabled)) { step.text = '地图特效未开启，已跳过'; break }
           const source = findSourceToken()

@@ -1,12 +1,27 @@
 import { forwardRef, useState } from 'react'
-import { DEFAULT_ROOM_AUTOMATION, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, formatRoomLogEntry, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings, type RoomLogEntry, type RoomNoticeCategory } from '@dhgc/shared/desktop'
 
 export type DicePanelTab = 'dual' | 'standard'
 
 export interface RoomLogItem {
+  id?: string
   text: string
   time: string
   tag?: string
+  entry?: RoomLogEntry
+}
+
+const LOG_CATEGORY_CLASS: Record<RoomNoticeCategory, string> = {
+  战斗: 'combat',
+  行动: 'action',
+  掷骰: 'dice',
+  资源: 'resource',
+  状态: 'status',
+  倒计时: 'clock',
+  地图: 'map',
+  角色: 'character',
+  房间: 'room',
+  叙事: 'narrative',
 }
 
 function rolledDiceText(record: DiceRollRecord): string {
@@ -44,6 +59,7 @@ const DicePanel = forwardRef<HTMLElement, {
   onClear: () => void
   roomLog?: RoomLogItem[]
   onClearRoomLog?: () => void
+  betaEnabled?: boolean
 }>(function DicePanel({
   dice,
   ready,
@@ -56,7 +72,8 @@ const DicePanel = forwardRef<HTMLElement, {
   onRoll,
   onClear,
   roomLog = [],
-  onClearRoomLog
+  onClearRoomLog,
+  betaEnabled = false,
 }, ref) {
   const [standardDice, setStandardDice] = useState<Array<{ sides: number; count: number }>>([])
   const [modifier, setModifier] = useState(0)
@@ -138,15 +155,67 @@ const DicePanel = forwardRef<HTMLElement, {
           {roomLog.length === 0 ? (
             <div style={{ color: 'var(--ink-muted)', textAlign: 'center', padding: '20px' }}>暂无记录</div>
           ) : (
-            roomLog.map((item, i) => (
-              <div key={i} className="history-item">
-                <div className="hist-top">
-                  <span className="hist-name">{item.text}</span>
-                  <span className="hist-time">{item.time}</span>
+            roomLog.map((item, i) => {
+              if (!betaEnabled) {
+                return (
+                  <div key={item.id ?? i} className="history-item">
+                    <div className="hist-top">
+                      <span className="hist-name">{item.text}</span>
+                      <span className="hist-time">{item.time}</span>
+                    </div>
+                    {item.tag && <div style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{item.tag}</div>}
+                  </div>
+                )
+              }
+              const formatted = item.entry ? formatRoomLogEntry(item.entry) : null
+              if (formatted?.structured) {
+                const catClass = formatted.category ? `is-cat-${LOG_CATEGORY_CLASS[formatted.category]}` : ''
+                return (
+                  <div key={item.id ?? i} className="history-item is-structured">
+                    <div className="room-log-head">
+                      <div className="room-log-main">
+                        {formatted.category && <span className={`room-log-cat ${catClass}`}>{formatted.category}</span>}
+                        <span className="room-log-actor">{formatted.actor}</span>
+                        <span className="room-log-action">{formatted.action}</span>
+                        {formatted.target && <span className="room-log-target">→ {formatted.target}</span>}
+                      </div>
+                      <span className="hist-time">{item.time}</span>
+                    </div>
+                    {(formatted.result || (formatted.steps && formatted.steps.length > 0)) && (
+                      <div className="room-log-detail">
+                        {formatted.result && (
+                          <span className={`room-log-result is-${formatted.tone ?? 'info'}`}>{formatted.result}</span>
+                        )}
+                        {formatted.steps && formatted.steps.length > 0 && (
+                          <div className="room-log-steps">
+                            {formatted.steps.map((step, idx) => (
+                              <span key={idx} className="room-log-step">
+                                {step.label && <span className="room-log-step-label">{step.label}</span>}
+                                <span className="room-log-step-val">{step.value}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              }
+              const fallbackText = formatted ? formatted.fallbackText : item.text
+              const fallbackCat = formatted?.category
+              return (
+                <div key={item.id ?? i} className="history-item is-fallback">
+                  <div className="room-log-head">
+                    <div className="room-log-main">
+                      {fallbackCat && <span className={`room-log-cat is-cat-${LOG_CATEGORY_CLASS[fallbackCat]}`}>{fallbackCat}</span>}
+                      <span className="hist-name">{fallbackText}</span>
+                    </div>
+                    <span className="hist-time">{item.time}</span>
+                  </div>
+                  {!fallbackCat && item.tag && <div style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{item.tag}</div>}
                 </div>
-                {item.tag && <div style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{item.tag}</div>}
-              </div>
-            ))
+              )
+            })
           )}
         </div>
       </div>

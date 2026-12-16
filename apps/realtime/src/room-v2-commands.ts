@@ -1,7 +1,7 @@
-import { removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
-import { roomActionText } from './room-v2-log'
+import { buildRoomActionLog } from './room-v2-log'
 import type { ActorStatus, MapChange, MapOperation, MutationEnvelope } from '@dhgc/shared/desktop'
 
 export type { RollCommandMetric } from './room-v2-metrics'
@@ -93,10 +93,31 @@ export class RoomV2Commands {
       let transactionCommittedAtMs = hashedAtMs
       let broadcastAtMs = hashedAtMs
       const result = this.commit(actor, command.requestId, hash, (seq, metaRow) => {
+        const deletedClockName = command.type === 'clock.delete' ? this.db.clock(command.id)?.name : undefined
+        const deletedTokenName = command.type === 'map.token.delete' ? this.db.mapToken?.(command.id)?.name : undefined
+        const previousStatuses = command.type === 'status.apply' || command.type === 'status.remove'
+          ? [...(this.db.statuses?.() ?? [])]
+          : undefined
         const change = this.applyCommand(actor, nickname, command, seq, loadCommandContext(metaRow))
         if (change.event && command.type !== 'room.batch') {
-          const text = roomActionText(command, change.event, command.type === 'clock.delete' ? this.db.clock(command.id)?.name : undefined)
-          if (text) change.event.log = { id: crypto.randomUUID(), text, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname }
+          const built = buildRoomActionLog(command, change.event, {
+            actorName: nickname,
+            deletedClockName,
+            deletedTokenName,
+            previousStatuses,
+            resolveActorName: key => this.resolveActorName(key),
+          })
+          if (built) {
+            change.event.log = {
+              id: crypto.randomUUID(),
+              text: built.text,
+              createdAt: new Date().toISOString(),
+              actorId: actor,
+              actorName: nickname,
+              ...(built.tag ? { tag: built.tag } : {}),
+              ...(built.notice ? { notice: built.notice } : {}),
+            }
+          }
         }
         return change
       }, {
@@ -128,7 +149,15 @@ export class RoomV2Commands {
         const resources = resourcesFromSheet(sheet)
         const summary = summaryFromSheet(sheet, resources, seq, position)
         const event: RoomEvent = { type: 'character.replaced', requestId, seq, name, generation: seq, summary,
-          log: { id: crypto.randomUUID(), text: `${previous ? '更新' : '投递'}角色【${name}】`, createdAt: new Date().toISOString(), actorId: actor, actorName: name } }
+          log: {
+            id: crypto.randomUUID(),
+            text: `${previous ? '更新' : '投递'}角色【${name}】`,
+            createdAt: new Date().toISOString(),
+            actorId: actor,
+            actorName: name,
+            tag: '角色',
+            notice: { kind: 'character.replaced', actor: name, action: previous ? '更新角色卡' : '投递角色卡', target: name, category: '角色' },
+          } }
         return { event, write: () => this.db.saveCharacter(name, seq, position, sheet, summary, resources), action: previous ? 'updated' as const : 'created' as const }
       })
     })
@@ -227,6 +256,17 @@ export class RoomV2Commands {
     }
   }
 
+  private resolveActorName(actorKey: string): string {
+    if (actorKey.startsWith('pc:')) return actorKey.slice(3)
+    if (actorKey.startsWith('enemy:')) {
+      const id = actorKey.slice(6)
+      const token = this.db.mapToken?.(id)
+      if (token) return token.binding?.kind === 'enemy' ? token.binding.enemyName : token.name
+      return id
+    }
+    return actorKey
+  }
+
   private canEditStatus(actor: string, { gmId, bindings, automation }: CommandContext, actorKey: string, visibility?: ActorStatus['visibility']): boolean {
     if (actor === gmId) return true
     if (visibility === 'gm_only') return false
@@ -241,7 +281,16 @@ export class RoomV2Commands {
     const requestId = command.requestId
     const { metaRow, roomMeta, gmId, bindings, automation } = context
     if (command.type === 'room.appendLog') {
-      const entry = { id: crypto.randomUUID(), text: command.text, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname, ...(command.tag ? { tag: command.tag } : {}) }
+      const text = command.text || (command.notice ? formatNoticeFallbackText(command.notice).slice(0, 1000) : '')
+      const entry = {
+        id: crypto.randomUUID(),
+        text,
+        createdAt: new Date().toISOString(),
+        actorId: actor,
+        actorName: nickname,
+        ...(command.tag ? { tag: command.tag } : {}),
+        ...(command.notice ? { notice: command.notice } : {}),
+      }
       return { event: { type: 'room.logAppended', requestId, seq, entry }, write: () => this.db.saveRoomLog(seq, entry) }
     }
     if (command.type === 'room.clearLog') return { event: { type: 'room.logCleared', requestId, seq }, write: () => this.db.clearRoomLog() }
@@ -249,17 +298,57 @@ export class RoomV2Commands {
       const event: Extract<RoomEvent, {type:'room.batched'}> = { type:'room.batched', requestId, seq, events: [] }
       return { event, write: () => {
         const logTexts: string[] = []
+        const batchSteps: RoomNoticeStep[] = []
+        const seenTexts = new Set<string>()
+        let singleAppendLog: { text: string; tag?: string; notice?: import('@dhgc/shared/desktop').RoomNoticePayload } | null = null
+        let publicItemCount = 0
         let hasPublicEvent = false
         for (const [index, inner] of command.commands.entries()) {
           const subcommand = { ...inner, requestId: `${requestId}-${index}`, protocolVersion: 2 } as MutationCommand
+          const deletedClockName = subcommand.type === 'clock.delete' ? this.db.clock(subcommand.id)?.name : undefined
+          const deletedTokenName = subcommand.type === 'map.token.delete' ? this.db.mapToken?.(subcommand.id)?.name : undefined
+          const previousStatuses = subcommand.type === 'status.apply' || subcommand.type === 'status.remove'
+            ? [...(this.db.statuses?.() ?? [])]
+            : undefined
           const { event: item, write } = this.applyCommand(actor, nickname, subcommand, seq, context)
           if (!item) continue
           const isHiddenStatusOp = subcommand.type === 'status.apply' && subcommand.status.visibility === 'gm_only'
           if (!isHiddenStatusOp) {
-            hasPublicEvent = true
-            const deletedClockName = subcommand.type === 'clock.delete' ? this.db.clock(subcommand.id)?.name : undefined
-            const text = item.type === 'room.logAppended' ? item.entry.text : roomActionText(subcommand, item, deletedClockName)
-            if (text) logTexts.push(text)
+            if (item.type === 'room.logAppended') {
+              hasPublicEvent = true
+              publicItemCount++
+              singleAppendLog = { text: item.entry.text, tag: item.entry.tag, notice: item.entry.notice }
+              if (item.entry.text && !seenTexts.has(item.entry.text)) {
+                seenTexts.add(item.entry.text)
+                logTexts.push(item.entry.text)
+                batchSteps.push({ value: item.entry.text.slice(0, 240) })
+              }
+            } else {
+              const built = buildRoomActionLog(subcommand, item, {
+                actorName: nickname,
+                deletedClockName,
+                deletedTokenName,
+                previousStatuses,
+                resolveActorName: key => this.resolveActorName(key),
+              })
+              if (built) {
+                hasPublicEvent = true
+                publicItemCount++
+                if (!seenTexts.has(built.text)) {
+                  seenTexts.add(built.text)
+                  logTexts.push(built.text)
+                  if (built.notice?.steps?.length) {
+                    for (const step of built.notice.steps) {
+                      if (batchSteps.length < 12) batchSteps.push(step)
+                    }
+                  } else if (batchSteps.length < 12) {
+                    batchSteps.push({ value: built.text.slice(0, 240) })
+                  }
+                }
+              } else if (subcommand.type !== 'status.apply' && subcommand.type !== 'status.remove') {
+                hasPublicEvent = true
+              }
+            }
           }
           if (item.type !== 'room.logAppended') write()
           event.events.push(item)
@@ -268,7 +357,35 @@ export class RoomV2Commands {
           else if (item.type === 'xcard.changed') this.db.advance(seq, undefined, item.xCard)
         }
         if (hasPublicEvent) {
-          event.log = { id: crypto.randomUUID(), text: logTexts.length ? logTexts.join('；').slice(0,1000) : `执行 ${event.events.length} 项动作效果`, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname }
+          if (publicItemCount === 1 && singleAppendLog) {
+            event.log = {
+              id: crypto.randomUUID(),
+              text: singleAppendLog.text,
+              createdAt: new Date().toISOString(),
+              actorId: actor,
+              actorName: nickname,
+              ...(singleAppendLog.tag ? { tag: singleAppendLog.tag } : {}),
+              ...(singleAppendLog.notice ? { notice: singleAppendLog.notice } : {}),
+            }
+          } else {
+            const text = logTexts.length ? logTexts.join('；').slice(0, 1000) : `执行 ${event.events.length} 项动作效果`
+            event.log = {
+              id: crypto.randomUUID(),
+              text,
+              createdAt: new Date().toISOString(),
+              actorId: actor,
+              actorName: nickname,
+              tag: '行动',
+              notice: {
+                kind: 'room.batched',
+                actor: nickname,
+                action: '执行动作效果',
+                result: `共 ${batchSteps.length || event.events.length} 项`,
+                category: '行动',
+                ...(batchSteps.length > 0 ? { steps: batchSteps.slice(0, 12) } : {}),
+              },
+            }
+          }
         }
       } }
     }

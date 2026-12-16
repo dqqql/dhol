@@ -7,6 +7,7 @@ import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-ca
 import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusClearOn, type StatusPolarity } from './action-dsl'
 import { BUILTIN_STATUS_ID_SET, STATUS_CLEAR_ON_VALUES, validateRoomStatusDef, type RoomStatusDef } from './status-dsl'
+import { formatNoticeFallbackText, validateRoomNoticePayload, type RoomNoticePayload } from './room-notice-registry'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
@@ -45,7 +46,7 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'combat.resolveDamagePrompt'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarks: number; armorMarks: number }
   | { type: 'dice.roll'; payload: DiceRollRequest; enemyId?: string }
   | { type: 'dice.clearHistory' }
-  | { type: 'room.appendLog'; text: string; tag?: string }
+  | { type: 'room.appendLog'; text: string; tag?: string; notice?: RoomNoticePayload }
   | { type: 'room.clearLog' }
   | { type: 'xcard.set'; active: boolean }
   | { type: 'character.delete'; name: string; generation: number }
@@ -220,11 +221,25 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'action.resolveInteraction':
       if (typeof command.interactionId === 'string' && /^[\w-]{1,128}$/.test(command.interactionId) && ['success','fail','ignore'].includes(String(command.outcome)) && (command.rollTotal === undefined || Number.isSafeInteger(command.rollTotal) && (command.rollTotal as number) >= 0 && (command.rollTotal as number) <= 999)) return command as unknown as MutationCommand
       break
-    case 'room.appendLog':
-      if (typeof command.text === 'string' && command.text.trim().length > 0 && command.text.length <= 1000 && (command.tag === undefined || (typeof command.tag === 'string' && command.tag.length <= 32))) {
-        return { type: command.type, protocolVersion: 2, requestId: command.requestId, text: command.text.trim(), ...(command.tag === undefined ? {} : { tag: command.tag }) }
+    case 'room.appendLog': {
+      let notice: RoomNoticePayload | undefined
+      if (command.notice !== undefined) {
+        try { notice = validateRoomNoticePayload(command.notice) } catch { break }
+      }
+      const rawText = typeof command.text === 'string' ? command.text.trim() : ''
+      const text = rawText || (notice ? formatNoticeFallbackText(notice).slice(0, 1000) : '')
+      if (text.length > 0 && text.length <= 1000 && (command.tag === undefined || (typeof command.tag === 'string' && command.tag.length <= 32))) {
+        return {
+          type: command.type,
+          protocolVersion: 2,
+          requestId: command.requestId,
+          text,
+          ...(command.tag === undefined ? {} : { tag: command.tag }),
+          ...(notice ? { notice } : {}),
+        }
       }
       break
+    }
     case 'room.clearLog':
       return { type: command.type, protocolVersion: 2, requestId: command.requestId }
     case 'room.setGm':
@@ -322,7 +337,8 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         if ((payload.mode !== 'standard' && payload.mode !== 'dual') || !['normal', 'advantage', 'disadvantage'].includes(String(payload.modifier_mode)) ||
           typeof payload.repeat !== 'number' || !Number.isInteger(payload.repeat) || typeof payload.modifier !== 'number' || !Number.isInteger(payload.modifier) || !Array.isArray(payload.dice) ||
           (payload.reaction !== undefined && typeof payload.reaction !== 'boolean') ||
-          (payload.source_character_name !== undefined && (typeof payload.source_character_name !== 'string' || payload.source_character_name.length > 64))) break
+          (payload.source_character_name !== undefined && (typeof payload.source_character_name !== 'string' || payload.source_character_name.length > 64)) ||
+          (payload.label !== undefined && (typeof payload.label !== 'string' || payload.label.length > 48))) break
         try { return { ...command, payload: normalizeDiceRollRequest(payload as unknown as DiceRollRequest) } as unknown as MutationCommand }
         catch { break }
       }

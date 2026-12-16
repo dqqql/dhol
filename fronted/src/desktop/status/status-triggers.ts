@@ -75,6 +75,7 @@ export async function runStatusTriggers(options: {
   draft?: RoomV2Model
   depth?: number
   roll?: (sides: number) => number
+  suppressRoomLog?: boolean
 }): Promise<StatusTriggerExecutionResult> {
   const depth = options.depth ?? 0
   if (!options.room.automation?.statusAutomationEnabled || depth >= MAX_STATUS_TRIGGER_DEPTH) {
@@ -126,9 +127,21 @@ export async function runStatusTriggers(options: {
       const logLine = `${actorDisplay}「${def.name}」（${STATUS_TRIGGER_WHEN_ZH[options.when]}）：${summary}`
       logs.push(logLine)
       entries.push({ text: logLine, hidden: isHidden })
-      if (mode === 'live' && options.sync && !isHidden) {
+      if (mode === 'live' && options.sync && !isHidden && !options.suppressRoomLog) {
         try {
-          options.sync.submit({ type: 'room.appendLog', text: logLine, tag: '状态' })
+          options.sync.submit({
+            type: 'room.appendLog',
+            text: logLine,
+            tag: '状态',
+            notice: {
+              kind: 'status.triggered',
+              actor: actorDisplay,
+              action: `触发「${def.name}」`,
+              result: summary.slice(0, 200),
+              category: '状态',
+              steps: [{ label: STATUS_TRIGGER_WHEN_ZH[options.when], value: summary.slice(0, 240) }],
+            },
+          })
         } catch {
           // ignore if connection dropped mid-trigger
         }

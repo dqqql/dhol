@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { computeEffectiveCharacter, isDualRollSuccess, normalizeRoomAutomation, resolveActorStatusModifiers, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
+import { computeEffectiveCharacter, deduplicateLogSubject, isDualRollSuccess, normalizeRoomAutomation, resolveActorStatusModifiers, resolveTopToast, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomNoticePayload, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -26,7 +26,7 @@ import ReactionRollModal from './actions/ReactionRollModal'
 import GmReactionRollModal, { type GmReactionRollMode, type GmReactionRollPrompt } from './actions/GmReactionRollModal'
 import StatusEditorDialog from './status/StatusEditorDialog'
 import { runCommittedTriggers, runStatusTriggers } from './status/status-triggers'
-import { ActionInterruptedError, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
+import { ActionInterruptedError, formatActionNoticeSteps, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -35,7 +35,7 @@ import {
   saveEnemyHand,
   saveEnemyLibrary,
 } from './combat/enemy-storage'
-import type { AttackRollAdvantage, CombatToastData, EnemyHandCard, EnemyTemplate, LightAbsorbFlight } from './combat/enemy-types'
+import type { AttackRollAdvantage, CombatToastData, EnemyHandCard, EnemyTemplate, LightAbsorbFlight, TopToastData } from './combat/enemy-types'
 import { clearRoomBrowserState } from './room-browser-state'
 import { clearRoomOwnerKey, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomHistoryItem, saveRoomOwnerKey } from './room-history'
 import './components/character-panel/character-panel.css'
@@ -89,6 +89,8 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const [flights, setFlights] = useState<LightAbsorbFlight[]>([])
   const [absorbingPulse, setAbsorbingPulse] = useState(false)
   const [combatToast, setCombatToast] = useState<CombatToastData | null>(null)
+  const [topToast, setTopToast] = useState<TopToastData | null>(null)
+  const localToastEnhancementsRef = useRef(new Map<string, { undoEntries?: ResourceUndoEntry[]; localResult?: string; expiresAt: number }>())
   const toastRef = useRef<HTMLDivElement>(null)
   const [damagePromptQueue, setDamagePromptQueue] = useState<CombatDamagePrompt[]>([])
   const damagePrompt = damagePromptQueue[0] ?? null
@@ -101,6 +103,22 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const reactionPrompt = reactionPromptQueue[0] ?? null
   const [gmReactionPrompt, setGmReactionPrompt] = useState<{ prompt: GmReactionRollPrompt; resolve: (mode: GmReactionRollMode) => void } | null>(null)
   const [awaitingInteractionId, setAwaitingInteractionId] = useState<string | null>(null)
+
+  const scheduleCombatTimer = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      combatTimersRef.current = combatTimersRef.current.filter(item => item !== id)
+      fn()
+    }, ms)
+    combatTimersRef.current.push(id)
+    return id
+  }, [])
+
+  const showTopToast = useCallback((toast: TopToastData) => {
+    setTopToast(toast)
+    scheduleCombatTimer(() => {
+      setTopToast(curr => (curr?.id === toast.id ? null : curr))
+    }, 4500)
+  }, [scheduleCombatTimer])
 
   useEffect(() => sync.subscribeEvent((event, previous) => {
     if (event.statusExecutor) void runCommittedTriggers(previous, event, sync).catch(() => { /* sync reports failures */ })
@@ -116,14 +134,31 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     if (event.type === 'action.interactionResolved') {
       setReactionPromptQueue(queue => queue.filter(item => item.id !== event.interactionId))
     }
-  }), [sync, session.playerId])
-
-  useEffect(() => {
-    const node = toastRef.current
-    if (!node || typeof node.showPopover !== 'function') return
-    if (node.matches(':popover-open')) node.hidePopover()
-    if (combatToast && !mapOpen) node.showPopover()
-  }, [combatToast, mapOpen])
+    const betaActive = Boolean(sync.getConfirmed()?.betaFeaturesEnabled ?? previous.betaFeaturesEnabled)
+    if (betaActive) {
+      const logEntry = event.type === 'room.logAppended' ? event.entry : event.log
+      if (logEntry) {
+        const resolved = resolveTopToast(logEntry)
+        if (resolved) {
+          const now = Date.now()
+          for (const [key, item] of localToastEnhancementsRef.current.entries()) {
+            if (item.expiresAt <= now) localToastEnhancementsRef.current.delete(key)
+          }
+          const enhancement = event.requestId ? localToastEnhancementsRef.current.get(event.requestId) : undefined
+          if (event.requestId && enhancement) localToastEnhancementsRef.current.delete(event.requestId)
+          showTopToast({
+            id: logEntry.id,
+            actor: resolved.actor,
+            action: resolved.action,
+            result: enhancement?.localResult ?? resolved.result,
+            tone: resolved.tone,
+            ...(enhancement?.undoEntries?.length ? { undoEntries: enhancement.undoEntries } : {}),
+            isLocalInitiator: Boolean(enhancement),
+          })
+        }
+      }
+    }
+  }), [sync, session.playerId, showTopToast])
 
   useEffect(() => {
     setEnemyHand(loadEnemyHand(localStorage, session.roomId))
@@ -158,9 +193,13 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   }, [])
 
   // Combat details use the same durable, sequenced room stream as other actions.
-  const addRoomLog = useCallback((text: string, tag?: string) => {
-    try { sync.submit({ type: 'room.appendLog', text, ...(tag ? { tag } : {}) }) }
-    catch { /* connection/save status explains the failure */ }
+  const addRoomLog = useCallback((text: string, tag?: string, notice?: RoomNoticePayload): string | null => {
+    try {
+      return sync.submit({ type: 'room.appendLog', text, ...(tag ? { tag } : {}), ...(notice ? { notice } : {}) })
+    } catch {
+      /* connection/save status explains the failure */
+      return null
+    }
   }, [sync])
 
   useEffect(() => {
@@ -233,7 +272,22 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     const exists = room?.characters.some(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)
     if (!exists) setDamagePromptQueue(queue => queue.filter(item => item.id !== damagePrompt.id))
   }, [damagePrompt, room?.characters])
-  const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
+  const betaEnabled = Boolean(room?.betaFeaturesEnabled)
+  const activeToastVisible = Boolean(betaEnabled ? topToast : combatToast)
+  useEffect(() => {
+    const node = toastRef.current
+    if (!node || typeof node.showPopover !== 'function') return
+    if (node.matches(':popover-open')) node.hidePopover()
+    if (activeToastVisible && !mapOpen) node.showPopover()
+  }, [activeToastVisible, mapOpen])
+
+  const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({
+    id: entry.id,
+    text: deduplicateLogSubject(entry.actorName, entry.text),
+    time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    tag: entry.tag,
+    entry,
+  }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
   const submit = (command: Parameters<RoomSync['submit']>[0]) => { try { sync.submit(command) } catch { /* status explains the failure */ } }
 
@@ -383,11 +437,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     const isReaction = Boolean(automation.enabled && automation.reactionRollToggle && reactionMode)
     setDiceTab('dual')
     dicePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    const finalModifier = executeDualRollWithStatuses(
-      { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [], source_character_name: character.name, ...(isReaction ? { reaction: true } : {}) },
+    executeDualRollWithStatuses(
+      { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier, dice: [], source_character_name: character.name, label: statName, ...(isReaction ? { reaction: true } : {}) },
       character.name,
     )
-    addRoomLog(`${character.name} 掷${statName}（${finalModifier >= 0 ? '+' : ''}${finalModifier}）`)
   }
 
   async function exportBackup() {
@@ -441,15 +494,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const selectedTargetCharacter = targetingActive && room && selectedTargetKey
     ? room.characters.find(c => `${c.name}:${c.generation}` === selectedTargetKey) ?? null
     : null
-
-  const scheduleCombatTimer = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(() => {
-      combatTimersRef.current = combatTimersRef.current.filter(item => item !== id)
-      fn()
-    }, ms)
-    combatTimersRef.current.push(id)
-    return id
-  }, [])
 
   // 锁定目标角色卡后，固定箭头终点坐标并随滚动/缩放同步
   useEffect(() => {
@@ -615,7 +659,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     }
 
     if (becameDefeated) {
-      addRoomLog(`${card.name} 生命耗尽，已击败`, '战斗')
+      addRoomLog(`${card.name} 生命耗尽，已击败`, '战斗', {
+        kind: 'combat.enemyDefeated',
+        actor: card.name,
+        action: '生命耗尽',
+        result: '已击败',
+        tone: 'warn',
+        category: '战斗',
+      })
       setDefeatingIds(prev => new Set(prev).add(instanceId))
       scheduleCombatTimer(() => triggerDefeatFlight(instanceId), 480)
     }
@@ -722,17 +773,28 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       }
 
       if (evasion !== null && !isHit) {
-        addRoomLog(`${enemy.name} 攻击 ${target.name}：${hitFormulaText} < 闪避 ${evasion}（未命中）`, '战斗')
-        showToast({
-          id: crypto.randomUUID(),
-          enemyName: enemy.name,
-          targetName: target.name,
-          hitFormula: hitFormulaText,
-          hitTotal,
-          naturalD20,
-          evasion,
-          outcome: 'miss',
+        addRoomLog(`${enemy.name} 攻击 ${target.name}：${hitFormulaText} < 闪避 ${evasion}（未命中）`, '战斗', {
+          kind: 'combat.enemyAttack',
+          actor: enemy.name,
+          action: '攻击',
+          target: target.name,
+          result: `未命中 (${hitTotal} < ${evasion})`,
+          tone: 'miss',
+          category: '战斗',
+          steps: [{ label: '命中', value: `${hitFormulaText} < 闪避 ${evasion}` }],
         })
+        if (!betaEnabled) {
+          showToast({
+            id: crypto.randomUUID(),
+            enemyName: enemy.name,
+            targetName: target.name,
+            hitFormula: hitFormulaText,
+            hitTotal,
+            naturalD20,
+            evasion,
+            outcome: 'miss',
+          })
+        }
         await finishEnemyRollStatuses(false)
         setSelectedEnemyId(null)
         setSelectedTargetKey(null)
@@ -775,24 +837,45 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
 
       const outcome: CombatToastData['outcome'] = evasion === null ? 'unverified' : isCrit ? 'crit' : 'hit'
       const outcomeLabel = outcome === 'crit' ? '暴击命中' : outcome === 'hit' ? '命中' : '未填闪避·直接掷伤'
+      const attackTone: RoomNoticePayload['tone'] = outcome === 'crit' ? 'crit' : outcome === 'hit' ? 'hit' : 'info'
+      const attackResult = outcome === 'crit'
+        ? `暴击命中 · 伤害 ${damageTotal}`
+        : outcome === 'hit'
+          ? `命中 · 伤害 ${damageTotal}`
+          : `未填闪避 · 伤害 ${damageTotal}`
       addRoomLog(
         `${enemy.name} 攻击 ${target.name}：${hitFormulaText}${evasion !== null ? ` ≥ 闪避 ${evasion}` : ''}（${outcomeLabel}）→ 伤害 ${damageDetail}`,
-        '战斗'
+        '战斗',
+        {
+          kind: 'combat.enemyAttack',
+          actor: enemy.name,
+          action: '攻击',
+          target: target.name,
+          result: attackResult,
+          tone: attackTone,
+          category: '战斗',
+          steps: [
+            { label: '命中', value: `${hitFormulaText}${evasion !== null ? ` ≥ 闪避 ${evasion}` : '（未填闪避）'}` },
+            { label: '伤害', value: damageDetail },
+          ],
+        },
       )
 
-      showToast({
-        id: crypto.randomUUID(),
-        enemyName: enemy.name,
-        targetName: target.name,
-        hitFormula: hitFormulaText,
-        hitTotal,
-        naturalD20,
-        evasion,
-        outcome,
-        damageFormula: parsedDamage.normalized,
-        damageTotal,
-        damageDetail,
-      })
+      if (!betaEnabled) {
+        showToast({
+          id: crypto.randomUUID(),
+          enemyName: enemy.name,
+          targetName: target.name,
+          hitFormula: hitFormulaText,
+          hitTotal,
+          naturalD20,
+          evasion,
+          outcome,
+          damageFormula: parsedDamage.normalized,
+          damageTotal,
+          damageDetail,
+        })
+      }
 
       const boundPlayerId = sync.getState().room?.characterBindings?.[target.name]
       if (isGm && automation.enabled && automation.mapEnabled && automation.enemyEnabled && automation.damagePromptOnHit && damageTotal > 0 && boundPlayerId) {
@@ -850,6 +933,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       }
     }
     setCombatToast(null)
+    setTopToast(null)
   }
 
   async function handleExecutePlayerAction(character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargetTokens: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) {
@@ -932,20 +1016,58 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       })
       const publicSummary = formatActionRoomSummary(result.trace)
       const localSummary = formatActionRoomSummary(result.trace, { includeHidden: isGm })
-      if (result.trace.some(step => !step.hidden && step.kind !== 'select_targets' && step.kind !== 'if_else' && step.kind !== 'prompt_choice')) {
-        addRoomLog(`${character.name} 使用「${action.name}」：${publicSummary}`, '行动')
+      const publicSteps = formatActionNoticeSteps(result.trace)
+      const targetLabel = targets.map(t => t.name).join('、') || undefined
+      const hasPublicStep = result.trace.some(step => !step.hidden && step.kind !== 'select_targets' && step.kind !== 'if_else' && step.kind !== 'prompt_choice')
+      const publicResult = (result.aborted ? `行动中止：${publicSummary}` : publicSummary).slice(0, 200)
+      const localResult = (result.aborted ? `行动中止：${localSummary}` : localSummary).slice(0, 200)
+      const undoEntries = result.undo.length > 0 ? result.undo : undefined
+      let logRequestId: string | null = null
+      if (hasPublicStep) {
+        logRequestId = addRoomLog(`${character.name} 使用「${action.name}」：${publicSummary}`, '行动', {
+          kind: 'action.executed',
+          actor: character.name,
+          action: action.name,
+          ...(targetLabel ? { target: targetLabel } : {}),
+          result: publicResult,
+          tone: result.aborted ? 'miss' : 'hit',
+          category: '行动',
+          ...(publicSteps.length > 0 ? { steps: publicSteps } : {}),
+        })
       }
-      showToast({
-        id: crypto.randomUUID(),
-        enemyName: character.name,
-        targetName: targets.map(t => t.name).join('、') || action.name,
-        hitFormula: action.name,
-        hitTotal: 0,
-        evasion: null,
-        outcome: result.aborted ? 'miss' : 'hit',
-        actionSummary: result.aborted ? `行动中止：${localSummary}` : localSummary,
-        undoEntries: result.undo.length > 0 ? result.undo : undefined,
-      })
+      if (betaEnabled) {
+        if (logRequestId) {
+          if (undoEntries || (isGm && localResult !== publicResult)) {
+            localToastEnhancementsRef.current.set(logRequestId, {
+              ...(undoEntries ? { undoEntries } : {}),
+              ...(isGm && localResult !== publicResult ? { localResult } : {}),
+              expiresAt: Date.now() + 10_000,
+            })
+          }
+        } else {
+          showTopToast({
+            id: crypto.randomUUID(),
+            actor: character.name,
+            action: targetLabel ? `${action.name} → ${targetLabel}` : action.name,
+            result: localResult,
+            tone: result.aborted ? 'miss' : 'hit',
+            ...(undoEntries ? { undoEntries } : {}),
+            isLocalInitiator: true,
+          })
+        }
+      } else {
+        showToast({
+          id: crypto.randomUUID(),
+          enemyName: character.name,
+          targetName: targets.map(t => t.name).join('、') || action.name,
+          hitFormula: action.name,
+          hitTotal: 0,
+          evasion: null,
+          outcome: result.aborted ? 'miss' : 'hit',
+          actionSummary: result.aborted ? `行动中止：${localSummary}` : localSummary,
+          undoEntries,
+        })
+      }
     } catch (cause) {
       if (cause instanceof ActionInterruptedError) {
         const parts: string[] = []
@@ -953,7 +1075,22 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         if (cause.pendingBatches > 0) parts.push(`待核对 ${cause.pendingBatches} 批`)
         const note = `行动已取消（${parts.join('，')}）`
         sync.ui.setNotice(note)
-        if (cause.undo.length > 0) {
+        if (betaEnabled) {
+          const cancelReqId = addRoomLog(`${character.name} 取消「${action.name}」：${note}`, '行动', {
+            kind: 'action.cancelled',
+            actor: character.name,
+            action: action.name,
+            result: note.slice(0, 200),
+            tone: 'warn',
+            category: '行动',
+          })
+          if (cancelReqId && cause.undo.length > 0) {
+            localToastEnhancementsRef.current.set(cancelReqId, {
+              undoEntries: cause.undo,
+              expiresAt: Date.now() + 10_000,
+            })
+          }
+        } else if (cause.undo.length > 0) {
           showToast({
             id: crypto.randomUUID(),
             enemyName: character.name,
@@ -1007,44 +1144,62 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     }
   }
 
-  const toastContent = combatToast && <>
-    <div className="combat-toast__body">
-      <div className="combat-toast__title">
+  const activeToastTone = betaEnabled ? topToast?.tone : combatToast?.outcome
+  const toastContent = betaEnabled
+    ? (topToast && <>
+      <div className="top-toast__body">
+        <div className="top-toast__headline">
+          <span className="top-toast__actor">{topToast.actor}</span>
+          <span className="top-toast__sep" aria-hidden="true">·</span>
+          <span className="top-toast__action">{topToast.action}</span>
+        </div>
+        <div className="top-toast__result">{topToast.result}</div>
+      </div>
+      <div className="combat-toast__actions">
+        {topToast.isLocalInitiator && topToast.undoEntries && topToast.undoEntries.length > 0 && (
+          <button type="button" className="combat-toast__close" onClick={() => handleUndoActionResources(topToast.undoEntries!)}>撤销资源</button>
+        )}
+        <button type="button" className="combat-toast__close" onClick={() => setTopToast(null)}>关闭</button>
+      </div>
+    </>)
+    : (combatToast && <>
+      <div className="combat-toast__body">
+        <div className="combat-toast__title">
+          {combatToast.actionSummary ? (
+            <>
+              {combatToast.enemyName} · <b>{combatToast.hitFormula}</b>
+              {combatToast.targetName && combatToast.targetName !== combatToast.hitFormula ? ` ➔ ${combatToast.targetName}` : ''}
+            </>
+          ) : (
+            <>
+              {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
+              {combatToast.outcome === 'crit' && ' · 自然20暴击！'}
+              {combatToast.outcome === 'hit' && ' · 命中！'}
+              {combatToast.outcome === 'miss' && ' · 未命中'}
+              {combatToast.outcome === 'unverified' && ' · 目标未填闪避'}
+            </>
+          )}
+        </div>
         {combatToast.actionSummary ? (
-          <>
-            {combatToast.enemyName} · <b>{combatToast.hitFormula}</b>
-            {combatToast.targetName && combatToast.targetName !== combatToast.hitFormula ? ` ➔ ${combatToast.targetName}` : ''}
-          </>
+          <div className="combat-toast__line">{combatToast.actionSummary}</div>
         ) : (
           <>
-            {combatToast.enemyName} ➔ <b>{combatToast.targetName}</b>
-            {combatToast.outcome === 'crit' && ' · 自然20暴击！'}
-            {combatToast.outcome === 'hit' && ' · 命中！'}
-            {combatToast.outcome === 'miss' && ' · 未命中'}
-            {combatToast.outcome === 'unverified' && ' · 目标未填闪避'}
+            <div className="combat-toast__line">命中：{combatToast.hitFormula}{combatToast.evasion !== null ? ` vs 闪避 ${combatToast.evasion}` : ''}</div>
+            {combatToast.damageDetail && <div className="combat-toast__line">伤害：{combatToast.damageDetail}</div>}
           </>
         )}
       </div>
-      {combatToast.actionSummary ? (
-        <div className="combat-toast__line">{combatToast.actionSummary}</div>
-      ) : (
-        <>
-          <div className="combat-toast__line">命中：{combatToast.hitFormula}{combatToast.evasion !== null ? ` vs 闪避 ${combatToast.evasion}` : ''}</div>
-          {combatToast.damageDetail && <div className="combat-toast__line">伤害：{combatToast.damageDetail}</div>}
-        </>
-      )}
-    </div>
-    <div className="combat-toast__actions">
-      {combatToast.undoEntries && combatToast.undoEntries.length > 0 && (
-        <button type="button" className="combat-toast__close" onClick={() => handleUndoActionResources(combatToast.undoEntries!)}>撤销资源</button>
-      )}
-      <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
-    </div>
-  </>
+      <div className="combat-toast__actions">
+        {combatToast.undoEntries && combatToast.undoEntries.length > 0 && (
+          <button type="button" className="combat-toast__close" onClick={() => handleUndoActionResources(combatToast.undoEntries!)}>撤销资源</button>
+        )}
+        <button type="button" className="combat-toast__close" onClick={() => setCombatToast(null)}>关闭</button>
+      </div>
+    </>)
 
   return <main className="desktop-app">
     {/* 攻击战报浮层 */}
-    <div ref={toastRef} popover="manual" className={`combat-toast ${combatToast ? `is-${combatToast.outcome}` : ''}`} role="status" aria-live="polite">
+    <div ref={toastRef} popover="manual" className={`combat-toast ${betaEnabled ? 'combat-toast--v2' : ''} ${activeToastTone ? `is-${activeToastTone}` : ''}`} role="status" aria-live="polite">
     {toastContent}
     </div>
 
@@ -1189,6 +1344,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             onClear={() => submit({ type: 'dice.clearHistory' })}
             roomLog={roomLog}
             onClearRoomLog={handleClearRoomLog}
+            betaEnabled={betaEnabled}
           />
         </div>
       )}
@@ -1264,7 +1420,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       onOpenActionEditor={character => setActionEditorName(character.name)}
       onApplyStatus={applyStatusWithTriggers}
       onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
-      combatToast={combatToast && <div className={`combat-toast is-${combatToast.outcome}`} role="status" aria-live="polite">{toastContent}</div>}
+      combatToast={activeToastVisible && <div className={`combat-toast ${betaEnabled ? 'combat-toast--v2' : ''} ${activeToastTone ? `is-${activeToastTone}` : ''}`} role="status" aria-live="polite">{toastContent}</div>}
     />}
     {awaitingInteractionId && isGm && (
       <div className="notice" role="status" style={{ position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 1200 }}>

@@ -3,6 +3,7 @@ import type { RoomMap } from './room-map'
 import type { ActionScript, ActorStatus } from './action-dsl'
 import type { RoomStatusDef } from './status-dsl'
 import type { CharacterAttribute } from './character-panel'
+import type { RoomNoticePayload } from './room-notice-registry'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
 export type TrackResource = 'hp' | 'stress' | 'armor' | 'gold'
@@ -49,7 +50,7 @@ export interface RoomMember {
   online: boolean
 }
 export interface CountdownClock { id: string; name: string; value: number; max: number }
-export interface RoomLogEntry { id: string; text: string; createdAt: string; actorId: string; actorName: string; tag?: string }
+export interface RoomLogEntry { id: string; text: string; createdAt: string; actorId: string; actorName: string; tag?: string; notice?: RoomNoticePayload }
 export type TokenStatusSide = 'top' | 'bottom' | 'left' | 'right'
 export const TOKEN_STATUS_SIDES: readonly TokenStatusSide[] = ['top', 'bottom', 'left', 'right']
 export interface TokenResourceSlotConfig { enabled: boolean; side: TokenStatusSide }

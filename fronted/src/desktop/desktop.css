@@ -834,6 +834,104 @@ input, select, textarea {
 .hist-tag--hope { background: var(--blue); color: var(--surface); }
 .hist-tag--fear { background: var(--red); color: var(--surface); }
 
+/* 房间记录结构化模板 A */
+.history-item.is-structured,
+.history-item.is-fallback {
+  padding: 9px 12px;
+  gap: 5px;
+}
+.room-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.room-log-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.room-log-cat {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.4;
+  padding: 1px 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+.room-log-cat.is-cat-combat { border-color: rgba(185, 28, 28, 0.35); background: rgba(185, 28, 28, 0.08); color: #991b1b; }
+.room-log-cat.is-cat-action { border-color: rgba(37, 99, 235, 0.35); background: rgba(37, 99, 235, 0.08); color: #1d4ed8; }
+.room-log-cat.is-cat-dice { border-color: rgba(124, 58, 237, 0.32); background: rgba(124, 58, 237, 0.08); color: #6d28d9; }
+.room-log-cat.is-cat-status { border-color: rgba(180, 83, 9, 0.35); background: rgba(180, 83, 9, 0.08); color: #92400e; }
+.room-log-cat.is-cat-resource { border-color: rgba(4, 120, 87, 0.32); background: rgba(4, 120, 87, 0.08); color: #065f46; }
+.room-log-cat.is-cat-clock { border-color: rgba(14, 116, 144, 0.32); background: rgba(14, 116, 144, 0.08); color: #155e75; }
+.room-log-cat.is-cat-map { border-color: rgba(71, 85, 105, 0.35); background: rgba(71, 85, 105, 0.08); color: #334155; }
+.room-log-actor {
+  font-weight: 800;
+  color: var(--ink);
+}
+.room-log-action {
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+.room-log-target {
+  font-weight: 800;
+  color: var(--ink);
+}
+.room-log-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+.room-log-result {
+  display: inline-block;
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 1px 6px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border-left: 3px solid var(--border);
+}
+.room-log-result.is-hit { border-left-color: var(--blue); color: var(--blue); }
+.room-log-result.is-crit { border-left-color: var(--yellow); background: rgba(234, 179, 8, 0.14); color: var(--ink); }
+.room-log-result.is-miss { border-left-color: var(--ink-muted); color: var(--ink-muted); }
+.room-log-result.is-warn { border-left-color: var(--red); color: var(--red); }
+.room-log-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border-subtle);
+}
+.room-log-step {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.room-log-step-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+.room-log-step-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  min-width: 0;
+}
+
 /* 通用模态框 */
 .modal-overlay {
   display: none;

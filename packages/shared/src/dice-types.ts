@@ -7,6 +7,7 @@ export interface DiceRollRequest {
   mode: DiceRollMode
   reaction?: boolean
   source_character_name?: string
+  label?: string
   modifier_mode: DiceModifierMode
   advantage_count?: number
   repeat: number

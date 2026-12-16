@@ -757,6 +757,69 @@
   border-left: 6px solid var(--combat-line-mid);
 }
 
+.combat-toast.is-warn {
+  border-left: 6px solid var(--combat-stress);
+}
+
+.combat-toast.is-info {
+  border-left: 6px solid var(--combat-border);
+}
+
+/* 顶部 Toast 三要素模板 B */
+.combat-toast--v2 {
+  align-items: center;
+  padding: 10px 14px;
+}
+
+.top-toast__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
+}
+
+.top-toast__headline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-toast__actor {
+  font-weight: 900;
+  color: var(--combat-ink);
+  flex-shrink: 0;
+}
+
+.top-toast__sep {
+  color: var(--combat-ink-secondary);
+  flex-shrink: 0;
+}
+
+.top-toast__action {
+  font-weight: 800;
+  color: var(--combat-accent-hover);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-toast__result {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--combat-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .combat-toast__body {
   display: grid;
   min-width: 0;
@@ -796,6 +859,21 @@
 }
 
 @media (max-width: 768px) {
+  .combat-toast {
+    top: 64px;
+    width: calc(100vw - 24px);
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .combat-toast[popover] {
+    inset: 64px auto auto 50%;
+  }
+  .top-toast__headline {
+    font-size: 13px;
+  }
+  .top-toast__result {
+    font-size: 12px;
+  }
   .enemy-hand-card {
     width: 240px;
     margin: 0 clamp(-88px, calc((100vw - 40px - 240px * var(--hand-count, 2)) / (2 * (var(--hand-count, 2) - 1))), -10px);
