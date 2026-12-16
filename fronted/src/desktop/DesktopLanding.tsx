@@ -5,7 +5,7 @@ import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type Key
 import { apiBase, type DesktopSession } from './desktop-api'
 import { getSavedNickname, saveSavedNickname, getRoomHistory, removeRoomHistoryItem, saveRoomHistoryItem, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomOwnerKey, type HistoryRoomItem } from './room-history'
 
-interface SessionResponse { session: DesktopSession; room: { roomId: string; inviteCode: string; name?: string; members?: Array<{ id: string }> }; ownerKey?: string; code?: string }
+interface SessionResponse { session: DesktopSession; room: { roomId: string; inviteCode: string; name?: string; members?: Array<{ id: string }> }; ownerKey?: string; code?: string; issues?: string[]; warnings?: string[] }
 const errors: Record<string, string> = {
   ROOM_NOT_FOUND: '找不到这个房间。',
   ROOM_EXPIRED: '房间已过期。',
@@ -13,12 +13,13 @@ const errors: Record<string, string> = {
   INVALID_BACKUP: '备份文件无效或不是新版房间备份。'
 }
 
-export default function DesktopLanding({ onEnter, onStart, onFailure, connectionError, initialInviteCode = '' }: { onEnter: (session: DesktopSession) => void; onStart?: (code?: string) => void; onFailure?: () => void; connectionError?: string; initialInviteCode?: string }) {
+export default function DesktopLanding({ onEnter, onStart, onFailure, connectionError, initialInviteCode = '', retryInviteCode }: { onEnter: (session: DesktopSession) => void; onStart?: (code?: string) => void; onFailure?: () => void; connectionError?: string; initialInviteCode?: string; retryInviteCode?: string }) {
   const [nickname, setNickname] = useState(() => getSavedNickname())
   const [roomName, setRoomName] = useState('')
   const [inviteCode, setInviteCode] = useState(initialInviteCode)
   const [backup, setBackup] = useState<unknown>(null)
   const [backupName, setBackupName] = useState('')
+  const [restoreConfirmIssues, setRestoreConfirmIssues] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [historyRooms, setHistoryRooms] = useState<HistoryRoomItem[]>(() => {
@@ -102,6 +103,11 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
       })
       const response = await send(savedCodeKey ?? undefined)
       let result = await response.json() as SessionResponse
+      if (response.status === 422 && result.code === 'BACKUP_NEEDS_CONFIRMATION' && Array.isArray(result.issues) && result.issues.length > 0) {
+        onFailure?.()
+        setRestoreConfirmIssues(result.issues)
+        return
+      }
       if (!response.ok) throw new Error(errors[result.code ?? ''] ?? '无法进入房间，请检查输入后重试。')
 
       if (joining && !savedCodeKey && result.room?.roomId && result.session.playerId !== result.room.members?.[0]?.id) {
@@ -122,6 +128,10 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
       saveSavedNickname(currentNickname)
       saveRoomHistoryItem(currentNickname, result.session.inviteCode, targetName)
       if (result.ownerKey) saveRoomOwnerKey(result.session.roomId, result.ownerKey, result.session.inviteCode)
+      if (result.warnings?.length) {
+        try { sessionStorage.setItem(`dhol:restore-warnings:${result.session.roomId}`, JSON.stringify(result.warnings)) } catch { /* ignore */ }
+      }
+      setRestoreConfirmIssues(null)
 
       onEnter(result.session)
     } catch (cause) {
@@ -234,7 +244,46 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
             </section>
 
             {/* 错误提示 */}
-            {(error || connectionError) && <p className="landing-error-bar" role="alert">{error || connectionError}</p>}
+            {(error || connectionError) && (
+              <div className="landing-error-bar" role="alert">
+                <span>{error || connectionError}</span>
+                {retryInviteCode && hasNickname && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    style={{ marginLeft: '0.75rem' }}
+                    onClick={() => {
+                      setInviteCode(retryInviteCode)
+                      void request('/api/v2/rooms/join', { nickname: nickname.trim(), invite_code: retryInviteCode })
+                    }}
+                  >
+                    重进原房（{retryInviteCode}）
+                  </button>
+                )}
+              </div>
+            )}
+            {restoreConfirmIssues && (
+              <div className="landing-error-bar" role="alert">
+                <div>
+                  <strong>备份包含 {restoreConfirmIssues.length} 项异常状态（原文件不会被修改）：</strong>
+                  <ul style={{ margin: '0.35rem 0 0.5rem 1.2rem' }}>
+                    {restoreConfirmIssues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+                  </ul>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <button
+                      type="button"
+                      disabled={busy || !canRestore}
+                      onClick={() => void request('/api/v2/rooms/restore', { nickname: nickname.trim(), backup, skipInvalid: true })}
+                    >
+                      跳过异常项并恢复
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setRestoreConfirmIssues(null)}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* 三栏核心动作区 */}
             <div className="landing-grid">

@@ -1,5 +1,5 @@
 import { corsFor } from './http-cors'
-import { normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateActionPackJson, validateActorStatus, validateCharacterDelivery, validateRoomStatusDefs, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomStatusDef, type RoomV2Model } from '@dhgc/shared/desktop'
+import { LEGACY_ACTION_VFX_IDS, LEGACY_STATUS_VFX_IDS, normalizeRoomAutomation, parseRoomMap, resourcesFromSheet, validateActionPackJson, validateActorStatus, validateCharacterDelivery, validateRoomStatusDefs, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomStatusDef, type RoomV2Model } from '@dhgc/shared/desktop'
 import { roomV2RateLimited } from './character-ingest'
 import { signRoomV2Session } from './room-v2-session'
 import { newRoomOwnerKey, roomOwnerKeyHash } from './room-owner-key'
@@ -19,7 +19,7 @@ function response(body: unknown, status = 200): Response { return Response.json(
 function stub(env: RoomV2Env, inviteCode: string): DurableObjectStub { return env.ROOMS_V2.getByName(inviteCode) }
 function internal(path: string, init?: RequestInit): Request { return new Request(`https://room-v2.internal${path}`, init) }
 function text(value: unknown, max: number): string { return typeof value === 'string' ? value.trim().slice(0, max) : '' }
-async function sessionResponse(request: Request, env: RoomV2Env, room: RoomV2Model, player: { id: string; nickname: string }, ownerKey?: string): Promise<Response> {
+async function sessionResponse(request: Request, env: RoomV2Env, room: RoomV2Model, player: { id: string; nickname: string }, ownerKey?: string, warnings?: string[]): Promise<Response> {
   const token = await signRoomV2Session(env.SESSION_SECRET, {
     roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname,
   })
@@ -27,7 +27,72 @@ async function sessionResponse(request: Request, env: RoomV2Env, room: RoomV2Mod
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   url.pathname = `/api/v2/rooms/${room.inviteCode}/ws`
   url.search = new URLSearchParams({ token }).toString()
-  return response({ session: { roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname, token, websocketUrl: url.toString() }, room, ...(ownerKey ? { ownerKey } : {}) })
+  return response({ session: { roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname, token, websocketUrl: url.toString() }, room, ...(ownerKey ? { ownerKey } : {}), ...(warnings?.length ? { warnings } : {}) })
+}
+
+class BackupNeedsConfirmationError extends Error {
+  constructor(readonly issues: string[]) { super('BACKUP_NEEDS_CONFIRMATION') }
+}
+
+function stripLegacyActionVfxBlocks(blocks: unknown, actionLabel: string, warnings: string[]): unknown {
+  if (!Array.isArray(blocks)) return blocks
+  const out: unknown[] = []
+  for (const item of blocks) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { out.push(item); continue }
+    const block = item as Record<string, unknown>
+    if (block.kind === 'play_vfx' && typeof block.fxId === 'string' && LEGACY_ACTION_VFX_IDS.has(block.fxId)) {
+      warnings.push(`${actionLabel}移除了已下线的旧版特效 ${block.fxId}`)
+      continue
+    }
+    if (block.kind === 'if_else') {
+      out.push({
+        ...block,
+        thenBlocks: stripLegacyActionVfxBlocks(block.thenBlocks, actionLabel, warnings),
+        ...(block.elseBlocks !== undefined ? { elseBlocks: stripLegacyActionVfxBlocks(block.elseBlocks, actionLabel, warnings) } : {}),
+      })
+      continue
+    }
+    if (block.kind === 'prompt_choice' && Array.isArray(block.options)) {
+      out.push({
+        ...block,
+        options: block.options.map(option => {
+          if (!option || typeof option !== 'object' || Array.isArray(option)) return option
+          const opt = option as Record<string, unknown>
+          return { ...opt, blocks: stripLegacyActionVfxBlocks(opt.blocks, actionLabel, warnings) }
+        }),
+      })
+      continue
+    }
+    out.push(block)
+  }
+  return out
+}
+
+function sanitizeLegacyStatusDefs(raw: unknown, warnings: string[]): unknown {
+  if (!Array.isArray(raw)) return raw
+  return raw.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+    const def = item as Record<string, unknown>
+    const vfx = def.vfx && typeof def.vfx === 'object' && !Array.isArray(def.vfx) ? def.vfx as Record<string, unknown> : null
+    if (vfx && typeof vfx.fxId === 'string' && LEGACY_STATUS_VFX_IDS.has(vfx.fxId)) {
+      const name = typeof def.name === 'string' && def.name.trim() ? def.name.trim() : String(def.id ?? '未命名状态')
+      warnings.push(`状态「${name}」移除了已下线的旧版连线特效 ${vfx.fxId}`)
+      const rest = { ...def }
+      delete rest.vfx
+      return rest
+    }
+    return item
+  })
+}
+
+function sanitizeLegacyActions(charName: string, raw: unknown, warnings: string[]): unknown {
+  if (!Array.isArray(raw)) return raw
+  return raw.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+    const action = item as Record<string, unknown>
+    const actionName = typeof action.name === 'string' && action.name.trim() ? action.name.trim() : String(action.id ?? '未命名动作')
+    return { ...action, body: stripLegacyActionVfxBlocks(action.body, `角色【${charName}】动作「${actionName}」`, warnings) }
+  })
 }
 
 async function create(request: Request, env: RoomV2Env): Promise<Response> {
@@ -69,7 +134,7 @@ async function join(request: Request, env: RoomV2Env): Promise<Response> {
   return sessionResponse(request, env, payload.room, payload.player)
 }
 
-function restoreState(value: unknown): { name: string; fear: number; automation: RoomAutomationSettings; characterBindings: Record<string, string>; statuses: NonNullable<RoomV2Model['statuses']>; statusDefs: RoomStatusDef[]; sceneActive: boolean; spotlightTokenId: string | null; characterActions: NonNullable<RoomV2Model['characterActions']>; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks: RoomV2Model['clocks']; map: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }> } {
+function restoreState(value: unknown, options?: { skipInvalid?: boolean }): { name: string; fear: number; automation: RoomAutomationSettings; characterBindings: Record<string, string>; statuses: NonNullable<RoomV2Model['statuses']>; statusDefs: RoomStatusDef[]; sceneActive: boolean; spotlightTokenId: string | null; characterActions: NonNullable<RoomV2Model['characterActions']>; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks: RoomV2Model['clocks']; map: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }>; warnings: string[] } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_BACKUP')
   const backup = value as { schemaVersion?: unknown; room?: unknown; characters?: unknown }
   if (backup.schemaVersion !== 2 || !backup.room || typeof backup.room !== 'object' || !Array.isArray(backup.characters)) throw new Error('INVALID_BACKUP')
@@ -97,9 +162,30 @@ function restoreState(value: unknown): { name: string; fear: number; automation:
   const clocks = room.clocks ?? []
   if (!Array.isArray(clocks) || clocks.length > 20 || new Set(clocks.map(clock => clock?.id)).size !== clocks.length || clocks.some(clock => !clock || typeof clock.id !== 'string' || !/^[\w-]{1,128}$/.test(clock.id) || typeof clock.name !== 'string' || !clock.name.trim() || clock.name.length > 60 || !Number.isSafeInteger(clock.max) || clock.max < 2 || clock.max > 12 || !Number.isSafeInteger(clock.value) || clock.value < 0 || clock.value > clock.max)) throw new Error('INVALID_BACKUP')
   if (room.statuses !== undefined && !Array.isArray(room.statuses)) throw new Error('INVALID_BACKUP')
-  const statuses = (room.statuses ?? []).map(validateActorStatus)
-  if (statuses.length > 200 || new Set(statuses.map(status => status.id)).size !== statuses.length || statuses.some(status => statuses.filter(other => other.actorKey === status.actorKey).length > 24 || status.actorKey.startsWith('pc:') && !characters.some(character => character.sheet.name === status.actorKey.slice(3)))) throw new Error('INVALID_BACKUP')
-  const statusDefs = room.statusDefs === undefined ? [] : validateRoomStatusDefs(room.statusDefs)
+  const warnings: string[] = []
+  const rawStatuses = (room.statuses ?? []).map(validateActorStatus)
+  if (rawStatuses.length > 200 || new Set(rawStatuses.map(status => status.id)).size !== rawStatuses.length) throw new Error('INVALID_BACKUP')
+  const issues: string[] = []
+  const actorCounts = new Map<string, number>()
+  const statuses: ReturnType<typeof validateActorStatus>[] = []
+  for (const status of rawStatuses) {
+    if (status.actorKey.startsWith('pc:') && !characters.some(character => character.sheet.name === status.actorKey.slice(3))) {
+      issues.push(`孤儿状态「${status.label}」（目标角色【${status.actorKey.slice(3)}】已不存在）`)
+      continue
+    }
+    const count = actorCounts.get(status.actorKey) ?? 0
+    if (count >= 24) {
+      issues.push(`超出上限的状态「${status.label}」（${status.actorKey} 超过 24 条）`)
+      continue
+    }
+    actorCounts.set(status.actorKey, count + 1)
+    statuses.push(status)
+  }
+  if (issues.length > 0) {
+    if (!options?.skipInvalid) throw new BackupNeedsConfirmationError(issues)
+    warnings.push(...issues.map(issue => `已跳过${issue}`))
+  }
+  const statusDefs = room.statusDefs === undefined ? [] : validateRoomStatusDefs(sanitizeLegacyStatusDefs(room.statusDefs, warnings))
   const parsedMap = parseRoomMap(room.map)
   const tokenIds = new Set(parsedMap.tokens.map(token => token.id))
   const map = parsedMap.groundVfx?.some(item => item.geometry.kind === 'token_line' && (!tokenIds.has(item.geometry.fromTokenId) || !tokenIds.has(item.geometry.toTokenId)))
@@ -107,26 +193,33 @@ function restoreState(value: unknown): { name: string; fear: number; automation:
     : parsedMap
   const sceneActive = typeof room.sceneActive === 'boolean' ? room.sceneActive : false
   const spotlightTokenId = typeof room.spotlightTokenId === 'string' && map.tokens.some(token => token.id === room.spotlightTokenId) ? room.spotlightTokenId : null
-  const characterActions = Object.fromEntries(Object.entries(room.characterActions ?? {}).filter(([name]) => characters.some(item => item.sheet.name === name)).map(([name, actions]) => [name, validateActionPackJson(actions)]))
-  return { name: text(room.name, 60) || 'Restored Room', fear: Math.max(0, Math.min(12, Math.floor(room.fear.value))), automation: normalizeRoomAutomation(room.automation), characterBindings: {}, statuses, statusDefs, sceneActive, spotlightTokenId, characterActions, xCard: { active: room.xCard?.active ?? false, updatedAt: typeof room.xCard?.updatedAt === 'string' ? room.xCard.updatedAt : null }, dice: dice.slice(-50), clocks, map, characters }
+  const characterActions = Object.fromEntries(Object.entries(room.characterActions ?? {}).filter(([name]) => characters.some(item => item.sheet.name === name)).map(([name, actions]) => [name, validateActionPackJson(sanitizeLegacyActions(name, actions, warnings))]))
+  return { name: text(room.name, 60) || 'Restored Room', fear: Math.max(0, Math.min(12, Math.floor(room.fear.value))), automation: normalizeRoomAutomation(room.automation), characterBindings: {}, statuses, statusDefs, sceneActive, spotlightTokenId, characterActions, xCard: { active: room.xCard?.active ?? false, updatedAt: typeof room.xCard?.updatedAt === 'string' ? room.xCard.updatedAt : null }, dice: dice.slice(-50), clocks, map, characters, warnings }
 }
 
 async function restore(request: Request, env: RoomV2Env): Promise<Response> {
   if (roomV2RateLimited(request)) return response({ code: 'RATE_LIMITED' }, 429)
   const body = await request.text()
   if (new TextEncoder().encode(body).byteLength > 8 * 1024 * 1024) return response({ code: 'INVALID_BACKUP' }, 413)
-  let input: { nickname?: unknown; backup?: unknown }; let state: ReturnType<typeof restoreState>
-  try { input = JSON.parse(body) as typeof input; state = restoreState(input.backup) } catch { return response({ code: 'INVALID_BACKUP' }, 400) }
+  let input: { nickname?: unknown; backup?: unknown; skipInvalid?: unknown }; let state: ReturnType<typeof restoreState>
+  try {
+    input = JSON.parse(body) as typeof input
+    state = restoreState(input.backup, { skipInvalid: input.skipInvalid === true })
+  } catch (error) {
+    if (error instanceof BackupNeedsConfirmationError) return response({ code: 'BACKUP_NEEDS_CONFIRMATION', issues: error.issues }, 422)
+    return response({ code: 'INVALID_BACKUP' }, 400)
+  }
   const nickname = text(input.nickname, 24)
   if (!nickname) return response({ code: 'VALIDATION_ERROR' }, 400)
+  const { warnings, ...persistedState } = state
   for (let attempt = 0; attempt < 8; attempt++) {
     const inviteCode = code(); const player = { id: crypto.randomUUID(), nickname }; const ownerKey = newRoomOwnerKey()
-    const meta: StoredMeta = { roomId: crypto.randomUUID(), name: state.name, inviteCode, createdAt: new Date().toISOString(), expiresAt: NO_EXPIRY, players: [player], protocolVersion: 2, ownerKeyHash: await roomOwnerKeyHash(ownerKey) }
-    const result = await stub(env, inviteCode).fetch(internal('/internal/v2/restore', { method: 'POST', body: JSON.stringify({ meta, state }) }))
+    const meta: StoredMeta = { roomId: crypto.randomUUID(), name: persistedState.name, inviteCode, createdAt: new Date().toISOString(), expiresAt: NO_EXPIRY, players: [player], protocolVersion: 2, ownerKeyHash: await roomOwnerKeyHash(ownerKey) }
+    const result = await stub(env, inviteCode).fetch(internal('/internal/v2/restore', { method: 'POST', body: JSON.stringify({ meta, state: persistedState }) }))
     if (result.status === 409) continue
     if (!result.ok) return result
     const payload = await result.json() as { room: RoomV2Model; player: { id: string; nickname: string } }
-    return sessionResponse(request, env, payload.room, payload.player, ownerKey)
+    return sessionResponse(request, env, payload.room, payload.player, ownerKey, warnings)
   }
   return response({ code: 'INVITE_COLLISION' }, 503)
 }

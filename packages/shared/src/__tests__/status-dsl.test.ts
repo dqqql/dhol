@@ -5,6 +5,7 @@ import {
   VFX_CATALOG,
   computeEffectiveCharacter,
   formatStatBreakdownTooltip,
+  isDualRollSuccess,
   isStatusVfxId,
   parseMutationCommand,
   renderStatusSummaryZh,
@@ -238,4 +239,14 @@ it('keeps unrelated statuses intact while removing only a requested number of st
   const reduced = removeStatusStacks([original, other], { actorKey: original.actorKey, id: 's', stacks: 1 })
   expect(reduced).toEqual([{ ...original, stacks: 2 }, other])
   expect(removeStatusStacks(reduced, { actorKey: original.actorKey, id: 's', stacks: 2 })).toEqual([other])
+})
+
+it('allows overriding expiry on builtin status presets and shares dual-roll critical success logic', () => {
+  const nextRoll = statusDefToActorStatus(BUILTIN_ROOM_STATUS_DEFS[0], 'pc:Hero', { expiresOn: 'on_next_roll' })
+  expect(nextRoll).toMatchObject({ expiresOn: 'on_next_roll', clearOn: 'on_roll', remainingCount: 1 })
+  const endScene = statusDefToActorStatus(BUILTIN_ROOM_STATUS_DEFS[0], 'pc:Hero', { expiresOn: 'end_of_scene' })
+  expect(endScene).toMatchObject({ expiresOn: 'end_of_scene', clearOn: 'scene_end', remainingCount: 1 })
+  expect(isDualRollSuccess({ total: 6, critical: true }, 15)).toBe(true)
+  expect(isDualRollSuccess({ total: 14, critical: false }, 15)).toBe(false)
+  expect(isDualRollSuccess({ total: 15, critical: false }, 15)).toBe(true)
 })

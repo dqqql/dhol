@@ -289,6 +289,14 @@ export class RoomV2Storage {
     this.storage.sql.exec('DELETE FROM panel_v2_statuses WHERE actor_key = ?', `pc:${name}`)
     this.storage.sql.exec('DELETE FROM panel_v2_resources WHERE name = ?', name)
     this.storage.sql.exec('DELETE FROM panel_v2_characters WHERE name = ?', name)
+    for (const row of this.storage.sql.exec<{ id: string; item_json: string }>('SELECT id, item_json FROM panel_v2_map WHERE kind = ?', 'token')) {
+      const token = JSON.parse(row.item_json) as MapToken
+      if (token.binding?.kind === 'character' && token.binding.characterName === name) {
+        const unbound: MapToken = { ...token }
+        delete unbound.binding
+        this.writeMapItem('token', unbound)
+      }
+    }
   }
 
   saveDice(seq: number, roll: DiceRollRecord): void {

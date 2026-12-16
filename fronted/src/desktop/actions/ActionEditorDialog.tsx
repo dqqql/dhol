@@ -230,6 +230,7 @@ export default function ActionEditorDialog({
   room,
   authorName = '',
   ready,
+  readOnly = false,
   onSave,
   onOpenStatusEditor,
   onClose,
@@ -239,6 +240,7 @@ export default function ActionEditorDialog({
   room: RoomV2Model
   authorName?: string
   ready: boolean
+  readOnly?: boolean
   onSave: (actions: ActionScript[]) => Promise<void> | void
   onOpenStatusEditor?: () => void
   onClose: () => void
@@ -572,8 +574,14 @@ export default function ActionEditorDialog({
     try { localStorage.removeItem(draftKey) } catch { /* storage may be unavailable */ }
   }
 
+  const [saveFailed, setSaveFailed] = useState(false)
+
   const handleSaveAndClose = async () => {
     if (saving) return
+    if (readOnly) {
+      onClose()
+      return
+    }
     if (!hasUnsyncedChanges || JSON.stringify(actions) === initialSerialized) {
       clearDraft()
       onClose()
@@ -587,19 +595,27 @@ export default function ActionEditorDialog({
     try {
       const validated = validateActionPackJson(actions)
       if (validated.filter(a => a.equipped).length > MAX_EQUIPPED) {
+        setSaveFailed(true)
         setSaveMessage({ kind: 'error', text: `装配区最多可装配 ${MAX_EQUIPPED} 个行动` })
         return
       }
       setSaving(true)
+      setSaveFailed(false)
       await onSave(validated)
       clearDraft()
       onClose()
     } catch (err) {
       finishDraft(true)
+      setSaveFailed(true)
       setSaveMessage({ kind: 'error', text: `保存失败，草稿已保留：${err instanceof Error ? err.message : '请检查网络或行动配置'}` })
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleKeepDraftAndClose = () => {
+    finishDraft(true)
+    onClose()
   }
 
   const mockTargetStatuses = useMemo<ActorStatus[]>(() => {
@@ -786,21 +802,37 @@ export default function ActionEditorDialog({
           )}
         </div>
         <div className="ae-header__actions">
+          {readOnly && (
+            <span className="ae-save-msg" role="status">
+              只读（仅房主或角色绑定者可保存）
+            </span>
+          )}
           {saveMessage && (
             <span className={`ae-save-msg ae-save-msg--${saveMessage.kind}`} role="status">
               {saveMessage.text}
             </span>
           )}
-          <button
-            type="button"
-            className="ae-btn ae-btn--primary"
-            disabled={hasUnsyncedChanges && !ready}
-            title={hasUnsyncedChanges && !ready ? '连接未就绪，改动已暂存本地' : undefined}
-            onClick={handleSaveAndClose}
-          >
-            保存并关闭
-          </button>
-          <button type="button" className="ae-btn" aria-label="保存并关闭行动编辑器" onClick={handleSaveAndClose}>
+          {!readOnly && saveFailed && (
+            <button type="button" className="ae-btn" onClick={handleKeepDraftAndClose}>
+              保留本地草稿并退出
+            </button>
+          )}
+          {readOnly ? (
+            <button type="button" className="ae-btn ae-btn--primary" onClick={onClose}>
+              关闭
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ae-btn ae-btn--primary"
+              disabled={hasUnsyncedChanges && !ready}
+              title={hasUnsyncedChanges && !ready ? '连接未就绪，改动已暂存本地' : undefined}
+              onClick={handleSaveAndClose}
+            >
+              保存并关闭
+            </button>
+          )}
+          <button type="button" className="ae-btn" aria-label={readOnly ? '关闭行动编辑器' : '保存并关闭行动编辑器'} onClick={handleSaveAndClose}>
             ✕
           </button>
         </div>

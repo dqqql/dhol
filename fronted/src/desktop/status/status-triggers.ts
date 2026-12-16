@@ -17,6 +17,7 @@ export const MAX_STATUS_TRIGGER_DEPTH = 3
 export interface StatusTriggerExecutionResult {
   executedCount: number
   logs: string[]
+  entries: Array<{ text: string; hidden: boolean }>
 }
 
 function actorRefFromKey(actorKey: ActorKey, room: RoomV2Model): ActorRef {
@@ -77,7 +78,7 @@ export async function runStatusTriggers(options: {
 }): Promise<StatusTriggerExecutionResult> {
   const depth = options.depth ?? 0
   if (!options.room.automation?.statusAutomationEnabled || depth >= MAX_STATUS_TRIGGER_DEPTH) {
-    return { executedCount: 0, logs: [] }
+    return { executedCount: 0, logs: [], entries: [] }
   }
   const mode = options.mode ?? 'live'
   const draft = options.draft ?? structuredClone(options.room)
@@ -85,6 +86,7 @@ export async function runStatusTriggers(options: {
   const keySet = options.actorKeys ? new Set(options.actorKeys) : null
   const matchingStatuses = activeStatuses.filter(status => !keySet || keySet.has(status.actorKey))
   const logs: string[] = []
+  const entries: Array<{ text: string; hidden: boolean }> = []
   let executedCount = 0
 
   for (const status of matchingStatuses) {
@@ -119,10 +121,12 @@ export async function runStatusTriggers(options: {
         triggerDepth: depth + 1,
       })
       executedCount++
-      const summary = formatActionRoomSummary(result.trace)
+      const isHidden = status.visibility === 'gm_only'
+      const summary = formatActionRoomSummary(result.trace, { includeHidden: isHidden })
       const logLine = `${actorDisplay}「${def.name}」（${STATUS_TRIGGER_WHEN_ZH[options.when]}）：${summary}`
       logs.push(logLine)
-      if (mode === 'live' && options.sync) {
+      entries.push({ text: logLine, hidden: isHidden })
+      if (mode === 'live' && options.sync && !isHidden) {
         try {
           options.sync.submit({ type: 'room.appendLog', text: logLine, tag: '状态' })
         } catch {
@@ -132,7 +136,7 @@ export async function runStatusTriggers(options: {
     }
   }
 
-  return { executedCount, logs }
+  return { executedCount, logs, entries }
 }
 
 

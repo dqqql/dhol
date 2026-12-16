@@ -329,7 +329,8 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         const json = JSON.stringify(message)
         for (const recipient of this.ctx.getWebSockets()) try { recipient.send(json) } catch { /* closed socket */ }
       } catch (error) {
-        this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: error instanceof Error ? error.message : '特效消息无效' })
+        const playId = typeof input === 'object' && input !== null && 'playId' in input && typeof input.playId === 'string' && /^[\w-]{1,128}$/.test(input.playId) ? input.playId : ''
+        this.send(socket, { type: 'vfx.error', playId, message: error instanceof Error ? error.message : '特效消息无效' })
       }
       return
     }

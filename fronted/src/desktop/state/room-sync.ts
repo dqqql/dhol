@@ -329,6 +329,7 @@ export class RoomSync {
   receive(message: RoomServerMessage): void {
     if (this.destroyed) return
     if (message.type === 'vfx.play') { for (const listener of this.vfxSubscribers) listener(message); return }
+    if (message.type === 'vfx.error') { this.ui.setNotice(message.message); return }
     if (message.type === 'room.snapshot') { this.receiveSnapshot(message); return }
     if (message.type === 'room.synced') { this.receiveSynced(message); return }
     if (message.type === 'room.presence') {

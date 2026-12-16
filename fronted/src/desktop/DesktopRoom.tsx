@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { computeEffectiveCharacter, normalizeRoomAutomation, resolveActorStatusModifiers, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
+import { computeEffectiveCharacter, isDualRollSuccess, normalizeRoomAutomation, resolveActorStatusModifiers, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -23,9 +23,10 @@ import CombatDamageModal from './combat/CombatDamageModal'
 import ActionEditorDialog from './actions/ActionEditorDialog'
 import ActionChoiceModal from './actions/ActionChoiceModal'
 import ReactionRollModal from './actions/ReactionRollModal'
+import GmReactionRollModal, { type GmReactionRollMode, type GmReactionRollPrompt } from './actions/GmReactionRollModal'
 import StatusEditorDialog from './status/StatusEditorDialog'
 import { runCommittedTriggers, runStatusTriggers } from './status/status-triggers'
-import { formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
+import { ActionInterruptedError, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
   loadEnemyHand,
@@ -89,21 +90,32 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const [absorbingPulse, setAbsorbingPulse] = useState(false)
   const [combatToast, setCombatToast] = useState<CombatToastData | null>(null)
   const toastRef = useRef<HTMLDivElement>(null)
-  const [damagePrompt, setDamagePrompt] = useState<CombatDamagePrompt | null>(null)
+  const [damagePromptQueue, setDamagePromptQueue] = useState<CombatDamagePrompt[]>([])
+  const damagePrompt = damagePromptQueue[0] ?? null
   const [actionEditorName, setActionEditorName] = useState<string | null>(null)
   const [tokenMoveModes, setTokenMoveModes] = useState<Record<string, 'knockback' | 'pull'>>({})
   const tokenMoveTimers = useRef<Record<string, number>>({})
   useEffect(() => () => { for (const timer of Object.values(tokenMoveTimers.current)) window.clearTimeout(timer) }, [])
   const [actionChoice, setActionChoice] = useState<{ title: string; options: Array<{ id: string; label: string }>; resolve: (id: string) => void; reject: (err: Error) => void } | null>(null)
-  const [reactionPrompt, setReactionPrompt] = useState<ActionInteractionPrompt | null>(null)
+  const [reactionPromptQueue, setReactionPromptQueue] = useState<ActionInteractionPrompt[]>([])
+  const reactionPrompt = reactionPromptQueue[0] ?? null
+  const [gmReactionPrompt, setGmReactionPrompt] = useState<{ prompt: GmReactionRollPrompt; resolve: (mode: GmReactionRollMode) => void } | null>(null)
   const [awaitingInteractionId, setAwaitingInteractionId] = useState<string | null>(null)
 
   useEffect(() => sync.subscribeEvent((event, previous) => {
     if (event.statusExecutor) void runCommittedTriggers(previous, event, sync).catch(() => { /* sync reports failures */ })
-    if (event.type === 'combat.damagePrompted' && event.prompt.targetPlayerId === session.playerId) setDamagePrompt(event.prompt)
-    if (event.type === 'combat.damageResolved') setDamagePrompt(current => current?.id === event.promptId ? null : current)
-    if (event.type === 'action.interactionPrompted' && event.interaction.targetPlayerId === session.playerId) setReactionPrompt(event.interaction)
-    if (event.type === 'action.interactionResolved') setReactionPrompt(current => current?.id === event.interactionId ? null : current)
+    if (event.type === 'combat.damagePrompted' && event.prompt.targetPlayerId === session.playerId) {
+      setDamagePromptQueue(queue => queue.some(item => item.id === event.prompt.id) ? queue : [...queue, event.prompt])
+    }
+    if (event.type === 'combat.damageResolved') {
+      setDamagePromptQueue(queue => queue.filter(item => item.id !== event.promptId))
+    }
+    if (event.type === 'action.interactionPrompted' && event.interaction.targetPlayerId === session.playerId) {
+      setReactionPromptQueue(queue => queue.some(item => item.id === event.interaction.id) ? queue : [...queue, event.interaction])
+    }
+    if (event.type === 'action.interactionResolved') {
+      setReactionPromptQueue(queue => queue.filter(item => item.id !== event.interactionId))
+    }
   }), [sync, session.playerId])
 
   useEffect(() => {
@@ -117,7 +129,18 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     setEnemyHand(loadEnemyHand(localStorage, session.roomId))
     setSelectedEnemyId(null)
     setSelectedTargetKey(null)
-  }, [session.roomId])
+    try {
+      const key = `dhol:restore-warnings:${session.roomId}`
+      const raw = sessionStorage.getItem(key)
+      if (raw) {
+        sessionStorage.removeItem(key)
+        const warnings = JSON.parse(raw) as string[]
+        if (Array.isArray(warnings) && warnings.length > 0) {
+          sync.ui.setNotice(`恢复提示：${warnings.slice(0, 3).join('；')}${warnings.length > 3 ? ` 等 ${warnings.length} 项` : ''}`)
+        }
+      }
+    } catch { /* ignore */ }
+  }, [session.roomId, sync])
 
   useEffect(() => {
     saveEnemyLibrary(localStorage, enemyLibrary)
@@ -208,7 +231,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   useEffect(() => {
     if (!damagePrompt) return
     const exists = room?.characters.some(character => character.name === damagePrompt.targetCharacterName && character.generation === damagePrompt.targetCharacterGeneration)
-    if (!exists) setDamagePrompt(null)
+    if (!exists) setDamagePromptQueue(queue => queue.filter(item => item.id !== damagePrompt.id))
   }, [damagePrompt, room?.characters])
   const roomLog = (room?.roomLog ?? []).slice().reverse().map(entry => ({ ...entry, text: `${entry.actorName}：${entry.text}`, time: new Date(entry.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }))
   const handleClearRoomLog = () => submit({ type: 'room.clearLog' })
@@ -849,11 +872,33 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         )
         return { outcome: event.outcome, rollTotal: event.rollTotal }
       } catch {
+        submit({ type: 'action.resolveInteraction', interactionId, outcome: 'ignore' })
         return { outcome: 'ignore' }
       } finally {
         setAwaitingInteractionId(curr => (curr === interactionId ? null : curr))
       }
     }
+
+    const promptGmReaction = isGm
+      ? (request: { targets: Array<{ name: string }>; trait: ActionInteractionPrompt['trait']; difficulty: number; actionName: string; attackerName: string }) =>
+          new Promise<GmReactionRollMode>(resolve => {
+            setGmReactionPrompt({
+              prompt: {
+                id: crypto.randomUUID(),
+                createdAt: new Date().toISOString(),
+                attackerName: request.attackerName,
+                actionName: request.actionName,
+                trait: request.trait,
+                difficulty: request.difficulty,
+                targetNames: request.targets.map(t => t.name),
+              },
+              resolve: mode => {
+                setGmReactionPrompt(null)
+                resolve(mode)
+              },
+            })
+          })
+      : undefined
 
     try {
       const result = await runActionScript({
@@ -882,9 +927,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         },
         choose,
         awaitInteraction,
+        promptGmReaction,
+        onNotice: msg => sync.ui.setNotice(msg),
       })
-      const summary = formatActionRoomSummary(result.trace)
-      addRoomLog(`${character.name} 使用「${action.name}」：${summary}`, '行动')
+      const publicSummary = formatActionRoomSummary(result.trace)
+      const localSummary = formatActionRoomSummary(result.trace, { includeHidden: isGm })
+      if (result.trace.some(step => !step.hidden && step.kind !== 'select_targets' && step.kind !== 'if_else' && step.kind !== 'prompt_choice')) {
+        addRoomLog(`${character.name} 使用「${action.name}」：${publicSummary}`, '行动')
+      }
       showToast({
         id: crypto.randomUUID(),
         enemyName: character.name,
@@ -893,10 +943,31 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         hitTotal: 0,
         evasion: null,
         outcome: result.aborted ? 'miss' : 'hit',
-        actionSummary: result.aborted ? `行动中止：${summary}` : summary,
+        actionSummary: result.aborted ? `行动中止：${localSummary}` : localSummary,
         undoEntries: result.undo.length > 0 ? result.undo : undefined,
       })
     } catch (cause) {
+      if (cause instanceof ActionInterruptedError) {
+        const parts: string[] = []
+        if (cause.confirmedBatches > 0) parts.push(`已确认 ${cause.confirmedBatches} 批变更`)
+        if (cause.pendingBatches > 0) parts.push(`待核对 ${cause.pendingBatches} 批`)
+        const note = `行动已取消（${parts.join('，')}）`
+        sync.ui.setNotice(note)
+        if (cause.undo.length > 0) {
+          showToast({
+            id: crypto.randomUUID(),
+            enemyName: character.name,
+            targetName: action.name,
+            hitFormula: action.name,
+            hitTotal: 0,
+            evasion: null,
+            outcome: 'miss',
+            actionSummary: note,
+            undoEntries: cause.undo,
+          })
+        }
+        return
+      }
       if (cause instanceof Error && cause.message === 'ACTION_CANCELLED') return
       sync.ui.setNotice(cause instanceof Error ? cause.message : '行动执行失败')
     }
@@ -925,13 +996,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === reqId,
         { requestId: reqId, timeoutMs: 10_000, timeoutMessage: '等待服务器返回掷骰结果超时' },
       )
-      const total = record.results[0]?.total ?? 0
-      const outcome = total >= prompt.difficulty ? 'success' : 'fail'
+      const first = record.results[0]
+      const total = first?.total ?? 0
+      const outcome = first && isDualRollSuccess(first, prompt.difficulty) ? 'success' : 'fail'
       submit({ type: 'action.resolveInteraction', interactionId: prompt.id, outcome, rollTotal: total })
-      setReactionPrompt(null)
+      setReactionPromptQueue(queue => queue.filter(item => item.id !== prompt.id))
     } catch {
       submit({ type: 'action.resolveInteraction', interactionId: prompt.id, outcome: 'ignore' })
-      setReactionPrompt(null)
+      setReactionPromptQueue(queue => queue.filter(item => item.id !== prompt.id))
     }
   }
 
@@ -1224,13 +1296,23 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         onRoll={() => handleReactionRoll(reactionPrompt)}
         onIgnore={() => {
           submit({ type: 'action.resolveInteraction', interactionId: reactionPrompt.id, outcome: 'ignore' })
-          setReactionPrompt(null)
+          setReactionPromptQueue(queue => queue.filter(item => item.id !== reactionPrompt.id))
         }}
+      />
+    )}
+    {gmReactionPrompt && (
+      <GmReactionRollModal
+        key={gmReactionPrompt.prompt.id}
+        prompt={gmReactionPrompt.prompt}
+        ready={ready}
+        mapOpen={mapOpen}
+        onChoice={gmReactionPrompt.resolve}
       />
     )}
     {actionEditorName && room && (() => {
       const targetChar = room.characters.find(c => c.name === actionEditorName)
       if (!targetChar) return null
+      const canEditActions = isGm || room.characterBindings?.[targetChar.name] === session.playerId
       return (
         <ActionEditorDialog
           key={`${targetChar.name}:${targetChar.generation}`}
@@ -1239,6 +1321,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           room={room}
           authorName={session.nickname}
           ready={ready}
+          readOnly={!canEditActions}
           onSave={async actions => {
             const requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })
             await sync.waitForCommit(requestId)
@@ -1280,8 +1363,8 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           onResolve={(action, hpMarks, armorMarks) => {
             try {
               sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
-              setDamagePrompt(null)
-            } catch (cause) { if (action === 'ignore') setDamagePrompt(null); else sync.ui.setNotice(cause instanceof Error ? cause.message : '伤害确认失败') }
+              setDamagePromptQueue(queue => queue.filter(item => item.id !== damagePrompt.id))
+            } catch (cause) { if (action === 'ignore') setDamagePromptQueue(queue => queue.filter(item => item.id !== damagePrompt.id)); else sync.ui.setNotice(cause instanceof Error ? cause.message : '伤害确认失败') }
           }}
         />
       )

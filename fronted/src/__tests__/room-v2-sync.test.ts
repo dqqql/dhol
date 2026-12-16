@@ -328,4 +328,21 @@ describe('mutation confirmation', () => {
     expect(sync.getConfirmed()?.statuses).toEqual([])
     sync.destroy()
   })
+
+  it('handles vfx.error without marking room save state as failed and unbinds tokens on character.deleted', () => {
+    const { sync, room } = harness()
+    sync.receive({
+      type: 'room.snapshot', protocolVersion: 2, receipts: [],
+      room: {
+        ...room, seq: 1,
+        map: { tokens: [{ id: 't1', image: 'warrior', name: 'Hero', x: 1, y: 1, labelColor: '#000000', binding: { kind: 'character', characterName: 'Hero' } }], strokes: [] },
+      },
+    })
+    sync.receive({ type: 'vfx.error', playId: 'fx-1', message: '地图特效未开启' })
+    expect(sync.getState().save).not.toBe('failed')
+    expect(sync.ui.getState().notice).toBe('地图特效未开启')
+    sync.receive({ type: 'character.deleted', seq: 2, requestId: 'del-1', name: 'Hero', generation: 1 })
+    expect(sync.getConfirmed()?.map?.tokens[0].binding).toBeUndefined()
+    sync.destroy()
+  })
 })

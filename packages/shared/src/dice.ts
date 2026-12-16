@@ -59,6 +59,10 @@ export function normalizeDiceRollRequest(input: DiceRollRequest): DiceRollReques
   }
 }
 
+export function isDualRollSuccess(result: Pick<DiceRollResult, 'total' | 'critical'>, difficulty: number): boolean {
+  return Boolean(result.critical) || result.total >= difficulty
+}
+
 export function rollDicePool(input: DiceRollRequest, random: DiceRandomSource = Math.random): RolledDicePool {
   const request = normalizeDiceRollRequest(input)
   const rolls = Array.from({ length: request.repeat }, () => (

@@ -248,20 +248,27 @@ export class RoomV2Commands {
       const event: Extract<RoomEvent, {type:'room.batched'}> = { type:'room.batched', requestId, seq, events: [] }
       return { event, write: () => {
         const logTexts: string[] = []
+        let hasPublicEvent = false
         for (const [index, inner] of command.commands.entries()) {
           const subcommand = { ...inner, requestId: `${requestId}-${index}`, protocolVersion: 2 } as MutationCommand
           const { event: item, write } = this.applyCommand(actor, nickname, subcommand, seq, context)
           if (!item) continue
-          const deletedClockName = subcommand.type === 'clock.delete' ? this.db.clock(subcommand.id)?.name : undefined
-          const text = item.type === 'room.logAppended' ? item.entry.text : roomActionText(subcommand, item, deletedClockName)
-          if (text) logTexts.push(text)
+          const isHiddenStatusOp = subcommand.type === 'status.apply' && subcommand.status.visibility === 'gm_only'
+          if (!isHiddenStatusOp) {
+            hasPublicEvent = true
+            const deletedClockName = subcommand.type === 'clock.delete' ? this.db.clock(subcommand.id)?.name : undefined
+            const text = item.type === 'room.logAppended' ? item.entry.text : roomActionText(subcommand, item, deletedClockName)
+            if (text) logTexts.push(text)
+          }
           if (item.type !== 'room.logAppended') write()
           event.events.push(item)
           if (item.type === 'room.fearChanged') this.db.advance(seq, item.fear.value)
           else if (item.type === 'room.automationChanged') this.db.advance(seq, undefined, undefined, item.automation)
           else if (item.type === 'xcard.changed') this.db.advance(seq, undefined, item.xCard)
         }
-        event.log = { id: crypto.randomUUID(), text: logTexts.length ? logTexts.join('；').slice(0,1000) : `执行 ${event.events.length} 项动作效果`, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname }
+        if (hasPublicEvent) {
+          event.log = { id: crypto.randomUUID(), text: logTexts.length ? logTexts.join('；').slice(0,1000) : `执行 ${event.events.length} 项动作效果`, createdAt: new Date().toISOString(), actorId: actor, actorName: nickname }
+        }
       } }
     }
     if (command.type === 'character.saveActions') {
@@ -275,9 +282,11 @@ export class RoomV2Commands {
       const previous = this.db.statuses?.() ?? []
       const existing = previous.find(item => item.id === command.status.id)
       if (!this.canEditStatus(actor, context, command.status.actorKey, command.status.visibility) || existing && !this.canEditStatus(actor, context, existing.actorKey, existing.visibility)) throw new CommandFailure('INVALID_COMMAND', '无权修改状态')
-      if (!existing && (previous.length >= 200 || previous.filter(item => item.actorKey === command.status.actorKey).length >= 24)) throw new CommandFailure('INVALID_COMMAND', '状态数量已达上限')
+      if (command.status.actorKey.startsWith('pc:') && !this.db.characterHeader(command.status.actorKey.slice(3))) throw new CommandFailure('INVALID_COMMAND', '目标角色不存在')
+      const withoutSelf = previous.filter(item => item.id !== command.status.id)
+      if (withoutSelf.length >= 200 || withoutSelf.filter(item => item.actorKey === command.status.actorKey).length >= 24) throw new CommandFailure('INVALID_COMMAND', '状态数量已达上限')
       const status = { ...command.status, createdAt: new Date().toISOString() }
-      return { event: {type:'status.changed',requestId,seq,statuses:[...previous.filter(item => item.id !== status.id),status]}, write: () => this.db.saveStatus?.(status) }
+      return { event: {type:'status.changed',requestId,seq,statuses:[...withoutSelf,status]}, write: () => this.db.saveStatus?.(status) }
     }
     if (command.type === 'status.remove') {
       const previous = this.db.statuses?.() ?? []
@@ -361,7 +370,8 @@ export class RoomV2Commands {
     }
     if (command.type === 'action.resolveInteraction') {
       const stored = this.db.actionInteraction?.(command.interactionId)
-      if (!stored || stored.resolved || (stored.interaction.targetPlayerId !== actor && actor !== gmId) || Date.now() - Date.parse(stored.interaction.createdAt) > 5 * 60 * 1000 || !Number.isFinite(Date.parse(stored.interaction.createdAt))) throw new CommandFailure('INVALID_COMMAND','交互已失效')
+      const isInitiatorIgnore = command.outcome === 'ignore' && Boolean(stored && bindings[stored.interaction.attackerName] === actor)
+      if (!stored || stored.resolved || (stored.interaction.targetPlayerId !== actor && actor !== gmId && !isInitiatorIgnore) || Date.now() - Date.parse(stored.interaction.createdAt) > 5 * 60 * 1000 || !Number.isFinite(Date.parse(stored.interaction.createdAt))) throw new CommandFailure('INVALID_COMMAND','交互已失效')
       return {event:{type:'action.interactionResolved',requestId,seq,interactionId:command.interactionId,outcome:command.outcome,...(command.rollTotal === undefined ? {} : {rollTotal:command.rollTotal})},write:()=>this.db.resolveActionInteraction?.(command.interactionId)}
     }
     if (isMapCommand(command)) {

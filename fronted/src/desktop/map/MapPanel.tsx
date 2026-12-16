@@ -36,7 +36,7 @@ const MIN_ZOOM = 0.25
 const MAX_ZOOM = 4.0
 const WIDTHS = [0.08, 0.16, 0.32]
 const PEN_COLORS = ['#111111', '#004BD6', '#E6332A', '#16A34A', '#E5A000', '#7C3AED', '#64748B']
-const IMPROVISED_HINT_TEXT = '此处的选项与行动编辑器里预设的动作独立，会叠加在原来的结算上，用来保留即兴判定的能力。'
+const IMPROVISED_HINT_TEXT = '此处的优劣势选项非「常规」时会覆盖行动预设的优劣势配置，调用经历则会叠加加值，用来保留即兴判定的能力。'
 
 const imageLabels: Record<typeof MAP_IMAGES[number], string> = {
   ...(BUILTIN_PROFESSIONS as Record<typeof MAP_CLASS_IMAGES[number], string>),

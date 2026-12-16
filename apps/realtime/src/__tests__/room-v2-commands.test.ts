@@ -402,4 +402,37 @@ describe('authoritative status transitions', () => {
     await expect(commands.mutate('gm', 'GM', { ...line, requestId: 'late' })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
     expect(save).toHaveBeenCalledOnce()
   })
+
+  it('rejects status writes targeting deleted PCs and enforces 24-limit when moving status owners', async () => {
+    const { db, commands } = fixture()
+    db.characterHeader = name => name === 'Hero' ? { name, generation: 1, position: 0 } : null
+    const existing = Array.from({ length: 24 }, (_, i) => ({
+      id: `s-${i}`, actorKey: 'pc:Hero' as const, statusId: 'vulnerable', label: '脆弱', polarity: 'debuff' as const, stacks: 1, visibility: 'public' as const, expiresOn: 'manual' as const, createdAt: '2026-01-01T00:00:00.000Z',
+    }))
+    existing.push({ id: 'mover', actorKey: 'enemy:e1' as unknown as 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual', createdAt: '2026-01-01T00:00:00.000Z' })
+    db.statuses = () => existing
+    await expect(commands.mutate('gm', 'GM', {
+      type: 'status.apply', requestId: 'ghost', protocolVersion: 2,
+      status: { id: 'g1', actorKey: 'pc:Ghost', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' },
+    })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    await expect(commands.mutate('gm', 'GM', {
+      type: 'status.apply', requestId: 'move-overflow', protocolVersion: 2,
+      status: { id: 'mover', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' },
+    })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+  })
+
+  it('omits public batch log when a batch only applies gm_only statuses', async () => {
+    const { db, commands } = fixture()
+    db.characterHeader = name => ({ name, generation: 1, position: 0 })
+    db.statuses = () => []
+    const result = await commands.mutate('gm', 'GM', {
+      type: 'room.batch', requestId: 'hidden-batch', protocolVersion: 2,
+      commands: [{
+        type: 'status.apply',
+        status: { id: 'h1', actorKey: 'pc:Hero', statusId: 'secret', label: '秘密标记', polarity: 'neutral', stacks: 1, visibility: 'gm_only', expiresOn: 'manual' },
+      }],
+    })
+    expect(result.event?.type).toBe('room.batched')
+    expect(result.event?.log).toBeUndefined()
+  })
 })

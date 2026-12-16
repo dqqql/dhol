@@ -306,8 +306,11 @@ export function effectiveStatusClearOn(status: Pick<ActorStatus, 'clearOn' | 'ex
 export function statusDefToActorStatus(
   def: RoomStatusDef,
   actorKey: ActorKey,
-  options?: { id?: string; stacks?: number; visibility?: 'public' | 'gm_only'; sourceTokenId?: string },
+  options?: { id?: string; stacks?: number; visibility?: 'public' | 'gm_only'; sourceTokenId?: string; expiresOn?: StatusExpiry },
 ): Omit<ActorStatus, 'createdAt'> {
+  const expiresOn = options?.expiresOn ?? clearOnToLegacyExpiry(def.clearOn)
+  const clearOn = options?.expiresOn ? effectiveStatusClearOn({ expiresOn: options.expiresOn }) : def.clearOn
+  const remainingCount = clearOn !== 'manual' ? (options?.expiresOn ? 1 : (def.clearCount ?? 1)) : undefined
   return {
     id: options?.id ?? crypto.randomUUID(),
     actorKey,
@@ -316,9 +319,9 @@ export function statusDefToActorStatus(
     polarity: def.polarity,
     stacks: options?.stacks ?? 1,
     visibility: options?.visibility ?? 'public',
-    expiresOn: clearOnToLegacyExpiry(def.clearOn),
-    clearOn: def.clearOn,
-    ...(def.clearOn !== 'manual' ? { remainingCount: def.clearCount ?? 1 } : {}),
+    expiresOn,
+    clearOn,
+    ...(remainingCount !== undefined ? { remainingCount } : {}),
     ...(def.reminderText ? { reminderText: def.reminderText } : {}),
     ...(options?.sourceTokenId ? { sourceTokenId: options.sourceTokenId } : {}),
   }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BUILTIN_ROOM_STATUS_DEFS,
   BUILTIN_STATUS_ID_SET,
@@ -35,6 +35,7 @@ import { useModalDialog } from '../components/useModalDialog'
 import TokenIcon from '../map/token-icons'
 import TokenStatusBadges from '../map/TokenStatusBadges'
 import type { VfxSelection } from '../vfx/VfxPickerDialog'
+import { StatusGuideDialog } from './StatusGuideDialog'
 import '../actions/action-editor.css'
 import './status-editor.css'
 
@@ -77,6 +78,22 @@ function createModifierByKind(
   return { id, kind: kind as (typeof STATUS_BOOLEAN_MODIFIER_KINDS)[number] }
 }
 
+function cloneStatusDefCopy(source: RoomStatusDef): RoomStatusDef {
+  const stamp = Date.now().toString(36)
+  const rand = Math.random().toString(36).slice(2, 6)
+  return {
+    ...structuredClone(source),
+    id: `status_${stamp}_${rand}`,
+    name: `${source.name} 副本`.slice(0, 32),
+    modifiers: source.modifiers.map((m, idx) => ({ ...m, id: `mod_${stamp}_${idx}` })),
+    triggers: source.triggers.map((t, tIdx) => ({
+      ...t,
+      id: `trg_${stamp}_${tIdx}`,
+      blocks: t.blocks.map((b, bIdx) => ({ ...b, id: `blk_${stamp}_${tIdx}_${bIdx}` })),
+    })),
+  }
+}
+
 export default function StatusEditorDialog({
   statusDefs,
   statusAutomationEnabled,
@@ -99,6 +116,10 @@ export default function StatusEditorDialog({
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
   const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
+  const selectedIdRef = useRef(selectedId)
+  const draftVersionRef = useRef(0)
+  useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
 
   const isBuiltinSelected = selectedId !== null && BUILTIN_STATUS_ID_SET.has(selectedId)
   const activeDef: RoomStatusDef | null = useMemo(() => {
@@ -133,13 +154,26 @@ export default function StatusEditorDialog({
     return JSON.stringify(saved) !== JSON.stringify(draft)
   }, [draft, isBuiltinSelected, statusDefs])
 
+  function confirmDiscardIfDirty(): boolean {
+    if (!isDirty) return true
+    return typeof window.confirm !== 'function' ? true : window.confirm('当前状态有未保存的修改，确定放弃并切换吗？')
+  }
+
   function selectCustom(def: RoomStatusDef) {
+    if (selectedId === def.id) return
+    if (!confirmDiscardIfDirty()) return
+    draftVersionRef.current++
+    selectedIdRef.current = def.id
     setSelectedId(def.id)
     setDraft(structuredClone(def))
     setFeedback(null)
   }
 
   function selectBuiltin(id: string) {
+    if (selectedId === id) return
+    if (!confirmDiscardIfDirty()) return
+    draftVersionRef.current++
+    selectedIdRef.current = id
     setSelectedId(id)
     setFeedback(null)
   }
@@ -149,7 +183,10 @@ export default function StatusEditorDialog({
       setFeedback({ kind: 'error', text: `房间状态库最多保存 ${MAX_ROOM_STATUS_DEFS} 条自定义状态` })
       return
     }
+    if (!confirmDiscardIfDirty()) return
     const blank = createBlankStatusDef(statusDefs.length)
+    draftVersionRef.current++
+    selectedIdRef.current = blank.id
     setSelectedId(blank.id)
     setDraft(blank)
     setFeedback(null)
@@ -160,17 +197,10 @@ export default function StatusEditorDialog({
       setFeedback({ kind: 'error', text: `房间状态库最多保存 ${MAX_ROOM_STATUS_DEFS} 条自定义状态` })
       return
     }
-    const copy: RoomStatusDef = {
-      ...structuredClone(source),
-      id: `status_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      name: `${source.name} 副本`.slice(0, 32),
-      modifiers: source.modifiers.map((m, idx) => ({ ...m, id: `mod_${Date.now().toString(36)}_${idx}` })),
-      triggers: source.triggers.map((t, tIdx) => ({
-        ...t,
-        id: `trg_${Date.now().toString(36)}_${tIdx}`,
-        blocks: t.blocks.map((b, bIdx) => ({ ...b, id: `blk_${Date.now().toString(36)}_${tIdx}_${bIdx}` })),
-      })),
-    }
+    if (!confirmDiscardIfDirty()) return
+    const copy = cloneStatusDefCopy(source)
+    draftVersionRef.current++
+    selectedIdRef.current = copy.id
     setSelectedId(copy.id)
     setDraft(copy)
     setFeedback({ kind: 'ok', text: '已创建副本，点击「保存状态」同步至房间' })
@@ -178,13 +208,16 @@ export default function StatusEditorDialog({
 
   async function handleDelete(id: string) {
     if (!ready || saving) return
+    if (selectedId === id && isDirty && typeof window.confirm === 'function' && !window.confirm('当前状态有未保存的修改，确定直接删除吗？')) return
     setSaving(true)
     setFeedback(null)
     try {
       await onDeleteDef(id)
       const remaining = statusDefs.filter(item => item.id !== id)
-      if (selectedId === id) {
+      if (selectedIdRef.current === id) {
         const next = remaining[0] ?? null
+        draftVersionRef.current++
+        selectedIdRef.current = next?.id ?? null
         setSelectedId(next?.id ?? null)
         setDraft(next ? structuredClone(next) : null)
       }
@@ -205,11 +238,15 @@ export default function StatusEditorDialog({
       setFeedback({ kind: 'error', text: validationError ?? '状态配置无效，无法保存' })
       return
     }
+    const savedId = validated.id
+    const savedVersion = draftVersionRef.current
     setSaving(true)
     setFeedback(null)
     try {
       await onSaveDef(validated)
-      setDraft(validated)
+      if (selectedIdRef.current === savedId && draftVersionRef.current === savedVersion) {
+        setDraft(validated)
+      }
       setFeedback({ kind: 'ok', text: '已保存并同步到房间状态库' })
     } catch (error) {
       setFeedback({ kind: 'error', text: error instanceof Error ? error.message : '保存失败' })
@@ -219,6 +256,7 @@ export default function StatusEditorDialog({
   }
 
   const updateDraft = (updater: (current: RoomStatusDef) => RoomStatusDef) => {
+    draftVersionRef.current++
     setDraft(current => (current ? updater(current) : current))
     setFeedback(null)
   }
@@ -298,6 +336,9 @@ export default function StatusEditorDialog({
           <span className="ae-tag">
             {statusAutomationEnabled ? '状态自动化：已开启' : '状态自动化：仅标签模式'}
           </span>
+          <button type="button" className="ae-btn" onClick={() => setGuideOpen(true)}>
+            使用指南
+          </button>
         </div>
         <div className="ae-header__actions">
           {feedback && (
@@ -977,6 +1018,7 @@ export default function StatusEditorDialog({
           </div>
         </aside>
       </div>
+      {guideOpen && <StatusGuideDialog onClose={() => setGuideOpen(false)} />}
       {vfxPickerOpen && !isBuiltinSelected && activeDef && (
         <Suspense fallback={null}>
           <VfxPickerDialog

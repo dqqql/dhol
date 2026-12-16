@@ -22,7 +22,10 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
       delete bindings[event.name]
       const actions = { ...(room.characterActions ?? {}) }
       delete actions[event.name]
-      return { ...base, characters: room.characters.filter(character => character.name !== event.name), characterBindings: bindings, characterActions: actions, statuses: (room.statuses ?? []).filter(status => status.actorKey !== `pc:${event.name}`) }
+      const nextMap = room.map?.tokens.some(token => token.binding?.kind === 'character' && token.binding.characterName === event.name)
+        ? { ...room.map, tokens: room.map.tokens.map(token => token.binding?.kind === 'character' && token.binding.characterName === event.name ? { ...token, binding: undefined } : token) }
+        : room.map
+      return { ...base, characters: room.characters.filter(character => character.name !== event.name), characterBindings: bindings, characterActions: actions, statuses: (room.statuses ?? []).filter(status => status.actorKey !== `pc:${event.name}`), ...(nextMap ? { map: nextMap } : {}) }
     }
     case 'character.actionsChanged': return { ...base, characterActions: { ...room.characterActions, [event.name]: event.actions } }
     case 'status.changed': return { ...base, statuses: event.statuses }

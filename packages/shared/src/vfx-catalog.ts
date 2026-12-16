@@ -1187,4 +1187,6 @@ export function isTokenLineVfxId(value: unknown): value is VfxId { return isVali
 export function isStatusVfxId(value: unknown): value is VfxId { return isValidVfxId(value) && VFX_BY_ID[value].persistent && !VFX_BY_ID[value].groundPlaceable && VFX_BY_ID[value].spatial === 'self' }
 export function isValidHexColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) }
 export function clampVfxScale(value: number): number { return Number.isFinite(value) ? Math.min(3, Math.max(0.25, value)) : 1 }
+export const LEGACY_STATUS_VFX_IDS: ReadonlySet<string> = new Set(['ray', 'duel', 'tether'])
+export const LEGACY_ACTION_VFX_IDS: ReadonlySet<string> = new Set(['damage', 'mend'])
 export function clampVfxSpeed(value: number): number { return Number.isFinite(value) ? Math.min(3, Math.max(0.25, value)) : 1 }

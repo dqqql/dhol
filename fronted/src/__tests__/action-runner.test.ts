@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { statusDefToActorStatus, validateRoomStatusDef, normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
 import { LEGACY_TEST_PRESETS as PLAYER_ACTION_PRESETS } from './legacy-action-presets'
 import { actionCostBadge } from '../desktop/actions/action-editor-helpers'
-import { formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
+import { ActionInterruptedError, formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
 import { runCommittedTriggers, runStatusTriggers } from '../desktop/status/status-triggers'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
@@ -840,7 +840,7 @@ describe('confirmed action and status effects', () => {
       type: 'character.resourcesChanged', name: 'Hero', generation: 1, seq: 2, requestId: 'b-0',
       resources: { ...character.resources, hp: [true, false, false] },
     }] }, { submit })
-    expect(submit).toHaveBeenCalledTimes(2) // one mutation and its log
+    expect(submit).toHaveBeenCalledOnce() // hidden trigger mutation only, no public appendLog (A1)
   })
 
   it('does not run nested effects or create undo entries for an unmodified mark', async () => {
@@ -936,5 +936,152 @@ describe('confirmed action and status effects', () => {
       tokenId: 'tok', enemyId: 'e-new',
       enemyStatus: { hpMarked: 1, hpMax: 3, stressMarked: 0, stressMax: 2 },
     }])
+  })
+
+  it('hides gm_only status steps and nested hidden trigger logs from public room summary (A1)', async () => {
+    const state = setup()
+    const submit = vi.fn(() => 'b1')
+    const result = await runActionScript({
+      mode: 'live',
+      actor: hero,
+      room: state,
+      sync: { submit },
+      script: {
+        ...PLAYER_ACTION_PRESETS[0],
+        body: [
+          { kind: 'apply_status', id: 'hide', target: 'self', statusId: def.id, label: '秘密诅咒', polarity: 'debuff', visibility: 'gm_only', expiresOn: 'manual' },
+          { kind: 'broadcast_log', id: 'pub', text: '公开描述' },
+        ],
+      },
+    })
+    expect(formatActionRoomSummary(result.trace)).toBe('公开描述')
+    expect(formatActionRoomSummary(result.trace, { includeHidden: true })).toContain('秘密诅咒')
+    expect(submit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'room.appendLog' }))
+  })
+
+  it('groups per-target reaction outcomes and supports GM individual/group/ignore modes (B6)', async () => {
+    const state = room()
+    const tA = { ...target, name: '哥布林A', actor: { kind: 'enemy' as const, instanceId: 'ea', tokenId: 'ta' } }
+    const tB = { ...target, name: '哥布林B', actor: { kind: 'enemy' as const, instanceId: 'eb', tokenId: 'tb' } }
+    const fireballBody = [
+      { kind: 'request_reaction_roll' as const, id: 'rr', trait: 'agility' as const, difficulty: 12 },
+      {
+        kind: 'if_else' as const, id: 'branch', condition: { kind: 'last_roll' as const, outcome: 'reaction_fail' as const },
+        thenBlocks: [{ kind: 'deal_damage' as const, id: 'full', formula: '10', damageType: 'magic' as const }],
+        elseBlocks: [{ kind: 'deal_damage' as const, id: 'half', formula: '10', damageType: 'magic' as const, halfDamage: true }],
+      },
+    ]
+    let rolls = [2, 3, 8, 9] // A: 5 (fail), B: 17 (success)
+    const individual = await runActionScript({
+      mode: 'live', actor: hero, room: state, sync: { submit: vi.fn(() => 'id') }, targets: [tA, tB],
+      roll: () => rolls.shift() ?? 6,
+      promptGmReaction: async () => 'individual',
+      script: { ...PLAYER_ACTION_PRESETS[0], body: fireballBody },
+    })
+    expect(individual.trace.find(s => s.blockId === 'full')?.text).toContain('哥布林A')
+    expect(individual.trace.find(s => s.blockId === 'full')?.text).not.toContain('哥布林B')
+    expect(individual.trace.find(s => s.blockId === 'half')?.text).toContain('哥布林B')
+
+    rolls = [10, 10] // crit -> group success
+    const grouped = await runActionScript({
+      mode: 'live', actor: hero, room: state, sync: { submit: vi.fn(() => 'id') }, targets: [tA, tB],
+      roll: () => rolls.shift() ?? 10,
+      promptGmReaction: async () => 'group',
+      script: { ...PLAYER_ACTION_PRESETS[0], body: fireballBody },
+    })
+    expect(grouped.trace.find(s => s.blockId === 'full')).toBeUndefined()
+    expect(grouped.trace.find(s => s.blockId === 'half')?.text).toContain('哥布林A、哥布林B')
+
+    const ignored = await runActionScript({
+      mode: 'live', actor: hero, room: state, sync: { submit: vi.fn(() => 'id') }, targets: [tA, tB],
+      promptGmReaction: async () => 'ignore',
+      script: { ...PLAYER_ACTION_PRESETS[0], body: fireballBody },
+    })
+    expect(ignored.trace.find(s => s.blockId === 'full')).toBeUndefined()
+    expect(ignored.trace.find(s => s.blockId === 'half')).toBeUndefined()
+  })
+
+  it('asks leading choice before paying resource and reports confirmed batches if cancelled later (B9)', async () => {
+    const submit = vi.fn(() => 'batch-1')
+    const state = room()
+    const choiceOpts = [
+      { id: 'a', label: 'A', blocks: [{ kind: 'broadcast_log' as const, id: 'o1', text: '选项A' }] },
+      { id: 'b', label: 'B', blocks: [{ kind: 'broadcast_log' as const, id: 'o2', text: '选项B' }] },
+    ]
+    await expect(runActionScript({
+      mode: 'live', actor: hero, room: state, sync: { submit },
+      choose: async () => { throw new Error('ACTION_CANCELLED') },
+      script: {
+        ...PLAYER_ACTION_PRESETS[0],
+        body: [
+          { kind: 'pay_resource', id: 'pay', actor: 'self', resource: 'hope', amount: 1, onInsufficient: 'abort' },
+          { kind: 'prompt_choice', id: 'ch', title: '选择模式', options: choiceOpts },
+        ],
+      },
+    })).rejects.toThrow('ACTION_CANCELLED')
+    expect(submit).not.toHaveBeenCalled()
+
+    await expect(runActionScript({
+      mode: 'live', actor: hero, room: state,
+      sync: { submit, waitForCommit: async () => ({ type: 'room.batched', seq: 2, requestId: 'batch-1', events: [] }) },
+      choose: async () => { throw new Error('ACTION_CANCELLED') },
+      script: {
+        ...PLAYER_ACTION_PRESETS[0],
+        body: [
+          { kind: 'pay_resource', id: 'pay', actor: 'self', resource: 'hope', amount: 1, onInsufficient: 'abort' },
+          { kind: 'broadcast_log', id: 'mid', text: '中间步骤' },
+          { kind: 'prompt_choice', id: 'ch', title: '选择模式', options: choiceOpts },
+        ],
+      },
+    })).rejects.toBeInstanceOf(ActionInterruptedError)
+  })
+
+  it('isolates persistent token_line VFX from rule batch and preserves builtin expiry overrides & skips unbound tokens (B13/B15/B16)', async () => {
+    const state = room()
+    state.automation = normalizeRoomAutomation({ enabled: true, mapEnabled: true, mapVfxEnabled: true, statusAutomationEnabled: true })
+    state.map = {
+      tokens: [
+        { id: 'h', image: 'warrior', name: 'Hero', x: 1, y: 1, labelColor: '#000000', binding: { kind: 'character', characterName: 'Hero' } },
+        { id: 'e', image: 'golem', name: '魔像', x: 2, y: 1, labelColor: '#000000', binding: { kind: 'enemy', enemyId: 'e1', enemyName: '魔像' } },
+        { id: 'u', image: 'golem', name: '未绑定怪', x: 3, y: 1, labelColor: '#000000' },
+      ],
+      strokes: [],
+    }
+    const calls: string[] = []
+    const onNotice = vi.fn()
+    const submit = vi.fn((cmd: { type: string }) => {
+      calls.push(cmd.type)
+      return cmd.type === 'map.vfx.create' ? 'vfx-req' : 'batch-req'
+    })
+    const result = await runActionScript({
+      mode: 'live',
+      actor: { ...hero, tokenId: 'h' },
+      room: state,
+      onNotice,
+      targets: [
+        { ...target, name: '魔像', actor: { kind: 'enemy', instanceId: 'e1', tokenId: 'e' } },
+        { ...target, name: '未绑定怪', actor: { kind: 'enemy', instanceId: 'unbound:u', tokenId: 'u' } },
+      ],
+      sync: {
+        submit,
+        waitForCommit: async id => {
+          if (id === 'vfx-req') throw new Error('地图已达容量上限')
+          return { type: 'room.batched', seq: 2, requestId: id, events: [] }
+        },
+      },
+      script: {
+        ...PLAYER_ACTION_PRESETS[0],
+        body: [
+          { kind: 'apply_status', id: 'st', target: 'targets', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', expiresOn: 'on_next_roll' },
+          { kind: 'play_vfx', id: 'fx', fxId: 'ray', anchor: 'line' },
+        ],
+      },
+    })
+    expect(calls[0]).toBe('room.batch')
+    expect(calls).toContain('map.vfx.create')
+    expect(result.statuses).toHaveLength(1)
+    expect(result.statuses[0]).toMatchObject({ actorKey: 'enemy:e1', expiresOn: 'on_next_roll', clearOn: 'on_roll', remainingCount: 1 })
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('未绑定怪'))
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('持久特效未创建'))
   })
 })

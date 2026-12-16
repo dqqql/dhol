@@ -12,6 +12,7 @@ import {
   type RoomV2Model,
 } from '@dhgc/shared/desktop'
 import StatusEditorDialog from '../desktop/status/StatusEditorDialog'
+import GmReactionRollModal from '../desktop/actions/GmReactionRollModal'
 import CharacterSummaryCard from '../desktop/components/character-panel/CharacterSummaryCard'
 import CombatDamageModal from '../desktop/combat/CombatDamageModal'
 import EnemyHandDock, { computeCardActionBarPos, computePopoverPlacement } from '../desktop/combat/EnemyHandDock'
@@ -136,9 +137,11 @@ describe('StatusEditorDialog & CombatDamageModal', () => {
     const duplicatedInput = container.querySelector('input[placeholder*="奥术护盾"]') as HTMLInputElement
     expect(duplicatedInput.value).toContain('副本')
 
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     act(() => {
       findButton(container, '+ 新建状态').click()
     })
+    confirmSpy.mockRestore()
 
     const nameInput = container.querySelector('input[placeholder*="奥术护盾"]') as HTMLInputElement
     expect(nameInput).toBeTruthy()
@@ -765,5 +768,63 @@ describe('action-runner status automation integration', () => {
     })
 
     expect(result.mapTokens?.find(t => t.id === 'e1')?.x).toBeGreaterThan(4)
+  })
+
+  it('opens and closes the Status Editor Guide with all streamlined sections', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        <StatusEditorDialog
+          statusDefs={[]}
+          statusAutomationEnabled={true}
+          ready={true}
+          onSaveDef={vi.fn()}
+          onDeleteDef={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    const guideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('使用指南'))
+    expect(guideBtn).toBeTruthy()
+    act(() => { guideBtn!.click() })
+    const guideDialog = container.querySelector('.ae-guide-dialog')
+    expect(guideDialog).toBeTruthy()
+    expect(guideDialog?.textContent).toContain('状态编辑器使用指南')
+    expect(guideDialog?.textContent).toContain('主积木')
+    expect(guideDialog?.textContent).toContain('永久修正')
+    expect(guideDialog?.textContent).toContain('触发器')
+    expect(guideDialog?.textContent).toContain('持续状态特效')
+    expect(guideDialog?.textContent).toContain('状态自动化独立开关')
+    act(() => { root.unmount() })
+    container.remove()
+  })
+
+  it('renders GmReactionRollModal with 3 buttons and auto-ignores on 20s timeout (B6)', () => {
+    vi.useFakeTimers()
+    const onChoice = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const prompt = {
+      id: 'gm-rr-1',
+      createdAt: new Date().toISOString(),
+      attackerName: '阿岚',
+      actionName: '火球术',
+      trait: 'agility' as const,
+      difficulty: 14,
+      targetNames: ['哥布林A', '哥布林B'],
+    }
+    act(() => {
+      root.render(<GmReactionRollModal prompt={prompt} ready={true} mapOpen={false} onChoice={onChoice} />)
+    })
+    const buttons = Array.from(container.querySelectorAll('button')).map(b => b.textContent?.trim())
+    expect(buttons).toEqual(['分别掷骰', '一起掷骰', '忽略'])
+    act(() => { vi.advanceTimersByTime(20_500) })
+    expect(onChoice).toHaveBeenCalledWith('ignore')
+    act(() => { root.unmount() })
+    container.remove()
+    vi.useRealTimers()
   })
 })

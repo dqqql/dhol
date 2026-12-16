@@ -27,20 +27,23 @@ export default function DesktopApp() {
   const [entry, setEntry] = useState<'waiting' | 'ready' | 'failed' | null>(null)
   const [covered, setCovered] = useState(false)
   const [code, setCode] = useState<string>()
+  const [retryCode, setRetryCode] = useState<string | null>(null)
   const [error, setError] = useState('')
   const connecting = entry === 'waiting' && !!session
 
-  function fail(message = '') {
+  const fail = useCallback((message = '') => {
+    const failedCode = session?.inviteCode ?? code ?? null
     setSession(null)
+    setRetryCode(failedCode)
     setError(message)
     setEntry('failed')
-  }
+  }, [session?.inviteCode, code])
 
   useEffect(() => {
     if (!connecting) return
     const timeout = window.setTimeout(() => fail('房间同步超时，请重试。'), 30000)
     return () => window.clearTimeout(timeout)
-  }, [connecting])
+  }, [connecting, fail])
 
   const enter = useCallback((normalized: DesktopSession) => {
     localStorage.setItem(SESSION_KEY, JSON.stringify(normalized))
@@ -57,14 +60,18 @@ export default function DesktopApp() {
   }
   return <>
     {(!session || entry) && <div hidden={covered && !!session} inert={!!entry}>
-      <DesktopLanding initialInviteCode={targetRoom ?? ''} connectionError={error}
+      <DesktopLanding initialInviteCode={targetRoom ?? ''} retryInviteCode={retryCode ?? undefined} connectionError={error}
         onStart={invite => {
           setError('')
+          setRetryCode(null)
           setCode(invite)
           setCovered(false)
           setEntry('waiting')
         }}
-        onEnter={next => setSession(normalize(next))}
+        onEnter={next => {
+          setCode(next.inviteCode)
+          setSession(normalize(next))
+        }}
         onFailure={fail} />
     </div>}
     {session && <div hidden={!!entry && !covered} inert={!!entry}>

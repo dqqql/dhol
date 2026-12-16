@@ -109,7 +109,8 @@ export interface RoomPresence { type: 'room.presence'; protocolVersion: 2; membe
 export type VfxAnchor = { kind: 'point'; point: MapPoint } | { kind: 'token'; tokenId: string }
 export interface VfxPlayRequest { type: 'vfx.play'; protocolVersion: 2; playId: string; fxId: VfxId; anchors: { self?: VfxAnchor; start?: VfxAnchor; end?: VfxAnchor }; color?: string; scale?: number; speed?: number }
 export interface VfxPlayMessage extends VfxPlayRequest { createdBy: string }
-export type RoomServerMessage = RoomSnapshot | RoomSynced | RoomPresence | RoomEvent | MutationAck | MutationError | VfxPlayMessage
+export interface VfxErrorMessage { type: 'vfx.error'; playId: string; message: string }
+export type RoomServerMessage = RoomSnapshot | RoomSynced | RoomPresence | RoomEvent | MutationAck | MutationError | VfxPlayMessage | VfxErrorMessage
 
 export function parseVfxPlayRequest(value: unknown): VfxPlayRequest {
   const invalid = (): never => { throw new Error('INVALID_VFX') }

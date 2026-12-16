@@ -105,12 +105,19 @@ function measureVisibleZones(): MeasuredZone[] {
 function getContrastWarning(settings: ThemeSettings, key: CustomKey): string | null {
   const c = (k: CustomKey) => resolveColor(settings, k)
   const p = presets[settings.preset]
+  if (key === 'sidebarText') {
+    const bgRatio = contrastRatio(c('sidebarText'), c('sidebarBg'))
+    const cardRatio = contrastRatio(c('sidebarText'), c('sidebarCard'))
+    const [label, ratio] = cardRatio < bgRatio
+      ? ['卡片文字与底色', cardRatio]
+      : ['面板文字与底色', bgRatio]
+    return ratio < 4.5 ? `${label}对比度偏低 (${ratio.toFixed(1)}:1)` : null
+  }
   const checks: Partial<Record<CustomKey, [string, string, string]>> = {
     topbarBg: ['顶部栏文字与底色', c('topbarText'), c('topbarBg')],
     topbarText: ['顶部栏文字与底色', c('topbarText'), c('topbarBg')],
     sidebarBg: ['面板文字与底色', c('sidebarText'), c('sidebarBg')],
     sidebarCard: ['卡片文字与底色', c('sidebarText'), c('sidebarCard')],
-    sidebarText: ['面板文字与底色', c('sidebarText'), c('sidebarBg')],
     pageBg: ['正文与页面底色', c('text'), c('pageBg')],
     text: ['正文与页面底色', c('text'), c('pageBg')],
     buttonBg: ['主按钮文字与底色', p.card, c('buttonBg')],

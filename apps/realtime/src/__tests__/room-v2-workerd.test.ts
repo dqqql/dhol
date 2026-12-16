@@ -91,9 +91,9 @@ describe('Room V2 workerd integration', () => {
     const player = await socketFor(stub, room, room.players[1])
     try {
       const transient = { type: 'vfx.play', protocolVersion: 2, playId: 'spell-1', fxId: 'fireball', anchors: { end: { kind: 'point', point: [4, 5] } } }
-      const denied = nextMessage(player, 'operation.error')
+      const denied = nextMessage(player, 'vfx.error')
       player.send(JSON.stringify(transient))
-      await expect(denied).resolves.toMatchObject({ code: 'INVALID_COMMAND' })
+      await expect(denied).resolves.toMatchObject({ type: 'vfx.error', playId: 'spell-1', message: '地图特效未开启' })
       const enableAck = nextMessage(gm, 'operation.ack', 'enable-vfx')
       gm.send(JSON.stringify({ type: 'room.updateAutomation', protocolVersion: 2, requestId: 'enable-vfx', patch: { mapVfxEnabled: true } }))
       expect(await enableAck).toMatchObject({ type: 'operation.ack' })
@@ -103,9 +103,9 @@ describe('Room V2 workerd integration', () => {
       await expect(played).resolves.toMatchObject({ ...transient, createdBy: 'player-b' })
       const after = await runInDurableObject(stub, async (_, state) => new RoomV2Storage(state.storage).metaRow()?.seq)
       expect(after).toBe(before)
-      const rateError = nextMessage(player, 'operation.error')
+      const rateError = nextMessage(player, 'vfx.error')
       for (let index = 0; index < 16; index++) player.send(JSON.stringify({ ...transient, playId: `burst-${index}` }))
-      await expect(rateError).resolves.toMatchObject({ code: 'INVALID_COMMAND', message: '特效播放过于频繁' })
+      await expect(rateError).resolves.toMatchObject({ type: 'vfx.error', playId: 'burst-15', message: '特效播放过于频繁' })
       const vfx = { id: 'ground-1', fxId: 'fog', geometry: { kind: 'point', point: [8, 9] }, color: '#ff4400', scale: 1.25 }
       const createAck = nextMessage(player, 'operation.ack', 'ground-create')
       player.send(JSON.stringify({ type: 'map.vfx.create', protocolVersion: 2, requestId: 'ground-create', vfx }))

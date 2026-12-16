@@ -77,4 +77,77 @@ describe('Room V2 backup restore', () => {
     expect(response?.status).toBe(200)
     expect(restored?.state.map.groundVfx?.map(item => item.id)).toEqual(['valid-line', 'valid-point'])
   })
+
+  it('lists orphan statuses for confirmation and skips them when skipInvalid is confirmed', async () => {
+    const backup = {
+      schemaVersion: 2,
+      room: {
+        name: '孤儿状态测试', fear: { value: 0, max: 12 }, xCard: { active: false, updatedAt: null },
+        characters: [], dice: [], clocks: [],
+        statuses: [{ id: 'orphan-1', actorKey: 'pc:已删角色', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' }],
+      },
+      characters: [],
+    }
+    const env = {
+      SESSION_SECRET: 'backup-test-secret',
+      ROOMS_V2: { getByName: () => ({ fetch: async () => Response.json({ room: { roomId: 'r-orphan', inviteCode: 'ABC123' }, player: { id: 'creator', nickname: '甲' } }) }) },
+    } as unknown as RoomV2Env
+
+    const first = await routeRoomV2(new Request('https://room.test/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'CF-Connecting-IP': 'backup-a2-1' }, body: JSON.stringify({ nickname: '甲', backup }),
+    }), env)
+    expect(first?.status).toBe(422)
+    const firstJson = await first?.json() as { code: string; issues: string[] }
+    expect(firstJson.code).toBe('BACKUP_NEEDS_CONFIRMATION')
+    expect(firstJson.issues[0]).toContain('已删角色')
+
+    const second = await routeRoomV2(new Request('https://room.test/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'CF-Connecting-IP': 'backup-a2-2' }, body: JSON.stringify({ nickname: '甲', backup, skipInvalid: true }),
+    }), env)
+    expect(second?.status).toBe(200)
+    const secondJson = await second?.json() as { warnings?: string[] }
+    expect(secondJson.warnings?.length).toBe(1)
+  })
+
+  it('strips legacy intermediate VFX IDs on restore while preserving status and action definitions', async () => {
+    const sheet: CharacterSheetJson = { ...daggerheart, ruleSetId: 'daggerheart' }
+    const resources = resourcesFromSheet(sheet)
+    const summary = summaryFromSheet(sheet, resources, 1, 0)
+    const backup = {
+      schemaVersion: 2,
+      room: {
+        name: '旧特效迁移', fear: { value: 0, max: 12 }, xCard: { active: false, updatedAt: null },
+        characters: [summary], dice: [], clocks: [],
+        statusDefs: [{ id: 'old-st', name: '旧连线状态', polarity: 'debuff', clearOn: 'manual', modifiers: [], triggers: [], vfx: { fxId: 'ray' } }],
+        characterActions: {
+          [sheet.name]: [{
+            schemaVersion: 1, id: 'act-1', name: '旧特效招式', scope: 'character', equipped: true,
+            trigger: { kind: 'on_manual_cast' },
+            body: [
+              { kind: 'play_vfx', id: 'v1', fxId: 'damage', anchor: 'target' },
+              { kind: 'broadcast_log', id: 'l1', text: '保留积木' },
+            ],
+          }],
+        },
+      },
+      characters: [{ name: sheet.name, sheet }],
+    }
+    let restored: { state: { statusDefs: Array<{ id: string; vfx?: unknown }>; characterActions: Record<string, Array<{ body: Array<{ kind: string }> }>> } } | undefined
+    const env = {
+      SESSION_SECRET: 'backup-test-secret',
+      ROOMS_V2: { getByName: () => ({ fetch: async (request: Request) => {
+        restored = await request.json() as typeof restored
+        return Response.json({ room: { roomId: 'r-vfx', inviteCode: 'ABC123' }, player: { id: 'creator', nickname: '甲' } })
+      } }) },
+    } as unknown as RoomV2Env
+
+    const response = await routeRoomV2(new Request('https://room.test/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'CF-Connecting-IP': 'backup-b19' }, body: JSON.stringify({ nickname: '甲', backup }),
+    }), env)
+    expect(response?.status).toBe(200)
+    const json = await response?.json() as { warnings?: string[] }
+    expect(json.warnings?.length).toBe(2)
+    expect(restored?.state.statusDefs[0].vfx).toBeUndefined()
+    expect(restored?.state.characterActions[sheet.name][0].body.map(b => b.kind)).toEqual(['broadcast_log'])
+  })
 })

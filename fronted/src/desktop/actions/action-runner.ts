@@ -9,11 +9,13 @@ import {
   ACTION_RESOURCE_ZH,
   ACTION_STATUS_ZH,
   ACTION_TRAIT_ZH,
+  BUILTIN_STATUS_ID_SET,
   computeEffectiveCharacter,
   effectiveDamageScaleStat,
   effectiveStatusClearOn,
   findStatusDef,
   findTrait,
+  isDualRollSuccess,
   removeStatusStacks,
   resolveActorStatusModifiers,
   statusDefToActorStatus,
@@ -28,6 +30,7 @@ import {
   type ActionBlock,
   type ActionCondition,
   type ActionScript,
+  type CharacterAttribute,
   type DynamicInt,
   type DynamicStatRef,
   type DiceRollResult,
@@ -51,16 +54,35 @@ import { MAX_STATUS_TRIGGER_DEPTH, runStatusTriggers } from '../status/status-tr
 export const MAX_STEPS = 120
 export const MAX_TARGETS = 12
 export interface ActionTarget { name: string; actor?: ActorRef; defense: number; thresholdMajor: number; thresholdSevere: number; statuses?: ActorStatus[] }
-export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; total?: number; outcome?: string }
+export interface DryRunStep { blockId: string; kind: ActionBlock['kind']; text: string; total?: number; outcome?: string; hidden?: boolean }
 const ROOM_LOG_OMITTED_KINDS = new Set<ActionBlock['kind']>(['select_targets', 'if_else'])
-export function formatActionRoomSummary(trace: readonly DryRunStep[]): string {
+export function formatActionRoomSummary(trace: readonly DryRunStep[], options?: { includeHidden?: boolean }): string {
   return (
     trace
-      .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind) && step.kind !== 'prompt_choice')
+      .filter(step => !ROOM_LOG_OMITTED_KINDS.has(step.kind) && step.kind !== 'prompt_choice' && (options?.includeHidden || !step.hidden))
       .map(step => step.text.replace(/（引用[^）]*）/g, ''))
       .filter(Boolean)
       .join(' · ') || '已执行'
   )
+}
+export class ActionInterruptedError extends Error {
+  readonly confirmedBatches: number
+  readonly pendingBatches: number
+  readonly undo: ResourceUndoEntry[]
+  readonly trace: DryRunStep[]
+  constructor(
+    message: string,
+    confirmedBatches: number,
+    pendingBatches: number,
+    undo: ResourceUndoEntry[],
+    trace: DryRunStep[],
+  ) {
+    super(message)
+    this.confirmedBatches = confirmedBatches
+    this.pendingBatches = pendingBatches
+    this.undo = undo
+    this.trace = trace
+  }
 }
 export function resolveDynamicInt(
   expr: DynamicInt,
@@ -116,12 +138,14 @@ export interface ActionRunOptions {
   roll?: (sides: number) => number
   choose?: (title: string, options: Array<{id:string;label:string}>) => Promise<string> | string
   awaitInteraction?: (interactionId: string) => Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>
+  promptGmReaction?: (request: { targets: ActionTarget[]; trait: CharacterAttribute; difficulty: number; actionName: string; attackerName: string }) => Promise<'individual' | 'group' | 'ignore'>
+  onNotice?: (message: string) => void
   onTokenMove?: (tokenId: string, direction: 'knockback' | 'pull') => void
   mapSize?: number
   getImprovised?: () => { advantageCount: number; experienceBonus: number; experienceCount: number }
   triggerDepth?: number
 }
-export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean; mapTokens?: MapToken[] }
+export interface ActionRunResult { trace: DryRunStep[]; undo: ResourceUndoEntry[]; statuses: ActorStatus[]; targets: ActionTarget[]; aborted: boolean; mapTokens?: MapToken[]; sentBatchIds?: string[]; confirmedBatches?: number; pendingBatches?: number }
 const number = (value: string | null | undefined): number => Number(value) || 0
 export function tokenToActionTarget(
   token: MapToken,
@@ -172,6 +196,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     hopeOrFear: 'critical' | 'hope' | 'fear'
     hitTargets?: ActionTarget[]
     missedTargets?: ActionTarget[]
+    reactionSucceededTargets?: ActionTarget[]
+    reactionFailedTargets?: ActionTarget[]
   } = { total: 0, outcome: 'miss', critical: false, hopeOrFear: 'fear' }
   let aborted = false
   let allowMissDamage = false
@@ -181,6 +207,9 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   type Draft = Parameters<NonNullable<ActionRunOptions['sync']>['submit']>[0]
   const pending: Draft[] = []
   const confirmedUndo: ResourceUndoEntry[] = []
+  const sentBatchIds: string[] = []
+  let confirmedBatches = 0
+  let pendingBatches = 0
   const flush = async (from = 0) => {
     if (options.mode !== 'live') return true
     let changed = !options.sync!.waitForCommit
@@ -189,8 +218,12 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
       const chunkFrom = from
       from -= commands.length
       const id = options.sync!.submit({ type: 'room.batch', commands } as Draft)
+      sentBatchIds.push(id)
+      pendingBatches++
       if (options.sync!.waitForCommit) {
         const event = await options.sync!.waitForCommit(id)
+        pendingBatches--
+        confirmedBatches++
         if (event?.type !== 'room.batched') continue
         for (const item of event.events) {
           const index = Number(item.requestId.slice(id.length + 1))
@@ -417,8 +450,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 depth: triggerDepth,
                 roll: options.roll,
               })
-              for (const log of payTriggers.logs) {
-                trace.push({ blockId: `${block.id}_${block.resource}`, kind: 'broadcast_log', text: log })
+              for (const entry of payTriggers.entries) {
+                trace.push({ blockId: `${block.id}_${block.resource}`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
               }
             }
           }
@@ -545,8 +578,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               depth: triggerDepth,
               roll: options.roll,
             })
-            for (const log of rollTriggers.logs) {
-              trace.push({ blockId: `${block.id}_on_roll`, kind: 'broadcast_log', text: log })
+            for (const entry of rollTriggers.entries) {
+              trace.push({ blockId: `${block.id}_on_roll`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
             }
             if (outcome.outcome === 'hit' || outcome.outcome === 'critical') {
               const hitRefs = (outcome.hitTargets ?? targets).map(t => t.actor).filter((ref): ref is ActorRef => Boolean(ref))
@@ -561,8 +594,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 depth: triggerDepth,
                 roll: options.roll,
               })
-              for (const log of hitTriggers.logs) {
-                trace.push({ blockId: `${block.id}_on_hit`, kind: 'broadcast_log', text: log })
+              for (const entry of hitTriggers.entries) {
+                trace.push({ blockId: `${block.id}_on_hit`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
               }
             }
             // Defer on_roll clear until after subsequent deal_damage in the same action (or before a second roll / self apply_status)
@@ -571,35 +604,111 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           break
         }
         case 'request_reaction_roll': {
-          const target = targets[0]
           const difficulty = block.difficulty === 'last_roll_total' ? lastRoll.total : block.difficulty
           const traitZh = termZh(ACTION_TRAIT_ZH, block.trait)
-          if (options.mode === 'dry_run') {
-            const targetChar = target ? room.characters.find(c => c.name === target.name) : undefined
+          const succeededTargets: ActionTarget[] = []
+          const failedTargets: ActionTarget[] = []
+          const ignoredTargets: ActionTarget[] = []
+          const rollReactionFor = async (t: ActionTarget | undefined): Promise<{ total: number; critical: boolean; succeeded: boolean }> => {
+            const targetChar = t ? characterFor(t) : undefined
             const effectiveTarget = targetChar ? computeEffectiveCharacter(targetChar, statuses, statusAutomationEnabled, room.statusDefs) : undefined
             const traitBonus = targetChar ? (effectiveTarget?.attributes[block.trait]?.effective ?? number(targetChar.attributes[block.trait])) : 0
+            if (options.mode === 'live' && options.sync?.waitForEvent) {
+              const reqId = submit({
+                type: 'dice.roll',
+                payload: {
+                  mode: 'dual',
+                  reaction: true,
+                  ...(targetChar ? { source_character_name: targetChar.name } : {}),
+                  modifier_mode: 'normal',
+                  repeat: 1,
+                  modifier: traitBonus,
+                  dice: [],
+                },
+              })
+              if (reqId) {
+                try {
+                  const rolled = await options.sync.waitForEvent(
+                    (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === reqId,
+                    { requestId: reqId, timeoutMs: 10_000 },
+                  )
+                  const first = rolled.roll.results[0]
+                  if (first) return { total: first.total, critical: Boolean(first.critical), succeeded: isDualRollSuccess(first, difficulty) }
+                } catch { /* fall back to local dice on timeout */ }
+              }
+            }
             const a = roll(12), b = roll(12)
             const total = a + b + traitBonus
-            const succeeded = a === b || total >= difficulty
-            lastRoll = { ...lastRoll, total, outcome: succeeded ? 'reaction_success' : 'reaction_fail' }
-            step.total = total
-            step.outcome = lastRoll.outcome
-            step.text = `模拟${target ? `目标「${target.name}」` : '目标'}进行${traitZh}反应掷骰 ${total}（难度 ${difficulty}），${termZh(ACTION_OUTCOME_ZH, lastRoll.outcome)}`
+            const critical = a === b
+            return { total, critical, succeeded: isDualRollSuccess({ total, critical }, difficulty) }
+          }
+          if (options.mode === 'dry_run') {
+            const pool = targets.length > 0 ? targets : [undefined]
+            let lastTotal = 0
+            const summaries: string[] = []
+            for (const t of pool) {
+              const res = await rollReactionFor(t)
+              lastTotal = res.total
+              if (t) (res.succeeded ? succeededTargets : failedTargets).push(t)
+              summaries.push(`${t ? t.name : '目标'} ${res.total}(${res.succeeded ? '成功' : '失败'})`)
+            }
+            const outcome = failedTargets.length > 0 ? 'reaction_fail' : succeededTargets.length > 0 ? 'reaction_success' : (lastTotal >= difficulty ? 'reaction_success' : 'reaction_fail')
+            lastRoll = { ...lastRoll, total: lastTotal, outcome, reactionSucceededTargets: succeededTargets, reactionFailedTargets: failedTargets }
+            step.total = lastTotal
+            step.outcome = outcome
+            step.text = `模拟${traitZh}反应掷骰（难度 ${difficulty}）：${summaries.join('、')}，${termZh(ACTION_OUTCOME_ZH, outcome)}`
             break
           }
-          const playerId = target ? room.characterBindings?.[target.name] : undefined
-          if (target && playerId) {
-            const id = crypto.randomUUID()
-            await flush()
-            submit({type:'action.sendInteraction',interaction:{id,kind:'reaction_roll',targetPlayerId:playerId,targetCharacterName:target.name,trait:block.trait,difficulty,actionName:script.name,attackerName:actorName,runId:script.id}})
-            if (options.awaitInteraction) {
-              const response = await options.awaitInteraction(id)
-              lastRoll = { ...lastRoll, outcome: response.outcome === 'success' ? 'reaction_success' : 'reaction_fail', total: response.rollTotal ?? 0 }
+          await flush()
+          const boundTargets = targets.filter(t => Boolean(characterFor(t) && room.characterBindings?.[t.name]))
+          const gmTargets = targets.filter(t => !boundTargets.includes(t))
+          let lastTotal = 0
+          if (boundTargets.length > 0) {
+            const results = await Promise.all(boundTargets.map(async t => {
+              const playerId = room.characterBindings![t.name]
+              const id = crypto.randomUUID()
+              submit({ type: 'action.sendInteraction', interaction: { id, kind: 'reaction_roll', targetPlayerId: playerId, targetCharacterName: t.name, trait: block.trait, difficulty, actionName: script.name, attackerName: actorName, runId: script.id } })
+              if (!options.awaitInteraction) return { target: t, outcome: 'ignore' as const, rollTotal: 0 }
+              const res = await options.awaitInteraction(id)
+              return { target: t, outcome: res.outcome, rollTotal: res.rollTotal ?? 0 }
+            }))
+            for (const item of results) {
+              if (item.rollTotal) lastTotal = item.rollTotal
+              if (item.outcome === 'success') succeededTargets.push(item.target)
+              else if (item.outcome === 'fail') failedTargets.push(item.target)
+              else ignoredTargets.push(item.target)
             }
-            step.text = `请求「${target.name}」进行${traitZh}反应掷骰（难度 ${difficulty}）`
-          } else {
-            step.text = `请主持人为${target ? `「${target.name}」` : '目标'}进行${traitZh}反应掷骰（难度 ${difficulty}）`
           }
+          if (gmTargets.length > 0) {
+            if (options.promptGmReaction) {
+              const gmMode = await options.promptGmReaction({ targets: gmTargets, trait: block.trait, difficulty, actionName: script.name, attackerName: actorName })
+              if (gmMode === 'individual') {
+                for (const t of gmTargets) {
+                  const res = await rollReactionFor(t)
+                  lastTotal = res.total
+                  ;(res.succeeded ? succeededTargets : failedTargets).push(t)
+                }
+              } else if (gmMode === 'group') {
+                const res = await rollReactionFor(gmTargets[0])
+                lastTotal = res.total
+                if (res.succeeded) succeededTargets.push(...gmTargets)
+                else failedTargets.push(...gmTargets)
+              } else {
+                ignoredTargets.push(...gmTargets)
+              }
+            } else {
+              ignoredTargets.push(...gmTargets)
+            }
+          }
+          const outcome = failedTargets.length > 0 ? 'reaction_fail' : 'reaction_success'
+          lastRoll = { ...lastRoll, total: lastTotal, outcome, reactionSucceededTargets: succeededTargets, reactionFailedTargets: failedTargets }
+          step.total = lastTotal
+          step.outcome = outcome
+          const parts: string[] = []
+          if (succeededTargets.length) parts.push(`成功：${succeededTargets.map(t => t.name).join('、')}`)
+          if (failedTargets.length) parts.push(`失败：${failedTargets.map(t => t.name).join('、')}`)
+          if (ignoredTargets.length) parts.push(`已忽略：${ignoredTargets.map(t => t.name).join('、')}`)
+          step.text = `${traitZh}反应掷骰（难度 ${difficulty}）${parts.length ? ` · ${parts.join('；')}` : ''}`
           break
         }
         case 'deal_damage': {
@@ -694,8 +803,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 depth: triggerDepth,
                 roll: options.roll,
               })
-              for (const log of dmgTriggers.logs) {
-                trace.push({ blockId: `${block.id}_on_damage_taken`, kind: 'broadcast_log', text: log })
+              for (const entry of dmgTriggers.entries) {
+                trace.push({ blockId: `${block.id}_on_damage_taken`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
               }
             }
             targetDamages.push({ name: target.name, total, hpNote: enemyHpNote })
@@ -763,8 +872,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                   depth: triggerDepth,
                   roll: options.roll,
                 })
-                for (const log of resTriggers.logs) {
-                  trace.push({ blockId: `${block.id}_${triggeredWhen}`, kind: 'broadcast_log', text: log })
+                for (const entry of resTriggers.entries) {
+                  trace.push({ blockId: `${block.id}_${triggeredWhen}`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
                 }
               }
             } else if (resource === 'hope') {
@@ -793,11 +902,23 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const stacks = resolveDynamicInt(block.stacks ?? 1, actor, 1, 99, getEffectiveActor())
           const matchedDef = findStatusDef(block.statusId, room.statusDefs)
           const sourceTokenId = findSourceToken()?.id
+          const isHidden = block.visibility === 'gm_only'
+          if (isHidden) step.hidden = true
+          const unboundNames: string[] = []
           for (const target of block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets) {
+            if (target.actor?.kind === 'enemy' && target.actor.instanceId.startsWith('unbound:')) {
+              unboundNames.push(target.name)
+              continue
+            }
             const targetKey = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
             if (targetKey === actorKey) flushPendingOnRollTick()
             const status: ActorStatus = matchedDef
-              ? statusDefToActorStatus(matchedDef, targetKey, { stacks: stacks.value, visibility: block.visibility ?? 'public', sourceTokenId })
+              ? statusDefToActorStatus(matchedDef, targetKey, {
+                  stacks: stacks.value,
+                  visibility: block.visibility ?? 'public',
+                  sourceTokenId,
+                  ...(BUILTIN_STATUS_ID_SET.has(matchedDef.id) ? { expiresOn: block.expiresOn } : {}),
+                })
               : {
                   id: crypto.randomUUID(),
                   actorKey: targetKey,
@@ -826,25 +947,64 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 depth: triggerDepth,
                 roll: options.roll,
               })
-              for (const log of appliedTriggers.logs) {
-                trace.push({ blockId: `${block.id}_on_applied`, kind: 'broadcast_log', text: log })
+              for (const entry of appliedTriggers.entries) {
+                trace.push({ blockId: `${block.id}_on_applied`, kind: 'broadcast_log', text: entry.text, ...(isHidden || entry.hidden ? { hidden: true } : {}) })
               }
             }
           }
-          step.text = `施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}`
+          if (unboundNames.length > 0) {
+            options.onNotice?.(`棋子「${unboundNames.join('、')}」未绑定角色或敌人，请先绑定后再施加状态`)
+          }
+          const unboundNote = unboundNames.length > 0 ? `（跳过未绑定棋子：${unboundNames.join('、')}，请先绑定）` : ''
+          step.text = `施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}${unboundNote}`
           break
         }
         case 'remove_status': {
+          const unboundNames: string[] = []
           for (const target of block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets) {
+            if (target.actor?.kind === 'enemy' && target.actor.instanceId.startsWith('unbound:')) {
+              unboundNames.push(target.name)
+              continue
+            }
             const actorKey = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
             const command = { type: 'status.remove', actorKey, statusId: block.statusId, clearPolarity: block.clearPolarity, stacks: block.stacks } as const
             submit(command)
             statuses = removeStatusStacks(statuses, command)
           }
+          if (unboundNames.length > 0) {
+            options.onNotice?.(`棋子「${unboundNames.join('、')}」未绑定角色或敌人，已跳过状态移除`)
+          }
           const what = block.statusId ? termZh(ACTION_STATUS_ZH, block.statusId) : block.clearPolarity ? `全部${termZh(ACTION_POLARITY_ZH, block.clearPolarity)}` : ''
-          step.text=`移除${what}状态`; break
+          step.text=`移除${what}状态${unboundNames.length > 0 ? `（跳过未绑定棋子：${unboundNames.join('、')}）` : ''}`; break
         }
         case 'if_else': {
+          if (
+            block.condition.kind === 'last_roll' &&
+            (block.condition.outcome === 'reaction_fail' || block.condition.outcome === 'reaction_success') &&
+            lastRoll.reactionSucceededTargets !== undefined &&
+            lastRoll.reactionFailedTargets !== undefined
+          ) {
+            const thenTargets = block.condition.outcome === 'reaction_fail' ? lastRoll.reactionFailedTargets : lastRoll.reactionSucceededTargets
+            const elseTargets = block.condition.outcome === 'reaction_fail' ? lastRoll.reactionSucceededTargets : lastRoll.reactionFailedTargets
+            step.text = `条件判断：反应分组（满足 ${thenTargets.length}，其余 ${elseTargets.length}）`
+            const prevTargets = targets
+            const previousMissDamage = allowMissDamage
+            allowMissDamage = true
+            try {
+              if (thenTargets.length > 0) {
+                targets = thenTargets
+                await execute(block.thenBlocks)
+              }
+              if (elseTargets.length > 0 && block.elseBlocks?.length) {
+                targets = elseTargets
+                await execute(block.elseBlocks)
+              }
+            } finally {
+              allowMissDamage = previousMissDamage
+              targets = prevTargets
+            }
+            break
+          }
           const passed = condition(block.condition)
           const prevTargets = targets
           const scopedTargets =
@@ -870,7 +1030,31 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           }
           break
         }
-        case 'prompt_choice': { await flush(); const choices=block.options.map(({id,label})=>({id,label})); if(block.skippable) choices.push({id:'__skip__',label:block.skipLabel??'跳过'}); const chosen=await options.choose?.(block.title,choices) ?? choices[0].id; if(block.skippable && chosen==='__skip__') { step.text=`跳过：${block.title}`; break } const option=block.options.find(item=>item.id===chosen); if(!option) throw new Error('INVALID_CHOICE'); step.text=`选择：${option.label}`; await execute(option.blocks); break }
+        case 'prompt_choice': {
+          await flush()
+          const choices = block.options.map(({ id, label }) => ({ id, label }))
+          if (block.skippable) choices.push({ id: '__skip__', label: block.skipLabel ?? '跳过' })
+          const preChosen = preselectedChoices.get(block.id)
+          let chosen: string
+          if (preChosen !== undefined) {
+            chosen = preChosen
+          } else {
+            try {
+              chosen = await options.choose?.(block.title, choices) ?? choices[0].id
+            } catch (cause) {
+              if (cause instanceof Error && cause.message === 'ACTION_CANCELLED' && sentBatchIds.length > 0) {
+                throw new ActionInterruptedError('ACTION_CANCELLED', confirmedBatches, pendingBatches, options.mode === 'live' && options.sync?.waitForCommit ? confirmedUndo : undo, trace)
+              }
+              throw cause
+            }
+          }
+          if (block.skippable && chosen === '__skip__') { step.text = `跳过：${block.title}`; break }
+          const option = block.options.find(item => item.id === chosen)
+          if (!option) throw new Error('INVALID_CHOICE')
+          step.text = `选择：${option.label}`
+          await execute(option.blocks)
+          break
+        }
         case 'move_token': {
           const source = findSourceToken()
           if (!source || !room.map) { step.text='未找到来源棋子'; break }
@@ -1005,23 +1189,35 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           if (options.mode === 'live' && room.automation?.mapVfxEnabled) {
             if (isTokenLineVfxId(block.fxId)) {
               if (sourceAnchor?.kind === 'token') {
+                await flush()
                 let created = 0
+                let failed = 0
                 for (const end of selected) {
                   if (end.kind !== 'token' || end.tokenId === sourceAnchor.tokenId) continue
-                  submit({
-                    type: 'map.vfx.create',
-                    vfx: {
-                      id: crypto.randomUUID(),
-                      fxId: block.fxId,
-                      geometry: { kind: 'token_line', fromTokenId: sourceAnchor.tokenId, toTokenId: end.tokenId },
-                      ...(block.color !== undefined ? { color: block.color } : {}),
-                      ...(block.scale !== undefined ? { scale: block.scale } : {}),
-                      ...(block.speed !== undefined ? { speed: block.speed } : {}),
-                    },
-                  })
-                  created++
+                  try {
+                    const vfxReqId = options.sync!.submit({
+                      type: 'map.vfx.create',
+                      vfx: {
+                        id: crypto.randomUUID(),
+                        fxId: block.fxId,
+                        geometry: { kind: 'token_line', fromTokenId: sourceAnchor.tokenId, toTokenId: end.tokenId },
+                        ...(block.color !== undefined ? { color: block.color } : {}),
+                        ...(block.scale !== undefined ? { scale: block.scale } : {}),
+                        ...(block.speed !== undefined ? { speed: block.speed } : {}),
+                      },
+                    })
+                    if (options.sync!.waitForCommit) await options.sync!.waitForCommit(vfxReqId)
+                    created++
+                  } catch {
+                    failed++
+                  }
                 }
-                if (created === 0) step.text = '未找到可连线的不同目标棋子'
+                if (failed > 0) {
+                  options.onNotice?.('部分持久特效未创建（可能已达地图特效上限或棋子已移除）')
+                  step.text = created > 0 ? `${step.text}（${failed} 条未创建）` : '持久特效未创建（已跳过）'
+                } else if (created === 0) {
+                  step.text = '未找到可连线的不同目标棋子'
+                }
               }
             } else if (options.sync?.playVfx) {
               await flush()
@@ -1038,6 +1234,14 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
       }
     }
   }
+  const preselectedChoices = new Map<string, string>()
+  if (options.mode === 'live' && options.choose && script.body.length >= 2 && script.body[0].kind === 'pay_resource' && script.body[1].kind === 'prompt_choice') {
+    const choiceBlock = script.body[1]
+    const choices = choiceBlock.options.map(({ id, label }) => ({ id, label }))
+    if (choiceBlock.skippable) choices.push({ id: '__skip__', label: choiceBlock.skipLabel ?? '跳过' })
+    const chosen = await options.choose(choiceBlock.title, choices)
+    preselectedChoices.set(choiceBlock.id, chosen)
+  }
   await execute(script.body)
   flushPendingOnRollTick()
   await flush()
@@ -1048,5 +1252,5 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
     }
     undo.splice(0, undo.length, ...confirmedUndo)
   }
-  return {trace,undo,statuses,targets,aborted,mapTokens:room.map?.tokens}
+  return {trace,undo,statuses,targets,aborted,mapTokens:room.map?.tokens,sentBatchIds,confirmedBatches,pendingBatches}
 }
