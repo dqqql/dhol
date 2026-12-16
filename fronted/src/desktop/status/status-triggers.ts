@@ -4,9 +4,12 @@ import {
   type ActorKey,
   type ActorRef,
   type ActorStatus,
+  type RoomEvent,
   type RoomV2Model,
   type StatusTriggerWhen,
 } from '@dhgc/shared/desktop'
+import { applyRoomEvent } from '../state/room-store'
+import { tokenActorKey } from '../map/map-geometry'
 import { formatActionRoomSummary, runActionScript, tokenToActionTarget, type ActionRunOptions, type ActionTarget } from '../actions/action-runner'
 
 export const MAX_STATUS_TRIGGER_DEPTH = 3
@@ -26,7 +29,7 @@ function actorRefFromKey(actorKey: ActorKey, room: RoomV2Model): ActorRef {
   const instanceId = actorKey.slice(6)
   const token = room.map?.tokens.find(t =>
     (t.binding?.kind === 'enemy' && t.binding.enemyId === instanceId) ||
-    t.id === instanceId,
+    (!t.binding && t.id === instanceId),
   )
   return {
     kind: 'enemy',
@@ -68,6 +71,7 @@ export async function runStatusTriggers(options: {
   mode?: 'live' | 'dry_run'
   statusesOverride?: readonly ActorStatus[]
   targetRefs?: readonly ActorRef[]
+  draft?: RoomV2Model
   depth?: number
   roll?: (sides: number) => number
 }): Promise<StatusTriggerExecutionResult> {
@@ -76,6 +80,7 @@ export async function runStatusTriggers(options: {
     return { executedCount: 0, logs: [] }
   }
   const mode = options.mode ?? 'live'
+  const draft = options.draft ?? structuredClone(options.room)
   const activeStatuses = options.statusesOverride ?? options.room.statuses ?? []
   const keySet = options.actorKeys ? new Set(options.actorKeys) : null
   const matchingStatuses = activeStatuses.filter(status => !keySet || keySet.has(status.actorKey))
@@ -98,15 +103,16 @@ export async function runStatusTriggers(options: {
         mode,
         script: {
           schemaVersion: 1,
-          id: `status_trigger_${def.id}_${trigger.id}`,
-          name: `${def.name}·${STATUS_TRIGGER_WHEN_ZH[options.when]}`,
+          id: 'status_trigger',
+          name: def.name.slice(0, 48),
           scope: 'any',
           equipped: false,
           trigger: { kind: 'on_manual_cast' },
           body: trigger.blocks,
         },
         actor: actorRef,
-        room: options.room,
+        room: draft,
+        draft,
         sync: options.sync,
         targets,
         roll: options.roll,
@@ -127,4 +133,48 @@ export async function runStatusTriggers(options: {
   }
 
   return { executedCount, logs }
+}
+
+
+// The server nominates a single connection. Resolve expiry against the state immediately
+// before this committed event, while applying resource effects to the post-event draft.
+export async function runCommittedTriggers(previous: RoomV2Model, event: RoomEvent, sync: ActionRunOptions['sync']) {
+  if (!event.statusExecutor || !previous.automation?.statusAutomationEnabled) return
+  const draft = structuredClone(applyRoomEvent(previous, event))
+  const hiddenOnly = event.statusExecutor === 'hidden'
+  let before = previous
+  for (const item of event.type === 'room.batched' ? event.events : [event]) {
+    const after = applyRoomEvent(before, item)
+    const statuses = (before.statuses ?? []).filter(status => !hiddenOnly || status.visibility === 'gm_only')
+    const run = async (when: StatusTriggerWhen, key?: ActorKey, active = statuses) => {
+      await runStatusTriggers({ when, actorKeys: key ? [key] : undefined, statusesOverride: active, room: draft, draft, sync })
+    }
+    if (item.type === 'room.sceneChanged') {
+      await run(item.sceneActive ? 'scene_start' : 'scene_end')
+    } else if (item.type === 'map.spotlightChanged' || item.type === 'map.token.deleted' && before.spotlightTokenId === item.id) {
+      const prev = before.map?.tokens.find(token => token.id === before.spotlightTokenId)
+      const next = after.map?.tokens.find(token => token.id === after.spotlightTokenId)
+      const prevKey = prev && tokenActorKey(prev)
+      const nextKey = next && tokenActorKey(next)
+      if (prevKey) await run('spotlight_end', prevKey)
+      if (nextKey) await run('spotlight_start', nextKey)
+    } else if (item.type === 'status.changed') {
+      const applied = item.statuses.filter(status => (!hiddenOnly || status.visibility === 'gm_only') &&
+        !before.statuses?.some(old => old.id === status.id && old.createdAt === status.createdAt))
+      if (applied.length) await run('on_applied', undefined, applied)
+    } else if (item.type === 'dice.rolled' && item.statusActor) {
+      await run('on_roll', item.statusActor)
+    } else if (item.type === 'character.resourcesChanged' || item.type === 'combat.damageResolved') {
+      const name = item.type === 'character.resourcesChanged' ? item.name : item.characterName
+      const old = before.characters.find(c => c.name === name && c.generation === item.generation)?.resources
+      if (old && item.resources) {
+        if (item.resources.hp.some((mark, i) => mark && !old.hp[i])) await run('on_damage_taken', `pc:${name}`)
+        if (item.resources.armor.some((mark, i) => mark && !old.armor[i])) await run('on_armor_marked', `pc:${name}`)
+      }
+    } else if (item.type === 'map.token.changed' && item.token.binding?.kind === 'enemy') {
+      const old = before.map?.tokens.find(token => token.id === item.token.id)?.enemyStatus
+      if (old && (item.token.enemyStatus?.hpMarked ?? 0) > old.hpMarked) await run('on_damage_taken', `enemy:${item.token.binding.enemyId}`)
+    }
+    before = after
+  }
 }

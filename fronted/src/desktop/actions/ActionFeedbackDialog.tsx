@@ -34,7 +34,7 @@ export default function ActionFeedbackDialog({ onClose, authorName, roomCode }: 
     try {
       const response = await fetch(`${apiBase()}/api/v2/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, roomCode }) })
       if (!response.ok) throw new Error(response.status === 429 ? '提交过于频繁，请十分钟后再试' : '提交失败，请检查内容后重试')
-      setForm(previous => ({ ...previous, title: '', content: '' }))
+      setForm(previous => previous === form ? { ...previous, title: '', content: '' } : previous)
       setFormOpen(false)
       setNotice('反馈提交成功，感谢你的建议')
     } catch (error) { setNotice(error instanceof Error ? error.message : '提交失败') }

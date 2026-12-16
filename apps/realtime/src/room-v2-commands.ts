@@ -1,4 +1,4 @@
-import { effectiveStatusClearOn, fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
+import { removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { roomActionText } from './room-v2-log'
@@ -70,7 +70,7 @@ export class RoomV2Commands {
   private tail: Promise<unknown> = Promise.resolve()
   private readonly now: () => number
   private readonly hash: (value: unknown) => Promise<string>
-  constructor(private readonly db: CommandStorage & Partial<MapStorage>, private readonly publish: (event: RoomEvent) => void, private readonly options: RoomV2CommandOptions = {}) {
+  constructor(private readonly db: CommandStorage & Partial<MapStorage>, private readonly publish: (event: RoomEvent, actorId?: string) => void, private readonly options: RoomV2CommandOptions = {}) {
     this.now = options.now ?? (() => performance.now())
     this.hash = options.hash ?? payloadHash
   }
@@ -163,7 +163,7 @@ export class RoomV2Commands {
       if (error instanceof CommandFailure) throw error
       throw new CommandFailure('PERSISTENCE_FAILED', '保存失败，请重试')
     }
-    if (change.event) this.publish(change.event)
+    if (change.event) this.publish(change.event, actor)
     timing?.broadcastCompleted()
     return result
   }
@@ -191,15 +191,18 @@ export class RoomV2Commands {
         return change({ type: 'map.token.changed', token }, () => save('token', token))
       }
       case 'map.token.delete': {
-        if (!map.mapToken(command.id)) return unchanged
-        return change({ type: 'map.token.deleted', id: command.id }, () => {
+        const token = map.mapToken(command.id)
+        if (!token) return unchanged
+        const event: Extract<RoomEvent, { type: 'map.token.deleted' }> = { type: 'map.token.deleted', id: command.id, seq, requestId: command.requestId }
+        return { event, write: () => {
           map.deleteMapItem('token', command.id)
           map.deleteTokenLineVfxForToken?.(command.id)
-          if ((context?.metaRow.spotlight_token_id ?? this.db.metaRow()?.spotlight_token_id) === command.id) {
+          if (context?.metaRow.spotlight_token_id === command.id) {
             this.db.setSpotlightTokenId?.(null)
-            if (context) context.metaRow.spotlight_token_id = null
+            context.metaRow.spotlight_token_id = null
+            if (context.automation.statusAutomationEnabled) event.statuses = this.db.tickStatuses?.('spotlight_end', tokenActorKey(token))
           }
-        })
+        } }
       }
       case 'map.stroke.add':
         if (map.mapHasStroke(command.stroke.id)) throw new CommandFailure('INVALID_COMMAND', '笔迹 ID 已存在')
@@ -210,7 +213,13 @@ export class RoomV2Commands {
         if (map.mapHasVfx(command.vfx.id)) throw new CommandFailure('INVALID_COMMAND', '特效 ID 已存在')
         const vfx = { ...command.vfx, createdBy: actor }
         if (utf8Bytes(JSON.stringify(vfx)) > MAP_VFX_ITEM_BYTES) throw new CommandFailure('INVALID_COMMAND', '特效数据超过大小限制')
-        return change({ type: 'map.vfx.created', vfx }, () => save('vfx', vfx))
+        return change({ type: 'map.vfx.created', vfx }, () => {
+          const line = vfx.geometry
+          if (line.kind === 'token_line' && (!map.mapToken(line.fromTokenId) || !map.mapToken(line.toTokenId))) {
+            throw new CommandFailure('INVALID_COMMAND', 'Token 不存在')
+          }
+          save('vfx', vfx)
+        })
       }
       case 'map.vfx.delete':
         return map.mapHasVfx(command.id) ? change({ type: 'map.vfx.deleted', id: command.id }, () => map.deleteMapItem('vfx', command.id)) : unchanged
@@ -275,41 +284,11 @@ export class RoomV2Commands {
       const matches = (item: typeof previous[number]) => item.actorKey === command.actorKey && (command.id === undefined || item.id === command.id) && (command.statusId === undefined || item.statusId === command.statusId) && (command.clearPolarity === undefined || item.polarity === command.clearPolarity)
       if (!this.canEditStatus(actor, context, command.actorKey)) throw new CommandFailure('INVALID_COMMAND', '无权移除状态')
       if (actor !== gmId && previous.some(item => matches(item) && item.visibility === 'gm_only')) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可移除隐藏状态')
-      const next = previous.flatMap(item => !matches(item) ? [item] : command.stacks && item.stacks > command.stacks ? [{...item,stacks:item.stacks-command.stacks}] : [])
+      const next = removeStatusStacks(previous, command)
       return { event: {type:'status.changed',requestId,seq,statuses:next}, write: () => { for (const item of previous.filter(matches)) { const remaining = next.find(nextItem => nextItem.id === item.id); if (remaining) this.db.saveStatus?.(remaining); else this.db.deleteStatus?.(item.id) } } }
     }
-    if (command.type === 'status.tickClear') {
-      if (!automation.statusAutomationEnabled) return { event: null, write: () => undefined }
-      if (!this.canEditStatus(actor, context, command.actorKey)) throw new CommandFailure('INVALID_COMMAND', '无权更新状态计数')
-      const previous = this.db.statuses?.() ?? []
-      let changed = false
-      const toSave: ActorStatus[] = []
-      const toDelete: string[] = []
-      const next: ActorStatus[] = []
-      for (const status of previous) {
-        if (status.actorKey !== command.actorKey || effectiveStatusClearOn(status) !== command.clearOn) {
-          next.push(status)
-          continue
-        }
-        changed = true
-        const remaining = (status.remainingCount ?? 1) - 1
-        if (remaining > 0) {
-          const updated: ActorStatus = { ...status, remainingCount: remaining }
-          toSave.push(updated)
-          next.push(updated)
-        } else {
-          toDelete.push(status.id)
-        }
-      }
-      if (!changed) return { event: null, write: () => undefined }
-      return {
-        event: { type: 'status.changed', requestId, seq, statuses: next },
-        write: () => {
-          for (const updated of toSave) this.db.saveStatus?.(updated)
-          for (const id of toDelete) this.db.deleteStatus?.(id)
-        },
-      }
-    }
+    // Legacy clients still send this after rolling. Only the originating event advances counters.
+    if (command.type === 'status.tickClear') return { event: null, write: () => undefined }
     if (command.type === 'statusDef.save') {
       const previous = this.db.statusDefs?.() ?? []
       const exists = previous.some(item => item.id === command.def.id)
@@ -428,7 +407,7 @@ export class RoomV2Commands {
         resources[command.resource] = track.map((mark, index) => index === command.index ? command.marked : mark)
       }
       const event: Extract<RoomEvent,{type:'character.resourcesChanged'}> = { type: 'character.resourcesChanged', requestId, seq, name: command.name, generation: command.generation, resources }
-      return { event, write: () => { this.db.saveResources(command.name, resources); if (command.type === 'character.setMark' && command.resource === 'hp' && !command.marked) event.statuses = this.db.expireStatuses?.(`pc:${command.name}`,'on_hp_cleared') } }
+      return { event, write: () => { this.db.saveResources(command.name, resources); if (automation.statusAutomationEnabled && command.type === 'character.setMark' && command.resource === 'hp' && !command.marked) event.statuses = this.db.expireStatuses?.(`pc:${command.name}`,'on_hp_cleared') } }
     }
     if (command.type === 'room.setGm') {
       const online = this.options.onlineMembers?.()
@@ -439,7 +418,7 @@ export class RoomV2Commands {
       if (command.targetPlayerId === gmId) return { event: null, write: () => undefined }
       if (!this.db.updateMeta) throw new CommandFailure('PERSISTENCE_FAILED', 'GM 设置无法保存')
       const nextMeta = { ...roomMeta, gmId: command.targetPlayerId, gmNickname: online?.get(command.targetPlayerId) ?? (command.targetPlayerId === actor ? nickname : roomMeta.gmNickname) }
-      return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId }, write: () => {
+      return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId, statuses: this.db.statuses?.() ?? [] }, write: () => {
         this.db.updateMeta!(nextMeta)
         context.roomMeta = nextMeta
         context.gmId = command.targetPlayerId
@@ -563,6 +542,16 @@ export class RoomV2Commands {
       }
       if (effects.length) roll.automation_effects = effects
     }
-    return { event, write: () => { this.db.saveDice(seq, roll); saveHope?.() } }
+    const roller = roll.mode === 'dual' && !roll.reaction && roll.source_character_name
+      ? `pc:${roll.source_character_name}` as const
+      : roll.mode === 'standard' && command.enemyId && actor === gmId ? `enemy:${command.enemyId}` as const : null
+    return { event, write: () => {
+      this.db.saveDice(seq, roll)
+      saveHope?.()
+      if (automation.statusAutomationEnabled && roller && this.canEditStatus(actor, context, roller)) {
+        event.statusActor = roller
+        event.statuses = this.db.tickStatuses?.('on_roll', roller)
+      }
+    } }
   }
 }

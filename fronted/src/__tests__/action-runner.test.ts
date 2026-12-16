@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
+import { statusDefToActorStatus, validateRoomStatusDef, normalizeRoomAutomation, type CharacterSummary, type RoomV2Model } from '@dhgc/shared/desktop'
 import { LEGACY_TEST_PRESETS as PLAYER_ACTION_PRESETS } from './legacy-action-presets'
 import { actionCostBadge } from '../desktop/actions/action-editor-helpers'
 import { formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
+import { runCommittedTriggers, runStatusTriggers } from '../desktop/status/status-triggers'
 import { applyRoomEvent } from '../desktop/state/room-store'
 
 const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
@@ -802,6 +803,138 @@ describe('action runner', () => {
         start: { kind: 'token', tokenId: 'tok-hero' },
         end: { kind: 'token', tokenId: 'tok-enemy-1' },
       },
+    }])
+  })
+})
+
+describe('confirmed action and status effects', () => {
+  const hero = { kind: 'character' as const, name: 'Hero', generation: 1 }
+  const stress = { kind: 'modify_resource' as const, id: 'mark', target: 'self' as const, resource: 'stress' as const, mode: 'mark' as const, amount: 1 }
+  const def = validateRoomStatusDef({
+    id: 's'.repeat(64), name: '压力', polarity: 'neutral', clearOn: 'manual', modifiers: [],
+    triggers: [{ id: 't'.repeat(128), when: 'on_damage_taken', blocks: [stress] }],
+  })
+  const setup = () => ({
+    ...room(), automation: normalizeRoomAutomation({ statusAutomationEnabled: true }), statusDefs: [def],
+    statuses: [statusDefToActorStatus(def, 'pc:Hero', { id: 'one' }), statusDefToActorStatus(def, 'pc:Hero', { id: 'two', visibility: 'gm_only' })],
+  })
+  const run = (body: Parameters<typeof runActionScript>[0]['script']['body'], state = room()) =>
+    runActionScript({ room: state, actor: hero, mode: 'dry_run', script: { ...PLAYER_ACTION_PRESETS[0], body } })
+
+  it('shares one draft for sibling triggers, including maximum legal identifiers', async () => {
+    const state = setup()
+    const submit = vi.fn(() => 'sent')
+    await runStatusTriggers({ room: state, sync: { submit }, when: 'on_damage_taken' })
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ commands: [expect.objectContaining({ index: 0 })] }))
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ commands: [expect.objectContaining({ index: 1 })] }))
+    expect(state.characters[0].resources.stress).toEqual([false, false])
+  })
+
+  it('delegates only hidden effects for a player batch, and skips empty batches', async () => {
+    const state = setup()
+    const submit = vi.fn(() => 'sent')
+    const batch = { type: 'room.batched' as const, seq: 2, requestId: 'b', statusExecutor: 'hidden' as const }
+    await runCommittedTriggers(state, { ...batch, events: [] }, { submit })
+    expect(submit).not.toHaveBeenCalled()
+    await runCommittedTriggers(state, { ...batch, events: [{
+      type: 'character.resourcesChanged', name: 'Hero', generation: 1, seq: 2, requestId: 'b-0',
+      resources: { ...character.resources, hp: [true, false, false] },
+    }] }, { submit })
+    expect(submit).toHaveBeenCalledTimes(2) // one mutation and its log
+  })
+
+  it('does not run nested effects or create undo entries for an unmodified mark', async () => {
+    const submit = vi.fn(() => 'empty')
+    const result = await runActionScript({
+      room: setup(), actor: hero, mode: 'live', script: { ...PLAYER_ACTION_PRESETS[0], body: [{ ...stress, resource: 'hp' }] },
+      sync: { submit, waitForCommit: async () => ({ type: 'room.batched', requestId: 'empty', seq: 2, events: [] }) },
+    })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(result.undo).toEqual([])
+  })
+
+  it('never targets a same-name PC when applying enemy self or stale character effects', async () => {
+    const state = room()
+    const enemy = { kind: 'enemy' as const, instanceId: 'e', enemyName: 'Hero', tokenId: 'old' }
+    state.map = { tokens: [{ id: 'actual', image: 'golem', name: 'Hero', x: 2, y: 3, labelColor: '#000000',
+      binding: { kind: 'enemy', enemyName: 'Hero', enemyId: 'e' }, enemyStatus: { hpMarked: 0, hpMax: 2, stressMarked: 0, stressMax: 2 } }], strokes: [] }
+    const options = { room: state, mode: 'dry_run' as const, script: { ...PLAYER_ACTION_PRESETS[0], body: [stress] } }
+    const result = await runActionScript({ ...options, actor: enemy })
+    expect(result.mapTokens?.[0].enemyStatus?.stressMarked).toBe(1)
+    expect(result.undo[0].resource).toBe('enemy:actual:stress')
+    expect((await runActionScript({ ...options, actor: { ...hero, generation: 99 } })).undo).toEqual([])
+    expect((await runActionScript({ ...options, actor: { ...enemy, instanceId: 'missing' } })).undo).toEqual([])
+  })
+
+  it('keeps only confirmed nearby targets and recomputes subsequent area blocks', async () => {
+    const state = room()
+    const token = { id: 'h', image: 'warrior', name: 'Hero', x: 2, y: 3, labelColor: '#000000' }
+    state.map = { tokens: [token, ...['a', 'b'].map(id => ({ ...token, id, x: 3, name: id }))], strokes: [] }
+    const areaBlock = { kind: 'select_targets' as const, id: 'sel', mode: 'area_around_self' as const, faction: 'enemy' as const, range: 'melee' as const }
+    const firstOnly = await runActionScript({ mode: 'dry_run', actor: { ...hero, tokenId: 'h' }, room: state,
+      script: { ...PLAYER_ACTION_PRESETS[0], body: [areaBlock] },
+      targets: [{ ...target, name: 'a', actor: { kind: 'enemy', instanceId: 'a', tokenId: 'a' } }] })
+    expect(firstOnly.targets.map(item => item.name)).toEqual(['a'])
+    const withSecond = await runActionScript({ mode: 'dry_run', actor: { ...hero, tokenId: 'h' }, room: state,
+      script: { ...PLAYER_ACTION_PRESETS[0], body: [areaBlock, { ...areaBlock, id: 'sel2' }] },
+      targets: [{ ...target, name: 'a', actor: { kind: 'enemy', instanceId: 'a', tokenId: 'a' } }] })
+    expect(withSecond.targets.map(item => item.name)).toEqual(['a', 'b'])
+  })
+
+  it('propagates child trigger resource changes back to the parent action draft up to track capacity', async () => {
+    const state = setup()
+    state.statuses = [state.statuses[0]]
+    const result = await run([
+      { ...stress, id: 'dmg', resource: 'hp' },
+      { ...stress, id: 'after' },
+      { ...stress, id: 'overflow' },
+    ], state)
+    expect(result.undo.filter(entry => entry.resource === 'stress')).toEqual([
+      { name: 'Hero', resource: 'stress', delta: -1, index: 1 },
+    ])
+  })
+
+  it.each(['primary_weapon', 'secondary_weapon'] as const)('resolves Chinese %s keys through effective attributes', async trait => {
+    const state = setup()
+    state.characters[0].primaryWeaponTrait = state.characters[0].secondaryWeaponTrait = '力量'
+    state.statusDefs = [{ ...def, modifiers: [{ id: 'm', kind: 'strength', value: 2 }] }]
+    state.statuses = state.statuses.slice(0, 1)
+    const result = await runActionScript({ mode: 'dry_run', actor: hero, room: state, roll: () => 4,
+      script: { ...PLAYER_ACTION_PRESETS[0], body: [{ kind: 'roll_action_check', id: 'roll', trait, advantage: 'normal', difficulty: 10 }] } })
+    expect(result.trace[0].total).toBe(11)
+  })
+
+  it('retains partial stacks and branches on the remaining status', async () => {
+    const state = setup()
+    state.statuses = [{ ...state.statuses[0], stacks: 3 }]
+    const result = await run([
+      { kind: 'remove_status', id: 'r', target: 'self', statusId: def.id, stacks: 1 },
+      { kind: 'if_else', id: 'b', condition: { kind: 'has_status', target: 'self', statusId: def.id }, thenBlocks: [stress] },
+    ], state)
+    expect(result.statuses[0].stacks).toBe(2)
+    expect(result.undo[0].resource).toBe('stress')
+  })
+
+  it('records only real hope and fear deltas at both bounds', async () => {
+    const result = await run([{ ...stress, resource: 'hope', mode: 'add', amount: 8 },
+      { ...stress, id: 'full', resource: 'hope', mode: 'add' }, { ...stress, id: 'empty', resource: 'fear', mode: 'subtract' }])
+    expect(result.undo).toEqual([{ name: 'Hero', resource: 'hope', delta: -3 }])
+  })
+
+  it('replays enemy undo patches in reverse order and ignores mismatched enemy bindings', () => {
+    const tokens = [{
+      id: 'tok', image: 'golem', name: 'Golem', x: 1, y: 1, labelColor: '#000000',
+      binding: { kind: 'enemy' as const, enemyName: 'Golem', enemyId: 'e-new' },
+      enemyStatus: { hpMarked: 1, hpMax: 3, stressMarked: 0, stressMax: 2 },
+    }]
+    const patches = resolveEnemyUndoPatches(tokens, [
+      { name: 'Golem', enemyId: 'e-old', resource: 'enemy:tok:hp', delta: 2 },
+      { name: 'Golem', enemyId: 'e-new', resource: 'enemy:tok:hp', delta: -1 },
+      { name: 'Golem', enemyId: 'e-new', resource: 'enemy:tok:hp', delta: 1 },
+    ])
+    expect(patches).toEqual([{
+      tokenId: 'tok', enemyId: 'e-new',
+      enemyStatus: { hpMarked: 1, hpMax: 3, stressMarked: 0, stressMax: 2 },
     }])
   })
 })

@@ -22,7 +22,7 @@ function eventForPlayers(event: RoomEvent): RoomEvent {
     const events = event.events.map(eventForPlayers)
     return events.some((item, index) => item !== event.events[index]) ? { ...event, events } : event
   }
-  if ((event.type === 'status.changed' || event.type === 'dice.rolled' || event.type === 'character.resourcesChanged' || event.type === 'room.sceneChanged' || event.type === 'map.spotlightChanged') &&
+  if ('statuses' in event &&
     event.statuses?.some(status => status.visibility === 'gm_only')) {
     return { ...event, statuses: event.statuses.filter(status => status.visibility !== 'gm_only') }
   }
@@ -30,6 +30,7 @@ function eventForPlayers(event: RoomEvent): RoomEvent {
 }
 
 export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
+  private lastVfxSweep = 0
   private readonly vfxRate = new Map<string, { windowStart: number; count: number }>()
   private readonly db: RoomV2Storage
   private readonly commands: RoomV2Commands
@@ -38,8 +39,8 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   constructor(ctx: DurableObjectState, env: RoomV2Env) {
     super(ctx, env)
     this.db = new RoomV2Storage(ctx.storage)
-    this.commands = new RoomV2Commands(this.db, event => {
-      this.broadcast(event)
+    this.commands = new RoomV2Commands(this.db, (event, actorId) => {
+      this.broadcast(event, actorId)
       if (event.type === 'character.deleted' ||
         event.type === 'room.batched' && event.events.some(item => item.type === 'character.deleted')) this.reportAdminHub()
     }, {
@@ -223,17 +224,33 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     this.send(socket, message)
   }
 
-  private broadcast(event: RoomEvent): void {
+  private broadcast(event: RoomEvent, actorId?: string): void {
     const sockets = this.ctx.getWebSockets()
     const publicEvent = sockets.length ? eventForPlayers(event) : event
-    const meta = publicEvent !== event ? this.db.meta() : null
+    // Delegate committed manual operations once, even when the GM has multiple tabs.
+    // Action batches and rolls already execute visible effects in their initiating runner.
+    const manual = event.type === 'character.resourcesChanged' || event.type === 'combat.damageResolved' ||
+      event.type === 'map.spotlightChanged' || event.type === 'map.token.deleted' ||
+      event.type === 'room.sceneChanged' || event.type === 'status.changed'
+    const action = event.type === 'room.batched' || event.type === 'dice.rolled' && event.statusActor
+    const meta = publicEvent !== event || manual || action ? this.db.meta() : null
     const gmId = meta && effectiveGmId(meta)
+    const initiator = actorId ?? event.log?.actorId
+    const socketFor = (id?: string | null) => id && sockets.find(socket => {
+      const session = socket.deserializeAttachment() as RoomV2Session | null
+      return session?.playerId === id && session.exp > Date.now() / 1000
+    })
+    const executor = manual ? socketFor(gmId) || socketFor(initiator)
+      : action && initiator !== gmId ? socketFor(gmId) : null
     let gmJson: string | undefined
     let playerJson: string | undefined
     for (const socket of sockets) {
       try {
         const session = gmId ? socket.deserializeAttachment() as RoomV2Session | null : null
-        if (publicEvent === event || session?.playerId === gmId) socket.send(gmJson ??= JSON.stringify(event))
+        if (socket === executor) {
+          const view = session?.playerId === gmId ? event : publicEvent
+          socket.send(JSON.stringify({ ...view, statusExecutor: manual ? 'all' : 'hidden' }))
+        } else if (publicEvent === event || session?.playerId === gmId) socket.send(gmJson ??= JSON.stringify(event))
         else socket.send(playerJson ??= JSON.stringify(publicEvent))
       } catch { /* closed socket */ }
     }
@@ -299,6 +316,10 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         const row = this.db.metaRow()
         if (!row || !normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) : null).mapVfxEnabled) throw new Error('地图特效未开启')
         const now = Date.now()
+        if (now - this.lastVfxSweep >= 1000) {
+          this.lastVfxSweep = now
+          for (const [id, window] of this.vfxRate) if (now - window.windowStart >= 1000) this.vfxRate.delete(id)
+        }
         const rate = this.vfxRate.get(session.playerId)
         if (rate && now - rate.windowStart < 1000) {
           if (rate.count >= 16) throw new Error('特效播放过于频繁')

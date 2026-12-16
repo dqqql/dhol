@@ -43,7 +43,7 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'character.bindOwner'; name: string; generation: number; playerId: string | null }
   | { type: 'combat.sendDamagePrompt'; prompt: Omit<CombatDamagePrompt, 'createdAt'> }
   | { type: 'combat.resolveDamagePrompt'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarks: number; armorMarks: number }
-  | { type: 'dice.roll'; payload: DiceRollRequest }
+  | { type: 'dice.roll'; payload: DiceRollRequest; enemyId?: string }
   | { type: 'dice.clearHistory' }
   | { type: 'room.appendLog'; text: string; tag?: string }
   | { type: 'room.clearLog' }
@@ -74,7 +74,8 @@ export interface MutationError {
   code: 'INVALID_COMMAND' | 'CHARACTER_REPLACED' | 'REQUEST_ID_REUSED' | 'PERSISTENCE_FAILED' | 'ROOM_EXPIRED'
   message: string
 }
-type EventBase = { seq: number; requestId: string; log?: RoomLogEntry }
+// Set on one live socket only. Never part of a receipt or snapshot.
+type EventBase = { statusExecutor?: 'all' | 'hidden'; seq: number; requestId: string; log?: RoomLogEntry }
 export type RoomEvent = EventBase & (
   | { type: 'character.replaced'; name: string; generation: number; summary: CharacterSummary }
   | { type: 'character.resourcesChanged'; name: string; generation: number; resources: CharacterResources; statuses?: ActorStatus[] }
@@ -84,8 +85,8 @@ export type RoomEvent = EventBase & (
   | { type: 'combat.damageResolved'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarked: number; armorMarked: number; resources?: CharacterResources }
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
-  | { type: 'room.gmChanged'; gmId: string }
-  | { type: 'dice.rolled'; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources }; statuses?: ActorStatus[] }
+  | { type: 'room.gmChanged'; gmId: string; statuses?: ActorStatus[] }
+  | { type: 'dice.rolled'; statusActor?: ActorKey; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources }; statuses?: ActorStatus[] }
   | { type: 'dice.historyCleared' }
   | { type: 'room.logAppended'; entry: RoomLogEntry }
   | { type: 'room.logCleared' }
@@ -100,7 +101,7 @@ export type RoomEvent = EventBase & (
   | { type: 'room.batched'; events: RoomEvent[] }
   | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }
   | { type: 'action.interactionResolved'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
-  | MapChange
+  | (MapChange & { statuses?: ActorStatus[] })
 )
 export interface RoomSnapshot { type: 'room.snapshot'; protocolVersion: 2; room: RoomV2Model; receipts: MutationAck[] }
 export interface RoomSynced { type: 'room.synced'; protocolVersion: 2; seq: number; ackedRequestIds: string[] }
@@ -316,6 +317,7 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'dice.roll':
       if (command.payload && typeof command.payload === 'object' && !Array.isArray(command.payload)) {
         const payload = command.payload as Record<string, unknown>
+        if (command.enemyId !== undefined && (typeof command.enemyId !== 'string' || !/^[\w-]{1,120}$/.test(command.enemyId))) break
         if ((payload.mode !== 'standard' && payload.mode !== 'dual') || !['normal', 'advantage', 'disadvantage'].includes(String(payload.modifier_mode)) ||
           typeof payload.repeat !== 'number' || !Number.isInteger(payload.repeat) || typeof payload.modifier !== 'number' || !Number.isInteger(payload.modifier) || !Array.isArray(payload.dice) ||
           (payload.reaction !== undefined && typeof payload.reaction !== 'boolean') ||

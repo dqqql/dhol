@@ -863,7 +863,7 @@ describe('Room V2 workerd integration', () => {
       db.saveCharacter('Hero',1,0,sheet,summaryFromSheet(sheet,resources,1,0),resources)
       db.saveCharacterBindings({ Hero: 'player-b' })
       const commands = new RoomV2Commands(db, () => undefined)
-      await commands.mutate('player-a','甲',parseMutationCommand({type:'room.updateAutomation',protocolVersion:2,requestId:'enable-actions',patch:{enabled:true,actionEditor:true}}))
+      await commands.mutate('player-a','甲',parseMutationCommand({type:'room.updateAutomation',protocolVersion:2,requestId:'enable-actions',patch:{enabled:true,actionEditor:true,statusAutomationEnabled:true}}))
       await commands.mutate('player-b','乙',parseMutationCommand({type:'character.saveActions',protocolVersion:2,requestId:'save-actions',name:'Hero',generation:1,actions:PLAYER_ACTION_PRESETS}))
       expect(db.snapshot('player-b',[])?.room.characterActions?.Hero).toHaveLength(12)
       const status={id:'secret',actorKey:'pc:Hero',statusId:'hidden',label:'隐匿',polarity:'buff',stacks:1,visibility:'gm_only',expiresOn:'on_hp_cleared'}

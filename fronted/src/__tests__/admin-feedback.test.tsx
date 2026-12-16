@@ -45,6 +45,22 @@ describe('feedback and admin screens', () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v2/feedback?'))
   })
 
+  it('retains edits typed while an older feedback request is pending', async () => {
+    let finish!: (response: Response) => void
+    const response = new Promise<Response>(resolve => { finish = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => init?.method === 'POST' ? response : Response.json({ items: [] })))
+    await act(async () => { root.render(<ActionFeedbackDialog authorName="测试玩家" roomCode="BDG666" onClose={() => undefined} />) })
+    const open = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('提交反馈'))!.click()
+    act(open)
+    const content = container.querySelector('textarea')!
+    act(() => changeValue(content, 'old'))
+    await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    act(() => changeValue(content, 'new'))
+    await act(async () => { finish(Response.json({})) })
+    if (!container.querySelector('textarea')) act(open)
+    expect(container.querySelector('textarea')!.value).toBe('new')
+  })
+
   it('shows login and loads overview, room, and feedback management after a session token', async () => {
     await act(async () => { root.render(<AdminDashboard />) })
     expect(container.textContent).toContain('控制台登录')
@@ -66,6 +82,11 @@ describe('feedback and admin screens', () => {
     await act(async () => { (Array.from(container.querySelectorAll('.admin-tabs button')).find(button => button.textContent === '反馈管理') as HTMLButtonElement).click() })
     expect(container.textContent).toContain('新增快捷键')
     expect(container.textContent).toContain('发送管理员回复')
+    const reply = container.querySelector('.admin-feedback-list textarea') as HTMLTextAreaElement
+    await act(async () => { changeValue(reply, '待重试') })
+    fetchMock.mockResolvedValueOnce(Response.json({}, { status: 500 }))
+    await act(async () => { container.querySelector('.admin-feedback-list form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(reply.value).toBe('待重试')
     await act(async () => { changeValue(container.querySelector('.admin-feedback-actions select') as HTMLSelectElement, 'done') })
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/feedback/one/status'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ status: 'done' }) }))
     await act(async () => { changeValue(container.querySelector('.admin-feedback-list textarea') as HTMLTextAreaElement, '管理员处理完成') })

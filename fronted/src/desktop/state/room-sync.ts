@@ -1,4 +1,4 @@
-import { fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model, type VfxPlayMessage, type VfxPlayRequest } from '@dhgc/shared/desktop'
+import { removeStatusStacks, fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model, type VfxPlayMessage, type VfxPlayRequest } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -35,7 +35,7 @@ function project(room: RoomV2Model, pending: PendingOperation[], actorId: string
     } else if (command.type === 'status.apply') {
       view = { ...view, statuses: [...(view.statuses ?? []).filter(status => status.id !== command.status.id), { ...command.status, createdAt: new Date().toISOString() }] }
     } else if (command.type === 'status.remove') {
-      view = { ...view, statuses: (view.statuses ?? []).flatMap(status => status.actorKey !== command.actorKey || command.id !== undefined && status.id !== command.id || command.statusId !== undefined && status.statusId !== command.statusId || command.clearPolarity !== undefined && status.polarity !== command.clearPolarity ? [status] : command.stacks && status.stacks > command.stacks ? [{ ...status, stacks: status.stacks - command.stacks }] : []) }
+      view = { ...view, statuses: removeStatusStacks(view.statuses ?? [], command) }
     } else if (command.type === 'statusDef.save') {
       const existing = view.statusDefs ?? []
       view = { ...view, statusDefs: existing.some(item => item.id === command.def.id) ? existing.map(item => item.id === command.def.id ? command.def : item) : [...existing, command.def] }
@@ -92,7 +92,7 @@ export class RoomSync {
   readonly outbox: RoomOutbox
   readonly client: RoomClient
   private subscribers = new Set<() => void>()
-  private eventSubscribers = new Set<(event: RoomEvent) => void>()
+  private eventSubscribers = new Set<(event: RoomEvent, previous: RoomV2Model) => void>()
   private vfxSubscribers = new Set<(event: VfxPlayMessage) => void>()
   private errorSubscribers = new Set<(error: MutationError) => void>()
   private connection: ConnectionStatus = 'disconnected'
@@ -128,11 +128,42 @@ export class RoomSync {
 
   start(): void { this.client.connect() }
   subscribe(listener: () => void): () => void { this.subscribers.add(listener); return () => { this.subscribers.delete(listener) } }
-  subscribeEvent(listener: (event: RoomEvent) => void): () => void { this.eventSubscribers.add(listener); return () => { this.eventSubscribers.delete(listener) } }
+  subscribeEvent(listener: (event: RoomEvent, previous: RoomV2Model) => void): () => void { this.eventSubscribers.add(listener); return () => { this.eventSubscribers.delete(listener) } }
   subscribeVfx(listener: (event: VfxPlayMessage) => void): () => void { this.vfxSubscribers.add(listener); return () => { this.vfxSubscribers.delete(listener) } }
   playVfx(request: Omit<VfxPlayRequest, 'type' | 'protocolVersion' | 'playId'>): boolean {
     if (!this.getState().room?.automation?.mapVfxEnabled) return false
     return this.client.send({ ...request, type: 'vfx.play', protocolVersion: 2, playId: crypto.randomUUID() })
+  }
+  // Only a correlated event proves a change. A receipt alone proves completion.
+  waitForCommit(requestId: string): Promise<RoomEvent | null> {
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        stopEvent()
+        stopState()
+        this.errorSubscribers.delete(onError)
+        this.clearTimer(timer)
+      }
+      const onError = (error: MutationError) => {
+        if (error.requestId !== requestId) return
+        cleanup()
+        reject(new Error(error.message))
+      }
+      const stopEvent = this.subscribeEvent(event => {
+        if (event.requestId !== requestId) return
+        cleanup()
+        resolve(event)
+      })
+      const stopState = this.subscribe(() => {
+        if (this.pending().some(entry => entry.command.requestId === requestId)) return
+        cleanup()
+        resolve(null)
+      })
+      this.errorSubscribers.add(onError)
+      const timer = this.setTimer(() => {
+        cleanup()
+        reject(new Error('等待服务端确认超时，请重试'))
+      }, 20_000)
+    })
   }
   waitForEvent<T extends RoomEvent = RoomEvent>(
     match: (event: RoomEvent) => event is T,
@@ -348,7 +379,7 @@ export class RoomSync {
       }
     }
     this.confirmed.apply(event)
-    for (const listener of this.eventSubscribers) listener(event)
+    for (const listener of this.eventSubscribers) listener(event, current)
     if (this.outbox.list().some(entry => entry.command.requestId === event.requestId)) this.finish(event.requestId, false)
     this.emit()
   }

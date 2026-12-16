@@ -200,3 +200,41 @@ describe('Room V2 dice hot path', () => {
     expect(room.metrics.slice(1).some(metric => metric.queueMs > 0)).toBe(true)
   })
 })
+
+describe('room broadcast routing', () => {
+  it('delegates an effect to one GM tab, with a filtered player view after handoff', () => {
+    const delivered: RoomEvent[][] = [[], [], []]
+    const sockets = ['new', 'new', 'old'].map((playerId, index) => ({
+      deserializeAttachment: () => ({ playerId, exp: Date.now() / 1000 + 60 }),
+      send: (value: string) => delivered[index].push(JSON.parse(value)),
+    }))
+    const room = Object.assign(Object.create(RoomV2DurableObject.prototype), {
+      ctx: { getWebSockets: () => sockets },
+      db: { meta: () => ({ gmId: 'new', players: [{ id: 'old' }] }) },
+      broadcastPresence: () => undefined,
+    })
+    const secret = { visibility: 'gm_only', id: 's' }
+    room.broadcast({ type: 'room.batched', seq: 1, events: [{ type: 'room.gmChanged', gmId: 'new', statuses: [secret] }] })
+    expect(delivered[0][0]).toMatchObject({ events: [{ statuses: [secret] }] })
+    expect(delivered[2][0]).toMatchObject({ events: [{ statuses: [] }] })
+    room.broadcast({ type: 'map.token.deleted', id: 'x', statuses: [secret], seq: 2, log: { actorId: 'old' } })
+    expect(delivered.map(events => events[1].statusExecutor)).toEqual(['all', undefined, undefined])
+    expect(delivered[2][1]).toMatchObject({ statuses: [] })
+    room.broadcast({ type: 'room.batched', seq: 3, requestId: 'gm-batch', events: [] }, 'new')
+    expect(delivered.map(events => events[2].statusExecutor)).toEqual([undefined, undefined, undefined])
+    room.broadcast({ type: 'room.batched', seq: 4, requestId: 'player-batch', events: [] }, 'old')
+    expect(delivered.map(events => events[3].statusExecutor)).toEqual(['hidden', undefined, undefined])
+  })
+
+  it('sweeps inactive VFX rate windows while preserving active players', async () => {
+    const now = Date.now()
+    const rate = new Map([['stale', { windowStart: now - 2000, count: 16 }], ['active', { windowStart: now, count: 4 }]])
+    const room = Object.assign(Object.create(RoomV2DurableObject.prototype), {
+      ctx: { getWebSockets: () => [] }, vfxRate: rate, lastVfxSweep: now - 2000,
+      db: { sessionAccess: () => ({ roomId: 'r', inviteCode: 'ABC123' }), metaRow: () => ({ automation_json: '{"mapVfxEnabled":true}' }) },
+    })
+    const socket = { deserializeAttachment: () => ({ roomId: 'r', inviteCode: 'ABC123', playerId: 'p', exp: now / 1000 + 60 }), send: () => undefined }
+    await room.webSocketMessage(socket, JSON.stringify({ type: 'vfx.play', protocolVersion: 2, playId: 'fx', fxId: 'fireball', anchors: { end: { kind: 'point', point: [1, 2] } } }))
+    expect([...rate.keys()]).toEqual(['active', 'p'])
+  })
+})

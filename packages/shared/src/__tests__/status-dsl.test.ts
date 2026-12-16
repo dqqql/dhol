@@ -8,6 +8,8 @@ import {
   isStatusVfxId,
   parseMutationCommand,
   renderStatusSummaryZh,
+  removeStatusStacks,
+  findTrait,
   statusDefToActorStatus,
   validateActorStatus,
   validateRoomStatusDef,
@@ -224,4 +226,16 @@ describe('computeEffectiveCharacter', () => {
     expect(() => validateActorStatus({ ...applied, sourceTokenId: '' })).toThrow('INVALID_STATUS')
     expect(() => validateActorStatus({ ...applied, sourceTokenId: 'x'.repeat(129) })).toThrow('INVALID_STATUS')
   })
+})
+
+it('resolves weapon attributes without altering display values', () => {
+  expect(['力量', '灵巧/近战', 'AGILITY', '未知'].map(findTrait)).toEqual(['strength', 'finesse', 'agility', null])
+})
+
+it('keeps unrelated statuses intact while removing only a requested number of stacks', () => {
+  const original = statusDefToActorStatus(BUILTIN_ROOM_STATUS_DEFS[0], 'pc:Hero', { id: 's', stacks: 3 })
+  const other = { ...original, id: 'other' }
+  const reduced = removeStatusStacks([original, other], { actorKey: original.actorKey, id: 's', stacks: 1 })
+  expect(reduced).toEqual([{ ...original, stacks: 2 }, other])
+  expect(removeStatusStacks(reduced, { actorKey: original.actorKey, id: 's', stacks: 2 })).toEqual([other])
 })

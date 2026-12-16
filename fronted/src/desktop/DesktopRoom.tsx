@@ -24,8 +24,7 @@ import ActionEditorDialog from './actions/ActionEditorDialog'
 import ActionChoiceModal from './actions/ActionChoiceModal'
 import ReactionRollModal from './actions/ReactionRollModal'
 import StatusEditorDialog from './status/StatusEditorDialog'
-import { runStatusTriggers } from './status/status-triggers'
-import { tokenActorKey } from './map/map-geometry'
+import { runCommittedTriggers, runStatusTriggers } from './status/status-triggers'
 import { formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
@@ -99,7 +98,8 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const [reactionPrompt, setReactionPrompt] = useState<ActionInteractionPrompt | null>(null)
   const [awaitingInteractionId, setAwaitingInteractionId] = useState<string | null>(null)
 
-  useEffect(() => sync.subscribeEvent(event => {
+  useEffect(() => sync.subscribeEvent((event, previous) => {
+    if (event.statusExecutor) void runCommittedTriggers(previous, event, sync).catch(() => { /* sync reports failures */ })
     if (event.type === 'combat.damagePrompted' && event.prompt.targetPlayerId === session.playerId) setDamagePrompt(event.prompt)
     if (event.type === 'combat.damageResolved') setDamagePrompt(current => current?.id === event.promptId ? null : current)
     if (event.type === 'action.interactionPrompted' && event.interaction.targetPlayerId === session.playerId) setReactionPrompt(event.interaction)
@@ -289,15 +289,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       }
     }
     submit({ type: 'character.setMark', name: character.name, generation: character.generation, resource, index, marked })
-    if (room && automation.statusAutomationEnabled && marked && (resource === 'hp' || resource === 'armor')) {
-      const actorKey: ActorKey = `pc:${character.name}`
-      void runStatusTriggers({
-        when: resource === 'armor' ? 'on_armor_marked' : 'on_damage_taken',
-        actorKeys: [actorKey],
-        room: sync.getState().room ?? room,
-        sync,
-      })
-    }
   }
 
   function remove(character: CharacterSummary) {
@@ -318,53 +309,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
 
   function applyStatusWithTriggers(status: Omit<ActorStatus, 'createdAt'>) {
     submit({ type: 'status.apply', status })
-    if (room && automation.statusAutomationEnabled) {
-      const fullStatus: ActorStatus = { ...status, createdAt: new Date().toISOString() }
-      void runStatusTriggers({
-        when: 'on_applied',
-        actorKeys: [status.actorKey],
-        room: { ...room, statuses: [...(room.statuses ?? []), fullStatus] },
-        sync,
-        statusesOverride: [fullStatus],
-      })
-    }
   }
 
   function handleToggleScene() {
-    if (!room || !ready || !isGm) return
-    const nextActive = !room.sceneActive
-    const preStatuses = [...(room.statuses ?? [])]
-    submit({ type: 'room.setScene', active: nextActive })
-    if (automation.statusAutomationEnabled && preStatuses.length > 0) {
-      void runStatusTriggers({
-        when: nextActive ? 'scene_start' : 'scene_end',
-        room,
-        sync,
-        statusesOverride: preStatuses,
-      })
-    }
+    if (room && ready && isGm) submit({ type: 'room.setScene', active: !room.sceneActive })
   }
 
   function handleSetSpotlight(tokenId: string | null) {
-    if (!room || !ready) return
-    const previousId = room.spotlightTokenId ?? null
-    if (previousId === tokenId) return
-    const preStatuses = [...(room.statuses ?? [])]
-    const prevToken = previousId ? room.map?.tokens.find(t => t.id === previousId) : undefined
-    const nextToken = tokenId ? room.map?.tokens.find(t => t.id === tokenId) : undefined
-    submit({ type: 'map.setSpotlight', tokenId })
-    if (automation.statusAutomationEnabled) {
-      void (async () => {
-        const prevKey = prevToken ? tokenActorKey(prevToken) : null
-        if (prevKey) {
-          await runStatusTriggers({ when: 'spotlight_end', actorKeys: [prevKey], room: sync.getState().room ?? room, sync, statusesOverride: preStatuses })
-        }
-        const nextKey = nextToken ? tokenActorKey(nextToken) : null
-        if (nextKey) {
-          await runStatusTriggers({ when: 'spotlight_start', actorKeys: [nextKey], room: sync.getState().room ?? room, sync, statusesOverride: preStatuses })
-        }
-      })()
-    }
+    if (room && ready && (room.spotlightTokenId ?? null) !== tokenId) submit({ type: 'map.setSpotlight', tokenId })
   }
 
   function executeDualRollWithStatuses(request: DiceRollRequest, characterName?: string): number {
@@ -390,20 +342,14 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       modifier_mode: modifierMode,
       ...(modifierMode !== 'normal' && !request.advantage_count ? { advantage_count: 1 } : {}),
     }
-    submit({ type: 'dice.roll', payload: finalPayload })
-    const canEditActor = isGm || room.characterBindings?.[characterName] === session.playerId
-    if (canEditActor) {
-      void (async () => {
-        await runStatusTriggers({
-          when: 'on_roll',
-          actorKeys: [actorKey],
-          room: sync.getState().room ?? room,
-          sync,
-          statusesOverride: preStatuses,
-        })
-        submit({ type: 'status.tickClear', actorKey, clearOn: 'on_roll' })
-      })()
-    }
+    try {
+      const requestId = sync.submit({ type: 'dice.roll', payload: finalPayload })
+      void sync.waitForCommit(requestId).then(event => {
+        if (event?.type === 'dice.rolled' && event.statusActor === actorKey) {
+          return runStatusTriggers({ when: 'on_roll', actorKeys: [actorKey], room: sync.getConfirmed() ?? room, sync, statusesOverride: preStatuses })
+        }
+      }).catch(() => { /* sync reports failures */ })
+    } catch { /* sync reports failures */ }
     return finalModifier
   }
 
@@ -702,7 +648,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
 
     try {
       const hitRequestId = sync.submit({
-        type: 'dice.roll',
+        type: 'dice.roll', enemyId: enemy.instanceId,
         payload: {
           mode: 'standard',
           modifier_mode: effectiveAdvantage,
@@ -732,7 +678,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       const finishEnemyRollStatuses = async (hit: boolean) => {
         const latestRoom = sync.getState().room
         if (!latestRoom || !automation.statusAutomationEnabled) return
-        const preEnemyStatuses = [...(latestRoom.statuses ?? [])]
+        const preEnemyStatuses = [...(currentRoom?.statuses ?? [])]
         await runStatusTriggers({
           when: 'on_roll',
           actorKeys: [enemyActorKey],
@@ -750,7 +696,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             targetRefs: [{ kind: 'character', name: target.name, generation: target.generation }],
           })
         }
-        submit({ type: 'status.tickClear', actorKey: enemyActorKey, clearOn: 'on_roll' })
       }
 
       if (evasion !== null && !isHit) {
@@ -850,7 +795,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
 
   function handleUndoActionResources(entries: ResourceUndoEntry[]) {
     if (!room || !entries.length) return
-    for (const entry of entries) {
+    for (const entry of [...entries].reverse()) {
       if (entry.name === 'room' && entry.resource === 'fear') {
         const delta = entry.delta > 0 ? 1 : -1
         for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'room.adjustFear', delta })
@@ -858,7 +803,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       }
       if (entry.resource.startsWith('enemy:')) continue
       const character = room.characters.find(c => c.name === entry.name)
-      if (!character) continue
+      if (!character || entry.generation !== undefined && entry.generation !== character.generation) continue
       if (entry.resource === 'hope') {
         const delta = entry.delta > 0 ? 1 : -1
         for (let i = 0; i < Math.abs(entry.delta); i++) submit({ type: 'character.adjustHope', name: character.name, generation: character.generation, delta })
@@ -1296,10 +1241,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           ready={ready}
           onSave={async actions => {
             const requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })
-            await sync.waitForEvent(
-              event => event.type === 'character.actionsChanged' && event.requestId === requestId,
-              { requestId, timeoutMs: 20_000, timeoutMessage: '等待服务端确认超时，请重试' },
-            )
+            await sync.waitForCommit(requestId)
           }}
           onOpenStatusEditor={() => setStatusEditorOpen(true)}
           onClose={() => setActionEditorName(null)}
@@ -1313,17 +1255,11 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         ready={ready}
         onSaveDef={async (def: RoomStatusDef) => {
           const requestId = sync.submit({ type: 'statusDef.save', def })
-          await sync.waitForEvent(
-            event => event.type === 'statusDef.changed' && event.requestId === requestId,
-            { requestId, timeoutMs: 20_000, timeoutMessage: '等待服务端确认超时，请重试' },
-          )
+          await sync.waitForCommit(requestId)
         }}
         onDeleteDef={async (id: string) => {
           const requestId = sync.submit({ type: 'statusDef.delete', id })
-          await sync.waitForEvent(
-            event => event.type === 'statusDef.changed' && event.requestId === requestId,
-            { requestId, timeoutMs: 20_000, timeoutMessage: '等待服务端确认超时，请重试' },
-          )
+          await sync.waitForCommit(requestId)
         }}
         onClose={() => setStatusEditorOpen(false)}
       />
@@ -1343,30 +1279,8 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           preventArmorMarkSources={effectiveTarget.flagSources.preventArmorMark}
           onResolve={(action, hpMarks, armorMarks) => {
             try {
-              const requestId = sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
-              const resolvedName = damagePrompt.targetCharacterName
+              sync.submit({ type: 'combat.resolveDamagePrompt', promptId: damagePrompt.id, characterName: damagePrompt.targetCharacterName, generation: damagePrompt.targetCharacterGeneration, action, hpMarks, armorMarks })
               setDamagePrompt(null)
-              if (automation.statusAutomationEnabled && (hpMarks > 0 || armorMarks > 0)) {
-                const actorKey: ActorKey = `pc:${resolvedName}`
-                void (async () => {
-                  try {
-                    await sync.waitForEvent(
-                      event => event.type === 'combat.damageResolved' && event.requestId === requestId,
-                      { requestId, timeoutMs: 10_000 },
-                    )
-                  } catch {
-                    return
-                  }
-                  if (hpMarks > 0) {
-                    const current = sync.getState().room
-                    if (current) await runStatusTriggers({ when: 'on_damage_taken', actorKeys: [actorKey], room: current, sync })
-                  }
-                  if (armorMarks > 0) {
-                    const current = sync.getState().room
-                    if (current) await runStatusTriggers({ when: 'on_armor_marked', actorKeys: [actorKey], room: current, sync })
-                  }
-                })()
-              }
             } catch (cause) { if (action === 'ignore') setDamagePrompt(null); else sync.ui.setNotice(cause instanceof Error ? cause.message : '伤害确认失败') }
           }}
         />

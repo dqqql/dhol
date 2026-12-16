@@ -99,6 +99,17 @@ const expiry = ['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as co
 const clearOnValues = ['manual', 'scene_start', 'scene_end', 'spotlight_start', 'spotlight_end', 'on_roll'] as const
 const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod'] as const
 const effectsValid = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8 && value.every(e => record(e) && enums(e.kind, effectKinds) && (e.value === undefined || int(e.value, -99, 99)))
+export function removeStatusStacks(statuses: readonly ActorStatus[], command: {
+  actorKey: ActorKey; id?: string; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number
+}): ActorStatus[] {
+  return statuses.flatMap(item => {
+    if (item.actorKey !== command.actorKey || (command.id !== undefined && item.id !== command.id) ||
+        (command.statusId !== undefined && item.statusId !== command.statusId) ||
+        (command.clearPolarity !== undefined && item.polarity !== command.clearPolarity)) return [item]
+    return command.stacks && item.stacks > command.stacks ? [{ ...item, stacks: item.stacks - command.stacks }] : []
+  })
+}
+
 export function validateActorStatus(input: unknown): ActorStatus {
   if (
     !record(input) || !str(input.id, 128) || !identifier.test(input.id) ||

@@ -300,3 +300,32 @@ describe('Room V2 sync', () => {
     sync.destroy()
   })
 })
+
+describe('mutation confirmation', () => {
+  it('settles saves from snapshot receipts and unchanged deletes from an ack', async () => {
+    const { sync, room } = harness()
+    const id = sync.submit({ type: 'statusDef.delete', id: 'deleted' })
+    const done = sync.waitForCommit(id)
+    sync.receive({ type: 'room.snapshot', protocolVersion: 2, room: { ...room, seq: 1 }, receipts: [{ type: 'operation.ack', requestId: id, seq: 1 }] })
+    await expect(done).resolves.toBeNull()
+    const again = sync.submit({ type: 'statusDef.delete', id: 'deleted' })
+    const ack = sync.waitForCommit(again)
+    sync.receive({ type: 'operation.ack', requestId: again, seq: 1 })
+    await expect(ack).resolves.toBeNull()
+    const denied = sync.submit({ type: 'statusDef.delete', id: 'denied' })
+    const error = sync.waitForCommit(denied)
+    sync.receive({ type: 'operation.error', requestId: denied, code: 'INVALID_COMMAND', message: 'denied' })
+    await expect(error).rejects.toThrow('denied')
+    sync.destroy()
+  })
+
+  it('replaces the visibility set on promotion and demotion including batches', () => {
+    const { sync } = harness()
+    const secret = { id: 's', actorKey: 'pc:Hero', statusId: 'secret', label: 'hidden', polarity: 'neutral', stacks: 1, visibility: 'gm_only', expiresOn: 'manual' } as const
+    sync.receive({ type: 'room.gmChanged', seq: 1, requestId: 'up', gmId: 'player-a', statuses: [secret] })
+    expect(sync.getConfirmed()?.statuses).toEqual([secret])
+    sync.receive({ type: 'room.batched', seq: 2, requestId: 'down', events: [{ type: 'room.gmChanged', seq: 2, requestId: 'down-0', gmId: 'player-b', statuses: [] }] })
+    expect(sync.getConfirmed()?.statuses).toEqual([])
+    sync.destroy()
+  })
+})

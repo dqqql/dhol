@@ -347,3 +347,59 @@ describe('Room V2 command commits', () => {
     expect(hpOnly.event).toMatchObject({ type: 'combat.damageResolved', hpMarked: 2, armorMarked: 0 })
   })
 })
+
+describe('authoritative status transitions', () => {
+  it('only ticks a bound PC on a committed non-reaction roll, once per request', async () => {
+    const { db, commands } = fixture()
+    db.characterHeader = name => ({ name, generation: 1, position: 0 })
+    db.tickStatuses = vi.fn(() => [])
+    await commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'auto', protocolVersion: 2, patch: { statusAutomationEnabled: true } })
+    await commands.mutate('player-a', 'A', { type: 'character.bindOwner', protocolVersion: 2, requestId: 'bind', name: 'Hero', generation: 1, playerId: 'player-a' })
+    const roll = { type: 'dice.roll', protocolVersion: 2, requestId: 'roll', payload: {
+      mode: 'dual', repeat: 1, modifier_mode: 'normal', source_character_name: 'Hero', modifier: 0, dice: [] as [],
+    } } as const
+    for (const clearOn of ['on_roll', 'scene_end', 'spotlight_start'] as const) {
+      await commands.mutate('player-a', 'A', { type: 'status.tickClear', actorKey: 'pc:Hero', clearOn, requestId: clearOn, protocolVersion: 2 })
+    }
+    await commands.mutate('player-b', 'B', roll)
+    await commands.mutate('player-a', 'A', { ...roll, requestId: 'react', payload: { ...roll.payload, reaction: true } })
+    expect(db.tickStatuses).not.toHaveBeenCalled()
+    await commands.mutate('player-a', 'A', roll)
+    await commands.mutate('player-a', 'A', roll)
+    expect(db.tickStatuses).toHaveBeenCalledExactlyOnceWith('on_roll', 'pc:Hero')
+  })
+
+  it('leaves legacy HP expiry alone with automation disabled', async () => {
+    const { db, commands } = fixture()
+    db.characterHeader = name => ({ name, generation: 1, position: 0 })
+    db.resources = () => ({ hp: [true], armor: [], stress: [], hope: 0, hopeMax: 6 })
+    db.expireStatuses = vi.fn()
+    const clear = { type: 'character.setMark', name: 'Hero', generation: 1, resource: 'hp', index: 0, marked: false, protocolVersion: 2 } as const
+    await commands.mutate('gm', 'GM', { ...clear, requestId: 'off' })
+    expect(db.expireStatuses).not.toHaveBeenCalled()
+    await commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'auto', protocolVersion: 2, patch: { statusAutomationEnabled: true } })
+    await commands.mutate('gm', 'GM', { ...clear, requestId: 'on' })
+    expect(db.expireStatuses).toHaveBeenCalledExactlyOnceWith('pc:Hero', 'on_hp_cleared')
+  })
+
+  it('ends spotlight on deletion and rejects late token lines inside the write', async () => {
+    const { db, commands } = fixture()
+    const meta = db.metaRow
+    let exists = true
+    db.metaRow = () => ({ ...meta()!, spotlight_token_id: 't' })
+    db.tickStatuses = vi.fn(() => [])
+    const save = vi.fn(() => true)
+    Object.assign(db, {
+      mapToken: (id: string) => id === 't' && !exists ? null : { id, binding: { kind: 'character', characterName: 'Hero' } },
+      mapHasStroke: () => false, mapHasVfx: () => false, saveMapItem: save, deleteMapItem: () => { exists = false },
+    })
+    await commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'auto', protocolVersion: 2, patch: { statusAutomationEnabled: true, mapVfxEnabled: true } })
+    const line = { type: 'map.vfx.create', protocolVersion: 2, vfx: { id: 'vfx', fxId: 'ray', geometry: { kind: 'token_line', fromTokenId: 't', toTokenId: 'other' } } } as const
+    await commands.mutate('gm', 'GM', { ...line, requestId: 'early' })
+    const deleted = await commands.mutate('gm', 'GM', { type: 'map.token.delete', id: 't', requestId: 'delete', protocolVersion: 2 })
+    expect(deleted.event).toMatchObject({ type: 'map.token.deleted', statuses: [] })
+    expect(db.tickStatuses).toHaveBeenCalledExactlyOnceWith('spotlight_end', 'pc:Hero')
+    await expect(commands.mutate('gm', 'GM', { ...line, requestId: 'late' })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    expect(save).toHaveBeenCalledOnce()
+  })
+})

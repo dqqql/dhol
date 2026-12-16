@@ -100,7 +100,11 @@ function restoreState(value: unknown): { name: string; fear: number; automation:
   const statuses = (room.statuses ?? []).map(validateActorStatus)
   if (statuses.length > 200 || new Set(statuses.map(status => status.id)).size !== statuses.length || statuses.some(status => statuses.filter(other => other.actorKey === status.actorKey).length > 24 || status.actorKey.startsWith('pc:') && !characters.some(character => character.sheet.name === status.actorKey.slice(3)))) throw new Error('INVALID_BACKUP')
   const statusDefs = room.statusDefs === undefined ? [] : validateRoomStatusDefs(room.statusDefs)
-  const map = parseRoomMap(room.map)
+  const parsedMap = parseRoomMap(room.map)
+  const tokenIds = new Set(parsedMap.tokens.map(token => token.id))
+  const map = parsedMap.groundVfx?.some(item => item.geometry.kind === 'token_line' && (!tokenIds.has(item.geometry.fromTokenId) || !tokenIds.has(item.geometry.toTokenId)))
+    ? { ...parsedMap, groundVfx: parsedMap.groundVfx.filter(item => item.geometry.kind !== 'token_line' || (tokenIds.has(item.geometry.fromTokenId) && tokenIds.has(item.geometry.toTokenId))) }
+    : parsedMap
   const sceneActive = typeof room.sceneActive === 'boolean' ? room.sceneActive : false
   const spotlightTokenId = typeof room.spotlightTokenId === 'string' && map.tokens.some(token => token.id === room.spotlightTokenId) ? room.spotlightTokenId : null
   const characterActions = Object.fromEntries(Object.entries(room.characterActions ?? {}).filter(([name]) => characters.some(item => item.sheet.name === name)).map(([name, actions]) => [name, validateActionPackJson(actions)]))

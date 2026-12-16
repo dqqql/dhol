@@ -36,7 +36,7 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'combat.damageResolved': return event.resources ? { ...base, characters: room.characters.map(character => character.name === event.characterName && character.generation === event.generation ? { ...character, resources: event.resources! } : character) } : base
     case 'room.fearChanged': return { ...base, fear: event.fear }
     case 'room.automationChanged': return { ...base, automation: event.automation }
-    case 'room.gmChanged': return { ...base, gmId: event.gmId }
+    case 'room.gmChanged': return { ...base, gmId: event.gmId, statuses: event.statuses ?? room.statuses?.filter(status => status.visibility !== 'gm_only') }
     case 'dice.rolled': return { ...base, dice: [...room.dice, event.roll].slice(-50),
       ...(event.fear ? { fear: event.fear } : {}),
       ...(event.characterResources ? { characters: room.characters.map(character => character.name === event.characterResources?.name && character.generation === event.characterResources.generation ? { ...character, resources: event.characterResources.resources } : character) } : {}), ...(event.statuses ? { statuses: event.statuses } : {}) }
@@ -48,6 +48,7 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'map.token.changed': return { ...base, map: { ...map, tokens: map.tokens.some(item => item.id === event.token.id) ? map.tokens.map(item => item.id === event.token.id ? event.token : item) : [...map.tokens, event.token] } }
     case 'map.token.deleted': return {
       ...base,
+      ...(event.statuses ? { statuses: event.statuses } : {}),
       ...(room.spotlightTokenId === event.id ? { spotlightTokenId: null } : {}),
       map: {
         ...map,

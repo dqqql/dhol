@@ -42,4 +42,39 @@ describe('Room V2 backup restore', () => {
     expect(response?.status).toBe(200)
     expect(restored?.state.characters[0].resources).toEqual(resources)
   })
+
+  it('silently drops orphan token_line VFX while keeping valid VFX on restore', async () => {
+    const token = (id: string) => ({ id, image: 'warrior', name: id, x: 1, y: 1, labelColor: '#000000' })
+    const backup = {
+      schemaVersion: 2,
+      room: {
+        name: '孤线测试', fear: { value: 0, max: 12 }, xCard: { active: false, updatedAt: null },
+        characters: [], dice: [], clocks: [],
+        map: {
+          tokens: [token('a'), token('b')],
+          strokes: [],
+          groundVfx: [
+            { id: 'valid-line', fxId: 'ray', geometry: { kind: 'token_line', fromTokenId: 'a', toTokenId: 'b' }, createdBy: 'gm' },
+            { id: 'orphan-line', fxId: 'ray', geometry: { kind: 'token_line', fromTokenId: 'a', toTokenId: 'gone' }, createdBy: 'gm' },
+            { id: 'valid-point', fxId: 'fog', geometry: { kind: 'point', point: [2, 2] }, createdBy: 'gm' },
+          ],
+        },
+      },
+      characters: [],
+    }
+    let restored: { state: { map: { groundVfx?: Array<{ id: string }> } } } | undefined
+    const env = {
+      SESSION_SECRET: 'backup-test-secret',
+      ROOMS_V2: { getByName: () => ({ fetch: async (request: Request) => {
+        restored = await request.json() as typeof restored
+        return Response.json({ room: { roomId: 'restored-room', inviteCode: 'ABC123' }, player: { id: 'creator', nickname: '甲' } })
+      } }) },
+    } as unknown as RoomV2Env
+
+    const response = await routeRoomV2(new Request('https://room.test/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'CF-Connecting-IP': 'backup-orphan-test' }, body: JSON.stringify({ nickname: '甲', backup }),
+    }), env)
+    expect(response?.status).toBe(200)
+    expect(restored?.state.map.groundVfx?.map(item => item.id)).toEqual(['valid-line', 'valid-point'])
+  })
 })

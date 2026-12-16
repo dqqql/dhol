@@ -180,13 +180,14 @@ export function resourcesFromSheet(sheet: CharacterSheetJson): CharacterResource
   }
 }
 
+export const findTrait = (value: unknown): CharacterAttribute | null => {
+  if (typeof value !== 'string') return null
+  const lower = value.toLowerCase()
+  return CHARACTER_ATTRIBUTES.find(trait => lower.includes(trait) || value.includes(ACTION_TRAIT_ZH[trait])) ?? null
+}
+
 export function summaryFromSheet(sheet: CharacterSheetJson, resources: CharacterResources, generation: number, position: number): CharacterSummary {
   const proficiency = Array.isArray(sheet.proficiency) ? Math.max(1, sheet.proficiency.filter(Boolean).length) : Number.isInteger(sheet.proficiency) && (sheet.proficiency as number) >= 1 ? sheet.proficiency as number : null
-  const findTrait = (value: unknown): CharacterAttribute | null => {
-    if (typeof value !== 'string') return null
-    const lower = value.toLowerCase()
-    return CHARACTER_ATTRIBUTES.find(trait => lower.includes(trait) || value.includes(ACTION_TRAIT_ZH[trait])) ?? null
-  }
   const cardTrait = Array.isArray(sheet.cards) ? sheet.cards.map(card => {
     if (!card || typeof card !== 'object') return null
     const item = card as Record<string, unknown>
