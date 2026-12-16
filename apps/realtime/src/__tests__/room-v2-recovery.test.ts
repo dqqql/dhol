@@ -1,3 +1,5 @@
+import delivery from '../../../../packages/shared/src/__tests__/fixtures/p7-v2.json'
+import { parseCharacterDelivery } from '../../../../packages/shared/src/room-v2-validation'
 import { describe, expect, it } from 'vitest'
 import { createRoomV2Fixture } from '../../../../packages/shared/src/__tests__/fixtures/room-v2-fixture'
 import daggerheart from '../../../../packages/shared/src/__tests__/fixtures/daggerheart-sheet.json'
@@ -70,9 +72,9 @@ describe('Room V2 recovery contract', () => {
       advance: next => { seq = next },
       saveReceipt: (actor, requestId, hash, receiptSeq, result) => { receipts.set(`${actor}:${requestId}`, { payload_hash: hash, seq: receiptSeq, result_json: JSON.stringify(result) }) },
       saveResources: (_name, next) => { resources = structuredClone(next) },
-      saveCharacter: (_name, nextGeneration, _position, delivered) => {
+      saveCharacter: (_name, nextGeneration, _position, _delivered, _summary, nextResources) => {
         generation = nextGeneration
-        resources = structuredClone(resourcesFromSheet(delivered))
+        resources = structuredClone(nextResources)
       },
       deleteCharacter: () => undefined, saveDice: () => undefined, clearDice: () => undefined,
       saveRoomLog: () => undefined, clearRoomLog: () => undefined,
@@ -93,5 +95,16 @@ describe('Room V2 recovery contract', () => {
     expect(retry.ack).toEqual(first.ack)
     expect(retry.action).toBe(first.action)
     expect(retry.duplicate).toBe(true)
+
+    const sent = parseCharacterDelivery(JSON.stringify(delivery)).sheet
+    const replacement = { ...sent, name: ' ' + sheet.name.trim() + ' ' }
+    const updated = await commands.replace('delivery', 'delivery-2', replacement)
+    expect(updated.action).toBe('updated')
+    expect(updated.event).toMatchObject({ type: 'character.replaced', name: sheet.name.trim(),
+      summary: { spellcastTrait:null, resources: resourcesFromSheet(sent) } })
+    expect(db.resources(sheet.name)).toEqual(resourcesFromSheet(sent))
+    expect(db.resources(sheet.name)?.gold?.[2]).toBe(true)
+    expect(db.resources(sheet.name)?.stress[0]).toBe(false)
+    expect((await commands.replace('delivery', 'delivery-2', replacement)).duplicate).toBe(true)
   })
 })

@@ -182,3 +182,11 @@ describe('profession display resolution', () => {
     expect(professionFromSheet({ ...dagger, profession: '先锋' })).toBe('先锋')
   })
 })
+
+it('respects explicit null before considering legacy card text', () => {
+  const sheet = {...dagger, cards:[{type:'subclass',description:'知识检定'}]}
+  const value=(s:CharacterSheetJson)=>summaryFromSheet(s,resourcesFromSheet(s),1,0).spellcastTrait
+  expect(value(sheet)).toBe('knowledge')
+  expect(value({...sheet,spellcastTrait:null})).toBeNull()
+  expect(value({...sheet,spellcastTrait:'presence'})).toBe('presence')
+})

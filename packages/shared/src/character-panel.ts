@@ -197,7 +197,10 @@ export function summaryFromSheet(sheet: CharacterSheetJson, resources: Character
     if (!/subclass|profession|class|子职业|职业/.test(category)) return null
     return findTrait([item.description, item.text].filter(x => typeof x === 'string').join(' '))
   }).find(Boolean) : null
-  const spellcastTrait = findTrait(sheet.spellcastTrait) ?? findTrait(sheet.spellcast) ?? cardTrait ?? null
+  // A delivered null deliberately clears any previous or inferred casting trait.
+  const spellcastTrait = Object.prototype.hasOwnProperty.call(sheet, 'spellcastTrait')
+    ? findTrait(sheet.spellcastTrait)
+    : findTrait(sheet.spellcast) ?? cardTrait ?? null
   const shownAttribute = (key: CharacterAttribute) => sheet.desktopView ? display(sheet.desktopView.attributes[key]) : attribute(sheet[key])
   const primaryWeapon = weaponDisplay(sheet, 'primary')
   const secondaryWeapon = weaponDisplay(sheet, 'secondary')

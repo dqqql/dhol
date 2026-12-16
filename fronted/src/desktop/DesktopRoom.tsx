@@ -1598,7 +1598,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     {detail && detailState && (
       <CharacterDetailDialog
         name={detail.character.name}
-        spellcastTrait={liveDetail?.spellcastTrait ?? detail.character.spellcastTrait}
+        spellcastTrait={liveDetail ? liveDetail.spellcastTrait : detail.character.spellcastTrait}
         state={detailState}
         ready={ready && (isGm || room?.characterBindings?.[detail.character.name] === session.playerId || canControlUnboundCharacter)}
         onClose={closeDetail}

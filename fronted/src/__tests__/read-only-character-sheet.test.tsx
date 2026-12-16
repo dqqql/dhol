@@ -1,3 +1,5 @@
+import delivery from '../../../packages/shared/src/__tests__/fixtures/p7-v2.json'
+import { resourcesFromSheet, summaryFromSheet } from '@dhgc/shared/desktop'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import ReadOnlyCharacterSheet from '../desktop/components/character-panel/ReadOnlyCharacterSheet'
@@ -85,4 +87,25 @@ describe('read-only character sheet', () => {
     expect(withoutTrait).toContain('施法属性')
     expect(withoutTrait).toContain('sheet-spellcast-val">—</span>')
   })
+})
+
+it('shows only populated companion data and handles custom cards in both decks',()=>{
+  const render=(data:Record<string,unknown>)=>renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={{ruleSetId:'daggerheart',name:'阿岚',hope:1,...data}} resources={{hope:1,hopeMax:6,hp:[],stress:[],armor:[]}}/>)
+  expect(render({companionStressMax:0,companionStress:[false],trainingOptions:{aware:[false]}})).not.toContain('游侠伙伴')
+  const custom={id:'v',name:'星图',type:'variant',variantSpecial:{realType:'星象'},level:2}
+  const html=render({cards:[{...custom,cardSelectDisplay:{item3:'RC.0'}}],inventory_cards:[{...custom,召回:2}],
+    companionName:'星河',companionDescription:'银色',companionStress:[true,false],companionStressMax:2,trainingOptions:{aware:[true]}})
+  expect(html.match(/星象/g)).toHaveLength(2)
+  for(const text of ['回想费用 0','回想费用 2','游侠伙伴','星河','银色','1 / 2','警觉']) expect(html).toContain(text)
+  expect(html).not.toContain('野兽形态')
+  expect(render({cards:[{name:'狼',type:'variant'}]})).toContain('野兽形态')
+})
+
+it('keeps both ancestries, pairs sparse experience rows and matches the current room summary',()=>{
+  const sheet=delivery.sheet as CharacterSheetJson
+  const resources=resourcesFromSheet(sheet)
+  const summary=summaryFromSheet(sheet,resources,1,0)
+  expect(summary.spellcastTrait).toBeNull()
+  const html=renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={sheet} resources={resources} spellcastTrait={summary.spellcastTrait}/>)
+  for (const text of ['人类','精灵','引路者','>-1<','阿云','星图','星象','回想费用 0','sheet-spellcast-val">—']) expect(html).toContain(text)
 })

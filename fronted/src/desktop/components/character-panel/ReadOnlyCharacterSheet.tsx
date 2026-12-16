@@ -148,10 +148,20 @@ function storyEntries(value: unknown): { question: string; answer: string }[] {
   }) : []
 }
 
-function DomainCardMeta({ card }: { card: SheetRecord }) {
-  if (card.type !== 'domain') return null
+function cardType(card: SheetRecord) {
+  const type = scalar(card.type) ?? ''
+  const real = scalar(record(card.variantSpecial)?.realType ?? card.realType)
+  if (type === 'variant' && real) return { ...TYPE_CONFIG.variant, label: real }
+  return Object.prototype.hasOwnProperty.call(TYPE_CONFIG, type) ? TYPE_CONFIG[type] : { label: '卡牌', cls: '' }
+}
+
+function CardMeta({ card }: { card: SheetRecord }) {
+  const custom = card.type === 'variant' && cardType(card).label !== '野兽形态'
+  if (card.type !== 'domain' && !custom) return null
   const level = scalar(card.level ?? card['等级'])
-  const recall = scalar(card.recallCost ?? card.recall ?? card['回想'])
+  const display = scalar(record(card.cardSelectDisplay)?.item3)
+  const recall = scalar(card.recallCost ?? card.recall ?? card['回想'] ?? card['召回'] ?? card['回想费用'] ?? card['召回费用']
+    ?? display?.match(/^RC\.\s*(\d+)$/i)?.[1])
   if (level === null && recall === null) return null
   return (
     <span className="sheet-card-cell__domain-meta">
@@ -159,6 +169,46 @@ function DomainCardMeta({ card }: { card: SheetRecord }) {
       {recall !== null && <span>回想费用 {recall}</span>}
     </span>
   )
+}
+
+const trainingNames = {
+  intelligent: '聪慧', radiantInDarkness: '黑暗中的光', creatureComfort: '生物慰藉',
+  armored: '装甲', vicious: '凶猛', resilient: '坚韧', bonded: '羁绊', aware: '警觉',
+}
+
+function Companion({ sheet }: { sheet: SheetRecord }) {
+  const options = record(sheet.trainingOptions)
+  const training = Object.entries(trainingNames).flatMap(([key, label]) => {
+    const marks = options?.[key]
+    const count = Array.isArray(marks) ? marks.filter(mark => mark === true).length : 0
+    return count ? [label + (count > 1 ? ' × ' + count : '')] : []
+  })
+  const bonuses = Array.isArray(sheet.companionExperienceValue) ? sheet.companionExperienceValue : []
+  const experiences = Array.isArray(sheet.companionExperience) ? sheet.companionExperience.flatMap((item, i) => {
+    const name = scalar(item)
+    return name ? [[name, scalar(bonuses[i])].filter(Boolean).join(' ')] : []
+  }) : []
+  const limit = Number(sheet.companionStressMax)
+  const max = Number.isInteger(limit) && limit > 0 ? limit : 3
+  const used = Array.isArray(sheet.companionStress) ? sheet.companionStress.slice(0, max).filter(Boolean).length : 0
+  const fields = [
+    ['名称', scalar(sheet.companionName)], ['描述', scalar(sheet.companionDescription)],
+    ['攻击与射程', scalar(sheet.companionWeapon)], ['攻击骰', scalar(sheet.companionRange)],
+    ['闪避', scalar(sheet.companionEvasion)], ['经历', experiences.join(' · ')], ['训练', training.join(' · ')],
+  ].filter(([, value]) => value)
+  if (!fields.length && !used && !(limit > 0)) return null
+  fields.push(['压力', used + ' / ' + max])
+  return <section className="sheet-block">
+    <header className="sheet-block__head"><h3 className="sheet-block__title">游侠伙伴</h3></header>
+    <div className="sheet-block__body">
+      <div className="sheet-backstory-questions">
+        {fields.map(([label, value]) => <div key={label} className="sheet-backstory-col">
+          <header className="sheet-backstory-head"><span className="sheet-backstory-title">{label}</span></header>
+          <div className="sheet-backstory-body"><p>{value}</p></div>
+        </div>)}
+      </div>
+    </div>
+  </section>
 }
 
 // ===== WEAPON / ARMOR CARDS =====
@@ -348,6 +398,7 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
   const professionName = professionFromSheet(sheet)
   const subclassName = scalar(sheet.subclassRef && typeof sheet.subclassRef === 'object' && 'name' in sheet.subclassRef ? sheet.subclassRef.name : sheet.subclass)
   const ancestry1 = scalar(sheet.ancestry1Ref && typeof sheet.ancestry1Ref === 'object' && 'name' in sheet.ancestry1Ref ? sheet.ancestry1Ref.name : sheet.ancestry1)
+  const ancestry2 = sheet.mixedAncestryEnabled ? scalar(record(sheet.ancestry2Ref)?.name ?? sheet.ancestry2) : null
   const community = scalar(sheet.communityRef && typeof sheet.communityRef === 'object' && 'name' in sheet.communityRef ? sheet.communityRef.name : sheet.community)
   const levelNum = scalar(sheet.level) ?? '1'
 
@@ -357,8 +408,12 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
     ? explicitSpellcastTrait
     : (() => { try { return summaryFromSheet(originalSheet, resources, 1, 0).spellcastTrait ?? null } catch { return null } })()
   const spellcastLabel = resolvedSpellcast ? ACTION_TRAIT_ZH[resolvedSpellcast] : '—'
-  const experiences = list(sheet.experience)
-  const expValues = list(sheet.experienceValues)
+  const bonuses = Array.isArray(sheet.experienceValues) ? sheet.experienceValues : []
+  const experiences = Array.isArray(sheet.experience) ? sheet.experience.flatMap((item, index) => {
+    const name = scalar(item)
+    const value = scalar(bonuses[index]) ?? '0'
+    return name ? [{ name, bonus: /^\d+$/.test(value) ? '+' + value : value }] : []
+  }) : []
 
   // 3. Hope Feature Extraction
   let hopeContent: string | null = null
@@ -411,6 +466,7 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
           {professionName && <span className="sheet-tag">{professionName}</span>}
           {subclassName && <span className="sheet-tag">{subclassName}</span>}
           {ancestry1 && <span className="sheet-tag">{ancestry1}</span>}
+          {ancestry2 && <span className="sheet-tag">{ancestry2}</span>}
           {community && <span className="sheet-tag">{community}</span>}
           <span className="sheet-tag sheet-tag--level">{levelNum} 级</span>
         </div>
@@ -453,8 +509,8 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
                   {experiences.length > 0 ? (
                     experiences.map((exp, i) => (
                       <tr key={i}>
-                        <td className="sheet-exp-name">{exp}</td>
-                        <td className="sheet-exp-val">{expValues[i] ? `+${expValues[i]}` : '+0'}</td>
+                        <td className="sheet-exp-name">{exp.name}</td>
+                        <td className="sheet-exp-val">{exp.bonus}</td>
                       </tr>
                     ))
                   ) : (
@@ -576,6 +632,7 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
         </div>
       </section>
 
+      {sheet.ruleSetId === 'daggerheart' && <Companion sheet={sheet} />}
       {martialStances && <section className="sheet-block">
         <header className="sheet-block__head"><h3 className="sheet-block__title">武术架势</h3></header>
         <div className="sheet-block__body">
@@ -607,16 +664,15 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
           {activeCards.length > 0 ? (
             <div className="sheet-cards-grid">
               {activeCards.map((card, i) => {
-                const typeStr = String(card.type ?? '')
-                const typeConf = TYPE_CONFIG[typeStr] ?? { label: '卡牌', cls: '' }
+                const typeConf = cardType(card)
                 const classStr = scalar(card.class)
                 const descStr = scalar(card.description)
                 return (
-                  <article key={String(card.id ?? i)} className="sheet-card-cell">
+                  <article key={i} className="sheet-card-cell">
                     <header className="sheet-card-cell__head">
                       <h4 className="sheet-card-cell__title">{scalar(card.name)}</h4>
                       <div className="sheet-card-cell__head-meta">
-                        <DomainCardMeta card={card} />
+                        <CardMeta card={card} />
                         <span className={`sheet-card-chip ${typeConf.cls}`}>{typeConf.label}</span>
                       </div>
                     </header>
@@ -643,16 +699,15 @@ export default function ReadOnlyCharacterSheet({ sheet: originalSheet, resources
           {vaultCards.length > 0 ? (
             <div className="sheet-cards-grid">
               {vaultCards.map((card, i) => {
-                const typeStr = String(card.type ?? '')
-                const typeConf = TYPE_CONFIG[typeStr] ?? { label: '卡牌', cls: '' }
+                const typeConf = cardType(card)
                 const classStr = scalar(card.class)
                 const descStr = scalar(card.description)
                 return (
-                  <article key={String(card.id ?? i)} className="sheet-card-cell">
+                  <article key={i} className="sheet-card-cell">
                     <header className="sheet-card-cell__head">
                       <h4 className="sheet-card-cell__title">{scalar(card.name)}</h4>
                       <div className="sheet-card-cell__head-meta">
-                        <DomainCardMeta card={card} />
+                        <CardMeta card={card} />
                         <span className={`sheet-card-chip ${typeConf.cls}`}>{typeConf.label}</span>
                       </div>
                     </header>
