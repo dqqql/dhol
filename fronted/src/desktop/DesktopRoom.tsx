@@ -1335,6 +1335,8 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       <StatusEditorDialog
         statusDefs={room.statusDefs ?? []}
         statusAutomationEnabled={automation.statusAutomationEnabled}
+        authorName={session.nickname}
+        roomCode={room.inviteCode}
         ready={ready}
         onSaveDef={async (def: RoomStatusDef) => {
           const requestId = sync.submit({ type: 'statusDef.save', def })

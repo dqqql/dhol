@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   BUILTIN_ROOM_STATUS_DEFS,
   BUILTIN_STATUS_ID_SET,
@@ -35,9 +35,58 @@ import { useModalDialog } from '../components/useModalDialog'
 import TokenIcon from '../map/token-icons'
 import TokenStatusBadges from '../map/TokenStatusBadges'
 import type { VfxSelection } from '../vfx/VfxPickerDialog'
+import ActionFeedbackDialog from '../actions/ActionFeedbackDialog'
 import { StatusGuideDialog } from './StatusGuideDialog'
 import '../actions/action-editor.css'
 import './status-editor.css'
+
+function stripMarkdownCodeFence(raw: string): string {
+  const trimmed = raw.trim()
+  const match = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed)
+  return match ? match[1].trim() : trimmed
+}
+
+function parseStatusImportText(raw: string, existingIds: ReadonlySet<string>): RoomStatusDef[] {
+  const cleaned = stripMarkdownCodeFence(raw)
+  if (!cleaned) throw new Error('请输入或选择状态 JSON 内容')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(cleaned)
+  } catch {
+    throw new Error('JSON 语法解析失败，请检查括号、引号与逗号')
+  }
+  const rawList: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { statuses?: unknown }).statuses)
+      ? (parsed as { statuses: unknown[] }).statuses
+      : parsed && typeof parsed === 'object'
+        ? [parsed]
+        : []
+  if (rawList.length === 0) throw new Error('JSON 中不包含任何状态定义')
+
+  const usedIds = new Set<string>([...existingIds, ...BUILTIN_STATUS_ID_SET])
+  const stamp = Date.now().toString(36)
+  return rawList.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`第 ${idx + 1} 条状态格式无效：必须为 JSON 对象`)
+    }
+    const item = entry as Record<string, unknown>
+    const rawId = typeof item.id === 'string' && /^[\w-]{1,64}$/.test(item.id.trim()) ? item.id.trim() : `status_${stamp}_${idx + 1}`
+    let nextId = rawId
+    let suffix = 2
+    while (usedIds.has(nextId)) {
+      const tail = `_${suffix++}`
+      nextId = `${rawId.slice(0, Math.max(1, 64 - tail.length))}${tail}`
+    }
+    usedIds.add(nextId)
+    try {
+      return validateRoomStatusDef({ ...item, id: nextId })
+    } catch {
+      const label = typeof item.name === 'string' && item.name.trim() ? `「${item.name.trim()}」` : `第 ${idx + 1} 条`
+      throw new Error(`状态${label}校验失败，请检查名称、极性、解除时机、修正项、触发器或特效 ID`)
+    }
+  })
+}
 
 const VfxPickerDialog = lazy(() => import('../vfx/VfxPickerDialog'))
 
@@ -97,6 +146,8 @@ function cloneStatusDefCopy(source: RoomStatusDef): RoomStatusDef {
 export default function StatusEditorDialog({
   statusDefs,
   statusAutomationEnabled,
+  authorName = '',
+  roomCode,
   ready,
   onSaveDef,
   onDeleteDef,
@@ -104,6 +155,8 @@ export default function StatusEditorDialog({
 }: {
   statusDefs: readonly RoomStatusDef[]
   statusAutomationEnabled: boolean
+  authorName?: string
+  roomCode?: string
   ready: boolean
   onSaveDef: (def: RoomStatusDef) => Promise<void> | void
   onDeleteDef: (id: string) => Promise<void> | void
@@ -117,6 +170,14 @@ export default function StatusEditorDialog({
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor')
   const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [jsonModalOpen, setJsonModalOpen] = useState(false)
+  const [jsonModalMode, setJsonModalMode] = useState<'import' | 'export'>('import')
+  const [exportScope, setExportScope] = useState<'current' | 'all'>('all')
+  const [jsonText, setJsonText] = useState('')
+  const [jsonError, setJsonError] = useState('')
+  const [jsonCopied, setJsonCopied] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const selectedIdRef = useRef(selectedId)
   const draftVersionRef = useRef(0)
   useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
@@ -316,6 +377,94 @@ export default function StatusEditorDialog({
     })
   }
 
+  const buildExportJson = (scope: 'current' | 'all'): string => {
+    const clean = (def: RoomStatusDef) => {
+      try { return validateRoomStatusDef(def) } catch { return def }
+    }
+    if (scope === 'current' && draft && !isBuiltinSelected) {
+      return JSON.stringify(clean(draft), null, 2)
+    }
+    return JSON.stringify(statusDefs.map(clean), null, 2)
+  }
+
+  const openJsonModal = (mode: 'import' | 'export') => {
+    setJsonModalMode(mode)
+    setJsonError('')
+    setJsonCopied(false)
+    if (mode === 'export') {
+      const scope: 'current' | 'all' = draft && !isBuiltinSelected ? 'current' : 'all'
+      setExportScope(scope)
+      setJsonText(buildExportJson(scope))
+    } else {
+      setJsonText('')
+    }
+    setJsonModalOpen(true)
+  }
+
+  const handleExportScopeChange = (scope: 'current' | 'all') => {
+    setExportScope(scope)
+    setJsonCopied(false)
+    setJsonText(buildExportJson(scope))
+  }
+
+  const handleDownloadJson = () => {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = exportScope === 'current' && draft ? `status-${draft.id}.json` : 'room-statuses.json'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const content = await file.text()
+      setJsonText(content)
+      setJsonError('')
+    } catch {
+      setJsonError('无法读取所选 JSON 文件')
+    }
+  }
+
+  const handleImportJson = async () => {
+    if (!ready || saving) return
+    let validated: RoomStatusDef[]
+    try {
+      validated = parseStatusImportText(jsonText, new Set(statusDefs.map(item => item.id)))
+    } catch (error) {
+      setJsonError(error instanceof Error ? error.message : 'JSON 校验失败')
+      return
+    }
+    if (statusDefs.length + validated.length > MAX_ROOM_STATUS_DEFS) {
+      setJsonError(`导入后将超过房间状态库上限（最多 ${MAX_ROOM_STATUS_DEFS} 条，当前 ${statusDefs.length} 条）`)
+      return
+    }
+    setSaving(true)
+    setJsonError('')
+    try {
+      for (const def of validated) {
+        await onSaveDef(def)
+      }
+      const first = validated[0]
+      if (first) {
+        draftVersionRef.current++
+        selectedIdRef.current = first.id
+        setSelectedId(first.id)
+        setDraft(structuredClone(first))
+      }
+      setJsonModalOpen(false)
+      setFeedback({ kind: 'ok', text: `已导入 ${validated.length} 条状态并同步到房间状态库` })
+    } catch (error) {
+      setJsonError(error instanceof Error ? error.message : '导入保存失败，请重试')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <dialog
       ref={dialogRef}
@@ -337,7 +486,10 @@ export default function StatusEditorDialog({
             {statusAutomationEnabled ? '状态自动化：已开启' : '状态自动化：仅标签模式'}
           </span>
           <button type="button" className="ae-btn" onClick={() => setGuideOpen(true)}>
-            使用指南
+            AI提示词
+          </button>
+          <button type="button" className="ae-btn" onClick={() => setFeedbackOpen(true)}>
+            建议/反馈
           </button>
         </div>
         <div className="ae-header__actions">
@@ -396,6 +548,26 @@ export default function StatusEditorDialog({
             >
               + 新建状态
             </button>
+            <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
+              <button
+                type="button"
+                className="ae-btn"
+                style={{ flex: 1 }}
+                disabled={!ready || statusDefs.length >= MAX_ROOM_STATUS_DEFS}
+                onClick={() => openJsonModal('import')}
+              >
+                导入 JSON
+              </button>
+              <button
+                type="button"
+                className="ae-btn"
+                style={{ flex: 1 }}
+                disabled={statusDefs.length === 0 && (!draft || isBuiltinSelected)}
+                onClick={() => openJsonModal('export')}
+              >
+                导出 JSON
+              </button>
+            </div>
           </div>
 
           <section className="ae-zone" aria-label="房间自定义状态">
@@ -1018,7 +1190,86 @@ export default function StatusEditorDialog({
           </div>
         </aside>
       </div>
+      {jsonModalOpen && (
+        <div className="ae-json-overlay" role="dialog" aria-modal="true" aria-label={jsonModalMode === 'export' ? '导出状态 JSON' : '导入状态 JSON'}>
+          <div className="ae-json-box">
+            <div className="ae-json-box__head">
+              <h3>{jsonModalMode === 'export' ? '导出状态 JSON' : '导入状态 JSON'}</h3>
+              <button type="button" className="ae-btn-sm" onClick={() => setJsonModalOpen(false)}>关闭</button>
+            </div>
+            {jsonModalMode === 'export' && (
+              <div style={{ display: 'flex', gap: '6px', padding: '0 14px 8px' }}>
+                {draft && !isBuiltinSelected && (
+                  <button
+                    type="button"
+                    className={`ae-btn ${exportScope === 'current' ? 'ae-btn--primary' : ''}`}
+                    onClick={() => handleExportScopeChange('current')}
+                  >
+                    当前状态
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`ae-btn ${exportScope === 'all' ? 'ae-btn--primary' : ''}`}
+                  disabled={statusDefs.length === 0}
+                  onClick={() => handleExportScopeChange('all')}
+                >
+                  全部自定义状态 ({statusDefs.length})
+                </button>
+              </div>
+            )}
+            <textarea
+              className="ae-json-textarea"
+              aria-label="状态 JSON"
+              readOnly={jsonModalMode === 'export'}
+              placeholder={jsonModalMode === 'import' ? '请粘贴单条状态 JSON（{...}）、状态数组（[...]）或 { "statuses": [...] }，支持自动去除 Markdown 代码块' : undefined}
+              value={jsonText}
+              onChange={e => {
+                if (jsonModalMode === 'export') return
+                setJsonText(e.target.value)
+                setJsonError('')
+              }}
+            />
+            {jsonError && <p className="ae-error-box" role="alert">{jsonError}</p>}
+            <div className="ae-json-box__actions">
+              {jsonModalMode === 'export' ? (
+                <>
+                  <button type="button" className="ae-btn" onClick={handleDownloadJson}>
+                    下载 .json
+                  </button>
+                  <button
+                    type="button"
+                    className="ae-btn ae-btn--primary"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(jsonText).then(() => setJsonCopied(true)).catch(() => undefined)
+                    }}
+                  >
+                    {jsonCopied ? '已复制到剪贴板' : '复制到剪贴板'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={e => void handleImportFile(e)}
+                  />
+                  <button type="button" className="ae-btn" onClick={() => fileInputRef.current?.click()}>
+                    选择 .json 文件
+                  </button>
+                  <button type="button" className="ae-btn ae-btn--primary" disabled={!ready || saving} onClick={() => void handleImportJson()}>
+                    {saving ? '导入中…' : '校验并导入'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {guideOpen && <StatusGuideDialog onClose={() => setGuideOpen(false)} />}
+      {feedbackOpen && <ActionFeedbackDialog onClose={() => setFeedbackOpen(false)} authorName={authorName} roomCode={roomCode ?? ''} />}
       {vfxPickerOpen && !isBuiltinSelected && activeDef && (
         <Suspense fallback={null}>
           <VfxPickerDialog

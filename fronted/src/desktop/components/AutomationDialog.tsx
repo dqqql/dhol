@@ -55,7 +55,7 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const allMapOptions = automation.enabled && automation.mapEnabled && automation.mapCombatBinding && automation.playerTokenStatus.enabled && (!automation.enemyEnabled || (automation.damagePromptOnHit && automation.enemyTokenStatus.enabled))
   const allActionOptions = automation.enabled && automation.actionEditor && automation.autoEnemyDamage
   const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled && !automation.actionEditor && !automation.autoEnemyDamage
-  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions ? 2 : 1
+  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions && automation.mapVfxEnabled && automation.statusAutomationEnabled ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
   const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation); if (patch) onChange(patch) }
   const sideLabels: Record<TokenStatusSide, string> = { top: '上', bottom: '下', left: '左', right: '右' }

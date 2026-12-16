@@ -770,7 +770,8 @@ describe('action-runner status automation integration', () => {
     expect(result.mapTokens?.find(t => t.id === 'e1')?.x).toBeGreaterThan(4)
   })
 
-  it('opens and closes the Status Editor Guide with all streamlined sections', () => {
+  it('opens AI提示词 modal with schema, 20 VFX IDs, and copy button, plus 建议/反馈 reusing ActionFeedbackDialog', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ items: [] }))
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -779,6 +780,8 @@ describe('action-runner status automation integration', () => {
         <StatusEditorDialog
           statusDefs={[]}
           statusAutomationEnabled={true}
+          authorName="阿岚"
+          roomCode="ABC123"
           ready={true}
           onSaveDef={vi.fn()}
           onDeleteDef={vi.fn()}
@@ -786,17 +789,92 @@ describe('action-runner status automation integration', () => {
         />,
       )
     })
-    const guideBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('使用指南'))
-    expect(guideBtn).toBeTruthy()
-    act(() => { guideBtn!.click() })
+    const aiBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'AI提示词')
+    expect(aiBtn).toBeTruthy()
+    act(() => { aiBtn!.click() })
     const guideDialog = container.querySelector('.ae-guide-dialog')
     expect(guideDialog).toBeTruthy()
-    expect(guideDialog?.textContent).toContain('状态编辑器使用指南')
-    expect(guideDialog?.textContent).toContain('主积木')
-    expect(guideDialog?.textContent).toContain('永久修正')
-    expect(guideDialog?.textContent).toContain('触发器')
-    expect(guideDialog?.textContent).toContain('持续状态特效')
-    expect(guideDialog?.textContent).toContain('状态自动化独立开关')
+    expect(guideDialog?.textContent).toContain('AI提示词')
+    expect(guideDialog?.textContent).toContain('复制提示词')
+    expect(guideDialog?.textContent).toContain('clearOn')
+    expect(guideDialog?.textContent).toContain('rollScope')
+    expect(guideDialog?.textContent).toContain('preventArmorMark')
+    expect(guideDialog?.textContent).toContain('burn（灼烧）')
+    expect(guideDialog?.textContent).toContain('ward（魔法护罩）')
+    act(() => { findButton(container, '关闭').click() })
+
+    const feedbackBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '建议/反馈')
+    expect(feedbackBtn).toBeTruthy()
+    act(() => { feedbackBtn!.click() })
+    expect(container.textContent).toContain('反馈 / 建议')
+    act(() => { root.unmount() })
+    container.remove()
+    fetchSpy.mockRestore()
+  })
+
+  it('imports markdown-fenced status JSON with ID deduplication and exports clean JSON', async () => {
+    const existing: RoomStatusDef = {
+      id: 'burning_flame',
+      name: '已有灼烧',
+      polarity: 'debuff',
+      clearOn: 'manual',
+      modifiers: [],
+      triggers: [],
+    }
+    const onSaveDef = vi.fn().mockResolvedValue(undefined)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        <StatusEditorDialog
+          statusDefs={[existing]}
+          statusAutomationEnabled={true}
+          ready={true}
+          onSaveDef={onSaveDef}
+          onDeleteDef={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    // Export JSON
+    act(() => { findButton(container, '导出 JSON').click() })
+    const exportArea = container.querySelector('textarea[aria-label="状态 JSON"]') as HTMLTextAreaElement
+    expect(exportArea).toBeTruthy()
+    expect(JSON.parse(exportArea.value)).toMatchObject({ id: 'burning_flame', name: '已有灼烧' })
+    act(() => { findButton(container, '关闭').click() })
+
+    // Import invalid JSON shows clear error
+    const setTextarea = (el: HTMLTextAreaElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(el, value)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    act(() => { findButton(container, '导入 JSON').click() })
+    const importArea = container.querySelector('textarea[aria-label="状态 JSON"]') as HTMLTextAreaElement
+    act(() => { setTextarea(importArea, '{"id":"bad","name":"","polarity":"debuff","clearOn":"manual","modifiers":[],"triggers":[]}') })
+    await act(async () => { findButton(container, '校验并导入').click() })
+    expect(container.textContent).toContain('校验失败')
+    expect(onSaveDef).not.toHaveBeenCalled()
+
+    // Import fenced { statuses: [...] } with colliding ID -> deduplicates and saves
+    const fenced = '```json\n' + JSON.stringify({
+      statuses: [{
+        id: 'burning_flame',
+        name: '新灼烧',
+        polarity: 'debuff',
+        clearOn: 'spotlight_end',
+        clearCount: 2,
+        modifiers: [{ id: 'm1', kind: 'evasion', value: -1 }],
+        triggers: [],
+      }],
+    }) + '\n```'
+    act(() => { setTextarea(importArea, fenced) })
+    await act(async () => { findButton(container, '校验并导入').click() })
+    expect(onSaveDef).toHaveBeenCalledTimes(1)
+    expect(onSaveDef.mock.calls[0][0]).toMatchObject({ id: 'burning_flame_2', name: '新灼烧', clearOn: 'spotlight_end', clearCount: 2 })
+
     act(() => { root.unmount() })
     container.remove()
   })
