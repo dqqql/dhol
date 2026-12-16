@@ -42,8 +42,9 @@ const PRESETS: Array<{ label: string; color: string }> = [
   { label: '全自动', color: 'var(--ink)' },
 ]
 
-export default function AutomationDialog({ automation, ready, onChange, onClose }: {
+export default function AutomationDialog({ automation, betaEnabled = true, ready, onChange, onClose }: {
   automation: RoomAutomationSettings
+  betaEnabled?: boolean
   ready: boolean
   onChange: (patch: RoomAutomationPatch) => void
   onClose: () => void
@@ -55,9 +56,10 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
   const allMapOptions = automation.enabled && automation.mapEnabled && automation.mapCombatBinding && automation.playerTokenStatus.enabled && (!automation.enemyEnabled || (automation.damagePromptOnHit && automation.enemyTokenStatus.enabled))
   const allActionOptions = automation.enabled && automation.actionEditor && automation.autoEnemyDamage
   const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled && !automation.actionEditor && !automation.autoEnemyDamage
-  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions && automation.mapVfxEnabled && automation.statusAutomationEnabled ? 2 : 1
+  const betaFullReady = !betaEnabled || (automation.mapVfxEnabled && automation.statusAutomationEnabled)
+  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions && betaFullReady ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
-  const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation); if (patch) onChange(patch) }
+  const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation, betaEnabled); if (patch) onChange(patch) }
   const sideLabels: Record<TokenStatusSide, string> = { top: '上', bottom: '下', left: '左', right: '右' }
   const mapDepReason = !automation.mapEnabled ? '需先开启地图' : null
   const enemyDepReason = !automation.mapEnabled && !automation.enemyEnabled
@@ -115,14 +117,16 @@ export default function AutomationDialog({ automation, ready, onChange, onClose 
           <div><strong>{option.title}</strong><p>{option.description}</p></div>
           {toggle(automation[option.key], () => onChange({ [option.key]: !automation[option.key] }), option.title)}
         </div>)}
-        <div className="automation-row">
-          <div><strong>地图特效</strong><p>开启后，所有房间成员可即兴播放、在行动与状态中触发特效，并放置或清除地面持续特效。</p></div>
-          {toggle(automation.mapVfxEnabled, () => onChange({ mapVfxEnabled: !automation.mapVfxEnabled }), '地图特效')}
-        </div>
-        <div className="automation-row">
-          <div><strong>状态自动化</strong><p>独立开关：开启后状态会自动派生角色卡数值、执行触发器、拦截禁止移动与禁止标甲；关闭时状态仅作视觉标签与提醒文本。</p></div>
-          {toggle(automation.statusAutomationEnabled, () => onChange({ statusAutomationEnabled: !automation.statusAutomationEnabled }), '状态自动化')}
-        </div>
+        {betaEnabled && <>
+          <div className="automation-row">
+            <div><strong>地图特效</strong><p>开启后，所有房间成员可即兴播放、在行动与状态中触发特效，并放置或清除地面持续特效。</p></div>
+            {toggle(automation.mapVfxEnabled, () => onChange({ mapVfxEnabled: !automation.mapVfxEnabled }), '地图特效')}
+          </div>
+          <div className="automation-row">
+            <div><strong>状态自动化</strong><p>独立开关：开启后状态会自动派生角色卡数值、执行触发器、拦截禁止移动与禁止标甲；关闭时状态仅作视觉标签与提醒文本。</p></div>
+            {toggle(automation.statusAutomationEnabled, () => onChange({ statusAutomationEnabled: !automation.statusAutomationEnabled }), '状态自动化')}
+          </div>
+        </>}
       </section>
       <section className="automation-section" aria-labelledby="automation-dice-title">
         <div className="automation-section__head">

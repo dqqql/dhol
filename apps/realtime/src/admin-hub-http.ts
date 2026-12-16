@@ -63,5 +63,16 @@ export async function routeAdminHub(request: Request, env: RoomV2Env): Promise<R
     if (body && utf8Bytes(body) > 4000) return cors(json({ code: 'VALIDATION_ERROR' }, 413))
     return cors(await hub.fetch(new Request(`https://admin.internal/internal/admin-hub/feedback/${feedbackMatch[1]}${feedbackMatch[2] ?? ''}`, { method: request.method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body })))
   }
+  if (admin && path === '/api/v2/admin/beta-gate' && request.method === 'GET') return cors(await hub.fetch('https://admin.internal/internal/admin-hub/beta-gate'))
+  if (admin && (path === '/api/v2/admin/beta-gate/mode' || path === '/api/v2/admin/beta-gate/rooms') && request.method === 'POST') {
+    const body = await request.text()
+    if (utf8Bytes(body) > 2000) return cors(json({ code: 'VALIDATION_ERROR' }, 413))
+    return cors(await hub.fetch(new Request(`https://admin.internal/internal/admin-hub/beta-gate/${path.endsWith('/mode') ? 'mode' : 'rooms'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })))
+  }
+  const betaRemoveMatch = path.match(/^\/api\/v2\/admin\/beta-gate\/rooms\/([A-Z0-9]{6})(\/remove)?$/i)
+  if (admin && betaRemoveMatch && ((request.method === 'DELETE' && !betaRemoveMatch[2]) || (request.method === 'POST' && betaRemoveMatch[2] === '/remove'))) {
+    const code = betaRemoveMatch[1].toUpperCase()
+    return cors(await hub.fetch(new Request(`https://admin.internal/internal/admin-hub/beta-gate/rooms/${code}${betaRemoveMatch[2] ?? ''}`, { method: request.method })))
+  }
   return cors(json({ code: 'NOT_FOUND' }, 404))
 }

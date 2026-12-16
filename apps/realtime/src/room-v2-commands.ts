@@ -23,6 +23,7 @@ function tokenActorKey(token: MapToken): `pc:${string}` | `enemy:${string}` {
 
 export interface RoomV2CommandOptions {
   onlineMembers?: () => Map<string, string>
+  betaFeaturesEnabled?: () => boolean
   now?: () => number
   randomInt?: (max: number) => number
   hash?: (value: unknown) => Promise<string>
@@ -299,6 +300,7 @@ export class RoomV2Commands {
     // Legacy clients still send this after rolling. Only the originating event advances counters.
     if (command.type === 'status.tickClear') return { event: null, write: () => undefined }
     if (command.type === 'statusDef.save') {
+      if (this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法使用状态编辑器')
       const previous = this.db.statusDefs?.() ?? []
       const exists = previous.some(item => item.id === command.def.id)
       if (!exists && previous.length >= MAX_ROOM_STATUS_DEFS) {
@@ -313,12 +315,14 @@ export class RoomV2Commands {
       return { event: { type: 'statusDef.changed', requestId, seq, statusDefs: next }, write: () => this.db.saveStatusDef?.(command.def) }
     }
     if (command.type === 'statusDef.delete') {
+      if (this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法使用状态编辑器')
       const previous = this.db.statusDefs?.() ?? []
       if (!previous.some(item => item.id === command.id)) return { event: null, write: () => undefined }
       const next = previous.filter(item => item.id !== command.id)
       return { event: { type: 'statusDef.changed', requestId, seq, statusDefs: next }, write: () => this.db.deleteStatusDef?.(command.id) }
     }
     if (command.type === 'room.setScene') {
+      if (this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法切换地图场景')
       if (actor !== gmId) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可切换场景状态')
       const previousActive = Boolean(metaRow.scene_active)
       if (previousActive === command.active) return { event: null, write: () => undefined }
@@ -336,6 +340,7 @@ export class RoomV2Commands {
       }
     }
     if (command.type === 'map.setSpotlight') {
+      if (this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法切换地图聚焦')
       const previousId = metaRow.spotlight_token_id ?? null
       if (previousId === command.tokenId) return { event: null, write: () => undefined }
       const nextToken = command.tokenId ? this.db.mapToken?.(command.tokenId) ?? null : null
@@ -375,7 +380,10 @@ export class RoomV2Commands {
       return {event:{type:'action.interactionResolved',requestId,seq,interactionId:command.interactionId,outcome:command.outcome,...(command.rollTotal === undefined ? {} : {rollTotal:command.rollTotal})},write:()=>this.db.resolveActionInteraction?.(command.interactionId)}
     }
     if (isMapCommand(command)) {
-      if ((command.type === 'map.vfx.create' || command.type === 'map.vfx.delete') && !automation.mapVfxEnabled) throw new CommandFailure('INVALID_COMMAND', '地图特效未开启')
+      if (command.type === 'map.vfx.create' || command.type === 'map.vfx.delete') {
+        if (this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法操作地图特效')
+        if (!automation.mapVfxEnabled) throw new CommandFailure('INVALID_COMMAND', '地图特效未开启')
+      }
       return this.applyMap(command, seq, actor, context)
     }
     if (command.type === 'character.adjustHope' || command.type === 'character.setMark' || command.type === 'character.addIndicator' || command.type === 'character.adjustIndicator' || command.type === 'character.delete') {
@@ -488,6 +496,9 @@ export class RoomV2Commands {
     }
     if (command.type === 'room.updateAutomation') {
       if (actor !== gmId) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可修改自动化设置')
+      if ((command.patch.statusAutomationEnabled === true || command.patch.mapVfxEnabled === true) && this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) {
+        throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法开启内测自动化选项')
+      }
       const next = mergeRoomAutomation(automation, command.patch)
       if (JSON.stringify(automation) === JSON.stringify(next)) return { event: null, write: () => undefined }
       return { event: { type: 'room.automationChanged', requestId, seq, automation: next }, write: () => { context.automation = next } }

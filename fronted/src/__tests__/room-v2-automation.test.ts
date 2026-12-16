@@ -82,6 +82,17 @@ describe('room automation event projection', () => {
     expect(full).not.toHaveProperty('enemyEnabled')
     expect(full?.enemyTokenStatus).not.toHaveProperty('visibleToPlayers')
 
+    const nonBetaFull = automationPresetPatch(2, custom, false)
+    expect(nonBetaFull).not.toHaveProperty('mapVfxEnabled')
+    expect(nonBetaFull).not.toHaveProperty('statusAutomationEnabled')
+    const nonBetaHtml = renderToStaticMarkup(createElement(AutomationDialog, {
+      automation: normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true, autoEnemyDamage: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }),
+      betaEnabled: false, ready: true, onChange: () => undefined, onClose: () => undefined,
+    }))
+    expect(nonBetaHtml).not.toContain('aria-label="地图特效"')
+    expect(nonBetaHtml).not.toContain('aria-label="状态自动化"')
+    expect(nonBetaHtml).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
+
     const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
     const baseOff = render(normalizeRoomAutomation({ enabled: false, mapEnabled: true, enemyEnabled: true }))
     expect(baseOff).toContain('00 / 基础桌面模块')

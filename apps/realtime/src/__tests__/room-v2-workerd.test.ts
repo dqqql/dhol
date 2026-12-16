@@ -86,6 +86,8 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 
 describe('Room V2 workerd integration', () => {
   it('gates transient and ground VFX, broadcasts without a sequence, and restores ground backup', async () => {
+    const hub = env.ADMIN_HUB!.getByName('global')
+    await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/rooms', { method: 'POST', body: JSON.stringify({ inviteCode: 'WRKVFX', note: 'vfx-test' }) }))
     const { stub, room } = await createRoom('WRKVFX')
     const gm = await socketFor(stub, room, room.players[0])
     const player = await socketFor(stub, room, room.players[1])
@@ -118,6 +120,48 @@ describe('Room V2 workerd integration', () => {
       expect(restored?.status).toBe(200)
       expect(await restored?.json()).toMatchObject({ room: { map: { groundVfx: [{ ...vfx, createdBy: 'player-b' }] } } })
     } finally { gm.close(); player.close() }
+  })
+
+  it('persists admin beta gate whitelist/mode and enforces room betaFeaturesEnabled end-to-end', async () => {
+    const hub = env.ADMIN_HUB!.getByName('global')
+    // Reset to whitelist mode
+    await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/mode', { method: 'POST', body: JSON.stringify({ mode: 'whitelist' }) }))
+    await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/rooms/BETA01/remove', { method: 'POST' }))
+    const { stub, room } = await createRoom('BETA01')
+    const gm = await socketFor(stub, room, room.players[0])
+    try {
+      // Initial sync: non-beta room gets betaFeaturesEnabled: false
+      const snap1 = nextMessage(gm, 'room.snapshot')
+      gm.send(JSON.stringify({ type: 'room.sync', protocolVersion: 2, afterSeq: 0, pendingRequestIds: [] }))
+      await expect(snap1).resolves.toMatchObject({ room: { betaFeaturesEnabled: false } })
+
+      // Non-beta room rejects statusDef.save with FORBIDDEN
+      const forbidden = nextMessage(gm, 'operation.error', 'save-blocked')
+      gm.send(JSON.stringify({
+        type: 'statusDef.save', protocolVersion: 2, requestId: 'save-blocked',
+        def: { id: 'beta_test', name: '内测状态', polarity: 'buff', clearOn: 'manual', modifiers: [], triggers: [] },
+      }))
+      await expect(forbidden).resolves.toMatchObject({ code: 'FORBIDDEN' })
+
+      // Grant beta via AdminHub -> fresh snapshot returns betaFeaturesEnabled: true and allows statusDef.save
+      await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/rooms', { method: 'POST', body: JSON.stringify({ inviteCode: 'beta01', note: '内测团' }) }))
+      const snap2 = nextMessage(gm, 'room.snapshot')
+      gm.send(JSON.stringify({ type: 'room.sync', protocolVersion: 2, afterSeq: 0, pendingRequestIds: [] }))
+      await expect(snap2).resolves.toMatchObject({ room: { betaFeaturesEnabled: true } })
+
+      const ack = nextMessage(gm, 'operation.ack', 'save-allowed')
+      gm.send(JSON.stringify({
+        type: 'statusDef.save', protocolVersion: 2, requestId: 'save-allowed',
+        def: { id: 'beta_test', name: '内测状态', polarity: 'buff', clearOn: 'manual', modifiers: [], triggers: [] },
+      }))
+      await expect(ack).resolves.toMatchObject({ type: 'operation.ack' })
+
+      // Switch to mode 'all' -> any room gets enabled: true, then back to whitelist
+      await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/mode', { method: 'POST', body: JSON.stringify({ mode: 'all' }) }))
+      const checkAll = await (await hub.fetch('https://admin.internal/internal/admin-hub/beta-gate/check?code=ANY999')).json() as { enabled: boolean }
+      expect(checkAll.enabled).toBe(true)
+      await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/mode', { method: 'POST', body: JSON.stringify({ mode: 'whitelist' }) }))
+    } finally { gm.close() }
   })
   it('serves global feedback with rate limits and admin-only room management', async () => {
     const call = (path: string, init?: RequestInit) => routeAdminHub(new Request(`https://test.example/api/v2${path}`, init), env)
@@ -986,6 +1030,8 @@ describe('Room V2 workerd integration', () => {
   })
 
   it('supports room statusDefs CRUD, scene/spotlight transitions, gm_only filtering, statusAutomationEnabled decoupling, and backup round-trip', async () => {
+    const hub = env.ADMIN_HUB!.getByName('global')
+    await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/rooms', { method: 'POST', body: JSON.stringify({ inviteCode: 'STS123', note: 'status-test' }) }))
     const { stub, room } = await createRoom('STS123')
     const gmSocket = await socketFor(stub, room, room.players[0])
     const playerSocket = await socketFor(stub, room, { id: 'player-b', nickname: '乙' })
@@ -1086,6 +1132,8 @@ describe('Room V2 workerd integration', () => {
   })
 
   it('keeps status.tickClear no-op when unmatched, enforces preventArmorMark on character.setMark, and restores legacy backups without status fields', async () => {
+    const hub = env.ADMIN_HUB!.getByName('global')
+    await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/rooms', { method: 'POST', body: JSON.stringify({ inviteCode: 'STS456', note: 'status-test' }) }))
     const { stub, room } = await createRoom('STS456')
     const gmSocket = await socketFor(stub, room, room.players[0])
     const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })

@@ -347,7 +347,7 @@ export class RoomSync {
     }
     if (message.type === 'operation.error') {
       const failed = this.outbox.list().find(entry => entry.command.requestId === message.requestId)?.command
-      if (message.code === 'CHARACTER_REPLACED' || message.code === 'INVALID_COMMAND' || message.code === 'REQUEST_ID_REUSED' || message.code === 'ROOM_EXPIRED' || failed?.type === 'map.stroke.add') {
+      if (message.code === 'CHARACTER_REPLACED' || message.code === 'INVALID_COMMAND' || message.code === 'FORBIDDEN' || message.code === 'REQUEST_ID_REUSED' || message.code === 'ROOM_EXPIRED' || failed?.type === 'map.stroke.add') {
         if (failed?.type === 'map.stroke.add' && !this.outbox.list().some(({ command }) => command.type === 'map.stroke.delete' && command.id === failed.stroke.id)) {
           this.failedStrokes.set(failed.stroke.id, { stroke: failed.stroke, reason: message.message })
         }

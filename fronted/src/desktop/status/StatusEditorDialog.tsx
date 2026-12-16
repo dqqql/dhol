@@ -485,12 +485,6 @@ export default function StatusEditorDialog({
           <span className="ae-tag">
             {statusAutomationEnabled ? '状态自动化：已开启' : '状态自动化：仅标签模式'}
           </span>
-          <button type="button" className="ae-btn" onClick={() => setGuideOpen(true)}>
-            AI提示词
-          </button>
-          <button type="button" className="ae-btn" onClick={() => setFeedbackOpen(true)}>
-            建议/反馈
-          </button>
         </div>
         <div className="ae-header__actions">
           {feedback && (
@@ -539,20 +533,21 @@ export default function StatusEditorDialog({
         {/* 左栏：房间状态库（与行动编辑器完全一致的 .ae-sidebar / .ae-zone 结构） */}
         <aside className="ae-sidebar" aria-label="房间状态库">
           <div className="ae-sidebar__tools">
-            <button
-              type="button"
-              className="ae-btn ae-btn--primary"
-              style={{ width: '100%' }}
-              disabled={statusDefs.length >= MAX_ROOM_STATUS_DEFS}
-              onClick={handleCreate}
-            >
-              + 新建状态
-            </button>
-            <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
+            <div className="ae-sidebar__tools-row ae-sidebar__tools-row--primary">
               <button
                 type="button"
-                className="ae-btn"
-                style={{ flex: 1 }}
+                className="ae-btn ae-btn--primary"
+                style={{ width: '100%' }}
+                disabled={statusDefs.length >= MAX_ROOM_STATUS_DEFS}
+                onClick={handleCreate}
+              >
+                + 新建状态
+              </button>
+            </div>
+            <div className="ae-sidebar__tools-row ae-sidebar__tools-row--secondary">
+              <button
+                type="button"
+                className="ae-btn ae-btn--tool"
                 disabled={!ready || statusDefs.length >= MAX_ROOM_STATUS_DEFS}
                 onClick={() => openJsonModal('import')}
               >
@@ -560,12 +555,19 @@ export default function StatusEditorDialog({
               </button>
               <button
                 type="button"
-                className="ae-btn"
-                style={{ flex: 1 }}
+                className="ae-btn ae-btn--tool"
                 disabled={statusDefs.length === 0 && (!draft || isBuiltinSelected)}
                 onClick={() => openJsonModal('export')}
               >
                 导出 JSON
+              </button>
+            </div>
+            <div className="ae-sidebar__tools-row ae-sidebar__tools-row--secondary">
+              <button type="button" className="ae-btn ae-btn--tool ae-btn--guide" onClick={() => setGuideOpen(true)}>
+                AI提示词
+              </button>
+              <button type="button" className="ae-btn ae-btn--tool ae-btn--guide" onClick={() => setFeedbackOpen(true)}>
+                建议/反馈
               </button>
             </div>
           </div>

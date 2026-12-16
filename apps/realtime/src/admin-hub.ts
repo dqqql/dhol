@@ -20,6 +20,8 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
       CREATE TABLE IF NOT EXISTS feedback_items (id TEXT PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, author_name TEXT NOT NULL, room_code TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS feedback_replies (id TEXT PRIMARY KEY, feedback_id TEXT NOT NULL, author_label TEXT NOT NULL DEFAULT '管理员', content TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS feedback_rate_limits (ip TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS beta_gate_settings (id INTEGER PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL DEFAULT 'whitelist', updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS beta_gate_rooms (invite_code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS feedback_created_at ON feedback_items(created_at DESC);
       CREATE INDEX IF NOT EXISTS feedback_reply_item ON feedback_replies(feedback_id, created_at);
     `)
@@ -41,6 +43,17 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
       ...(privateView ? { roomCode: row.room_code } : {}), status: row.status, createdAt: row.created_at, updatedAt: row.updated_at,
       replies: replies.get(row.id) ?? [],
     }))
+  }
+
+  private betaMode(): 'whitelist' | 'all' {
+    const row = this.ctx.storage.sql.exec<{ mode: string }>('SELECT mode FROM beta_gate_settings WHERE id = 1').toArray()[0]
+    return row?.mode === 'all' ? 'all' : 'whitelist'
+  }
+
+  private betaRooms() {
+    return this.ctx.storage.sql.exec<{ invite_code: string; note: string; created_at: string }>(
+      'SELECT invite_code, note, created_at FROM beta_gate_rooms ORDER BY created_at DESC, invite_code ASC',
+    ).toArray().map(row => ({ inviteCode: row.invite_code, ...(row.note ? { note: row.note } : {}), createdAt: row.created_at }))
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -122,6 +135,41 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
         this.ctx.storage.sql.exec('DELETE FROM feedback_items WHERE id = ?', id)
         return json({ ok: true })
       }
+    }
+    if (path === '/internal/admin-hub/beta-gate' && request.method === 'GET') {
+      return json({ mode: this.betaMode(), rooms: this.betaRooms() })
+    }
+    if (path === '/internal/admin-hub/beta-gate/check' && request.method === 'GET') {
+      const mode = this.betaMode()
+      if (mode === 'all') return json({ enabled: true, mode })
+      const rawCode = (url.searchParams.get('code') ?? '').trim().toUpperCase()
+      if (!/^[A-Z0-9]{6}$/.test(rawCode)) return json({ enabled: false, mode })
+      const exists = this.ctx.storage.sql.exec('SELECT 1 FROM beta_gate_rooms WHERE invite_code = ?', rawCode).toArray().length > 0
+      return json({ enabled: exists, mode })
+    }
+    if (path === '/internal/admin-hub/beta-gate/mode' && request.method === 'POST') {
+      let input: Record<string, unknown>
+      try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
+      if (input.mode !== 'whitelist' && input.mode !== 'all') return json({ code: 'VALIDATION_ERROR' }, 400)
+      const now = new Date().toISOString()
+      this.ctx.storage.sql.exec('INSERT INTO beta_gate_settings (id, mode, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at', input.mode, now)
+      return json({ mode: input.mode })
+    }
+    if (path === '/internal/admin-hub/beta-gate/rooms' && request.method === 'POST') {
+      let input: Record<string, unknown>
+      try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
+      const inviteCode = typeof input.inviteCode === 'string' ? input.inviteCode.trim().toUpperCase() : ''
+      if (!/^[A-Z0-9]{6}$/.test(inviteCode)) return json({ code: 'VALIDATION_ERROR' }, 400)
+      const note = typeof input.note === 'string' ? input.note.trim().slice(0, 80) : ''
+      const now = new Date().toISOString()
+      this.ctx.storage.sql.exec('INSERT INTO beta_gate_rooms (invite_code, note, created_at) VALUES (?, ?, ?) ON CONFLICT(invite_code) DO UPDATE SET note = excluded.note', inviteCode, note, now)
+      return json({ inviteCode, ...(note ? { note } : {}), createdAt: now }, 201)
+    }
+    const betaRoomMatch = path.match(/^\/internal\/admin-hub\/beta-gate\/rooms\/([A-Z0-9]{6})(\/remove)?$/i)
+    if (betaRoomMatch && ((request.method === 'DELETE' && !betaRoomMatch[2]) || (request.method === 'POST' && betaRoomMatch[2] === '/remove'))) {
+      const inviteCode = betaRoomMatch[1].toUpperCase()
+      this.ctx.storage.sql.exec('DELETE FROM beta_gate_rooms WHERE invite_code = ?', inviteCode)
+      return json({ ok: true })
     }
     return json({ code: 'NOT_FOUND' }, 404)
   }

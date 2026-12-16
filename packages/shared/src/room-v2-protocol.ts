@@ -71,7 +71,7 @@ export interface SyncRequest { type: 'room.sync'; protocolVersion: 2; afterSeq: 
 export interface MutationAck { type: 'operation.ack'; requestId: string; seq: number }
 export interface MutationError {
   type: 'operation.error'; requestId: string
-  code: 'INVALID_COMMAND' | 'CHARACTER_REPLACED' | 'REQUEST_ID_REUSED' | 'PERSISTENCE_FAILED' | 'ROOM_EXPIRED'
+  code: 'INVALID_COMMAND' | 'FORBIDDEN' | 'CHARACTER_REPLACED' | 'REQUEST_ID_REUSED' | 'PERSISTENCE_FAILED' | 'ROOM_EXPIRED'
   message: string
 }
 // Set on one live socket only. Never part of a receipt or snapshot.

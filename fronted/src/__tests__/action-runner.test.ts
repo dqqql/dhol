@@ -1084,4 +1084,27 @@ describe('confirmed action and status effects', () => {
     expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('未绑定怪'))
     expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('持久特效未创建'))
   })
+
+  it('silently skips play_vfx when betaFeaturesEnabled is false without interrupting subsequent blocks', async () => {
+    const state = room()
+    state.betaFeaturesEnabled = false
+    state.automation = normalizeRoomAutomation({ enabled: true, mapEnabled: true, mapVfxEnabled: true })
+    const playVfx = vi.fn(() => true)
+    const submit = vi.fn(() => 'b1')
+    const result = await runActionScript({
+      mode: 'live',
+      actor: hero,
+      room: state,
+      sync: { submit, playVfx },
+      script: {
+        ...PLAYER_ACTION_PRESETS[0],
+        body: [
+          { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'self' },
+          { kind: 'broadcast_log', id: 'after', text: '后续步骤继续执行' },
+        ],
+      },
+    })
+    expect(playVfx).not.toHaveBeenCalled()
+    expect(result.trace.map(s => s.text)).toContain('后续步骤继续执行')
+  })
 })

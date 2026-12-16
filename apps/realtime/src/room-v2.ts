@@ -35,6 +35,8 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   private readonly db: RoomV2Storage
   private readonly commands: RoomV2Commands
   private adminReport?: { state: string; pending: Promise<void> }
+  private betaCache?: { code: string; enabled: boolean; checkedAt: number }
+  private betaEnabled = false
 
   constructor(ctx: DurableObjectState, env: RoomV2Env) {
     super(ctx, env)
@@ -45,6 +47,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         event.type === 'room.batched' && event.events.some(item => item.type === 'character.deleted')) this.reportAdminHub()
     }, {
       onlineMembers: () => this.onlineMembers(),
+      betaFeaturesEnabled: () => this.betaEnabled,
       onRollMetric: metric => console.log(JSON.stringify({ type: 'room_v2_roll_metric', ...metric })),
       onMapMetric: metric => console.log(JSON.stringify({ type: 'room_v2_map_metric', ...metric })),
     })
@@ -130,19 +133,44 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     return json({ ok: true })
   }
 
+  private async resolveBetaEnabled(inviteCode: string, fresh = false): Promise<boolean> {
+    if (!this.env?.ADMIN_HUB) {
+      this.betaEnabled = true
+      return true
+    }
+    const code = inviteCode.trim().toUpperCase()
+    const now = Date.now()
+    if (!fresh && this.betaCache && this.betaCache.code === code && now - this.betaCache.checkedAt < 3000) {
+      this.betaEnabled = this.betaCache.enabled
+      return this.betaCache.enabled
+    }
+    try {
+      const res = await this.env.ADMIN_HUB.getByName('global').fetch(`https://admin.internal/internal/admin-hub/beta-gate/check?code=${encodeURIComponent(code)}`)
+      const data = res.ok ? await res.json() as { enabled?: boolean } : null
+      const enabled = Boolean(data?.enabled)
+      this.betaCache = { code, enabled, checkedAt: now }
+      this.betaEnabled = enabled
+      return enabled
+    } catch {
+      return this.betaEnabled
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname === '/internal/v2/create' && request.method === 'POST') {
       const meta = await request.json() as StoredMeta
       if (!this.db.create(meta)) return json({ code: 'INVITE_COLLISION' }, 409)
       this.reportAdminHub()
-      return json({ room: this.snapshot('', [])!.room, player: meta.players[0] })
+      const betaFeaturesEnabled = await this.resolveBetaEnabled(meta.inviteCode, true)
+      return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player: meta.players[0] })
     }
     if (url.pathname === '/internal/v2/restore' && request.method === 'POST') {
       const input = await request.json() as { meta: StoredMeta; state: Parameters<RoomV2Storage['restore']>[1] }
       if (!this.db.restore(input.meta, input.state)) return json({ code: 'INVITE_COLLISION' }, 409)
       this.reportAdminHub()
-      return json({ room: this.snapshot('', [])!.room, player: input.meta.players[0] })
+      const betaFeaturesEnabled = await this.resolveBetaEnabled(input.meta.inviteCode, true)
+      return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player: input.meta.players[0] })
     }
     if (url.pathname === '/internal/v2/join' && request.method === 'POST') {
       const input = await request.json() as { playerId: string; nickname: string; ownerKey?: string }
@@ -157,7 +185,8 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]], ...(isOwner && (!meta.gmId || meta.gmId === meta.players[0].id) ? { gmNickname: input.nickname } : {}) })
       }
       this.reportAdminHub(isOwner ? 0 : 1)
-      return json({ room: this.snapshot('', [])!.room, player })
+      const betaFeaturesEnabled = await this.resolveBetaEnabled(meta.inviteCode, true)
+      return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player })
     }
     if (url.pathname === '/internal/v2/admin-delete' && request.method === 'DELETE') {
       if (!this.env.ADMIN_SECRET || !await secretMatches(request.headers.get('X-Admin-Secret') ?? '', this.env.ADMIN_SECRET)) return json({ code: 'UNAUTHORIZED' }, 401)
@@ -200,7 +229,12 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       this.broadcastPresence(server)
       return new Response(null, { status: 101, webSocket: client })
     }
-    if (url.pathname === '/internal/v2/snapshot' && request.method === 'GET') return json(this.snapshot(session.playerId, []))
+    if (url.pathname === '/internal/v2/snapshot' && request.method === 'GET') {
+      const data = this.snapshot(session.playerId, [])
+      if (!data) return json(null)
+      const betaFeaturesEnabled = await this.resolveBetaEnabled(session.inviteCode, true)
+      return json({ ...data, room: { ...data.room, betaFeaturesEnabled } })
+    }
     if (url.pathname === '/internal/v2/export' && request.method === 'GET') return json(this.db.export(session.playerId))
     const characterMatch = url.pathname.match(/^\/internal\/v2\/characters\/([^/]+)$/)
     if (characterMatch && request.method === 'GET') {
@@ -217,10 +251,11 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
 
   private send(socket: WebSocket, value: unknown): void { socket.send(JSON.stringify(value)) }
 
-  private sendSnapshot(socket: WebSocket, session: RoomV2Session, pendingRequestIds: string[]): void {
+  private async sendSnapshot(socket: WebSocket, session: RoomV2Session, pendingRequestIds: string[]): Promise<void> {
     const data = this.snapshot(session.playerId, pendingRequestIds)
     if (!data) return
-    const message: RoomSnapshot = { type: 'room.snapshot', protocolVersion: 2, ...data }
+    const betaFeaturesEnabled = await this.resolveBetaEnabled(session.inviteCode, true)
+    const message: RoomSnapshot = { type: 'room.snapshot', protocolVersion: 2, ...data, room: { ...data.room, betaFeaturesEnabled } }
     this.send(socket, message)
   }
 
@@ -304,7 +339,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
           const synced: RoomSynced = { type: 'room.synced', protocolVersion: 2, seq: metaRow.seq, ackedRequestIds }
           this.send(socket, synced)
         } else {
-          this.sendSnapshot(socket, session, sync.pendingRequestIds)
+          await this.sendSnapshot(socket, session, sync.pendingRequestIds)
         }
       }
       catch { this.send(socket, { type: 'operation.error', requestId: '', code: 'INVALID_COMMAND', message: '同步请求无效' }) }
@@ -313,6 +348,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     if (type === 'vfx.play') {
       try {
         if (messageLength > 2048) throw new Error('特效消息超过大小限制')
+        if (!await this.resolveBetaEnabled(session.inviteCode)) throw new Error('当前房间未开启内测资格，无法播放地图特效')
         const row = this.db.metaRow()
         if (!row || !normalizeRoomAutomation(row.automation_json ? JSON.parse(row.automation_json) : null).mapVfxEnabled) throw new Error('地图特效未开启')
         const now = Date.now()
@@ -336,6 +372,9 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     }
     try {
       const command = parseMutationCommand(input)
+      if (command.type === 'statusDef.save' || command.type === 'statusDef.delete' || command.type === 'room.setScene' || command.type === 'map.setSpotlight' || command.type === 'room.updateAutomation' || command.type === 'map.vfx.create' || command.type === 'map.vfx.delete') {
+        await this.resolveBetaEnabled(session.inviteCode)
+      }
       const result = await this.commands.mutate(session.playerId, session.nickname, command, { receivedAtMs, requestBytes: isMap ? messageLength : undefined })
       this.send(socket, result.ack)
     } catch (error) {

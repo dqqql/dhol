@@ -1066,7 +1066,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         onSetGm={targetPlayerId => submit({ type: 'room.setGm', targetPlayerId })}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
         automation={automation}
-        onStatusEditor={room ? () => setStatusEditorOpen(true) : undefined}
+        onStatusEditor={room && room.betaFeaturesEnabled ? () => setStatusEditorOpen(true) : undefined}
         onAutomation={isGm ? () => setAutomationOpen(true) : undefined}
         onExport={() => sync.ui.setDialog('backup')}
         onLeave={onLeave}
@@ -1255,8 +1255,9 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       statusDefs={room.statusDefs}
       sceneActive={Boolean(room.sceneActive)}
       spotlightTokenId={room.spotlightTokenId ?? null}
-      onToggleScene={isGm ? handleToggleScene : undefined}
-      onSetSpotlight={handleSetSpotlight}
+      betaEnabled={Boolean(room.betaFeaturesEnabled)}
+      onToggleScene={isGm && room.betaFeaturesEnabled ? handleToggleScene : undefined}
+      onSetSpotlight={room.betaFeaturesEnabled ? handleSetSpotlight : undefined}
       onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)}
       onExecuteAction={handleExecutePlayerAction}
       tokenMoveModes={tokenMoveModes}
@@ -1326,12 +1327,12 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             const requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })
             await sync.waitForCommit(requestId)
           }}
-          onOpenStatusEditor={() => setStatusEditorOpen(true)}
+          onOpenStatusEditor={room.betaFeaturesEnabled ? () => setStatusEditorOpen(true) : undefined}
           onClose={() => setActionEditorName(null)}
         />
       )
     })()}
-    {statusEditorOpen && room && (
+    {room?.betaFeaturesEnabled && statusEditorOpen && (
       <StatusEditorDialog
         statusDefs={room.statusDefs ?? []}
         statusAutomationEnabled={automation.statusAutomationEnabled}
@@ -1404,7 +1405,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     {ui.dialog === 'backup' && (
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
-    {automationOpen && <AutomationDialog automation={automation} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
+    {automationOpen && <AutomationDialog automation={automation} betaEnabled={Boolean(room?.betaFeaturesEnabled)} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">

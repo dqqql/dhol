@@ -975,9 +975,12 @@ export default function ActionEditorDialog({
               </div>
 
               <div className="ae-palette" aria-label="积木面板">
-                {PALETTE_GROUPS.map(({ cat, items }) => (
+                {PALETTE_GROUPS.map(({ cat, items }) => {
+                  const visibleItems = room.betaFeaturesEnabled === false ? items.filter(item => item.kind !== 'play_vfx') : items
+                  if (visibleItems.length === 0) return null
+                  return (
                   <div key={cat} className="ae-palette__group">
-                    {items.map(item => (
+                    {visibleItems.map(item => (
                       <button
                         key={item.kind}
                         type="button"
@@ -991,7 +994,8 @@ export default function ActionEditorDialog({
                       </button>
                     ))}
                   </div>
-                ))}
+                  )
+                })}
               </div>
 
               <div className="ae-canvas-scroll">
@@ -1001,6 +1005,7 @@ export default function ActionEditorDialog({
                   depth={0}
                   character={character}
                   statusDefs={room.statusDefs}
+                  betaEnabled={room.betaFeaturesEnabled !== false}
                   actionRange={selectedAction.range}
                   draggingBlockId={dragSource?.kind === 'existing' ? dragSource.blockId : null}
                   dropIndicator={dropIndicator}

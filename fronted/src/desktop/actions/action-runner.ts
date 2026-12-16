@@ -1170,7 +1170,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         }
         case 'broadcast_log': submit({type:'room.appendLog',text:block.title?`${block.title}：${block.text}`:block.text,tag:block.tag}); step.text=block.title?`${block.title}：${block.text}`:block.text; break
         case 'play_vfx': {
-          if (options.mode === 'live' && !room.automation?.mapVfxEnabled) { step.text = '地图特效未开启，已跳过'; break }
+          if (options.mode === 'live' && (room.betaFeaturesEnabled === false || !room.automation?.mapVfxEnabled)) { step.text = '地图特效未开启，已跳过'; break }
           const source = findSourceToken()
           const asAnchor = (token: MapToken | undefined): VfxAnchor | undefined => token ? { kind: 'token', tokenId: token.id } : undefined
           const sourceAnchor = asAnchor(source)

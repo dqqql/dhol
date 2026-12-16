@@ -435,4 +435,47 @@ describe('authoritative status transitions', () => {
     expect(result.event?.type).toBe('room.batched')
     expect(result.event?.log).toBeUndefined()
   })
+
+  it('enforces beta gate FORBIDDEN on beta-only commands while keeping official commands working', async () => {
+    let betaEnabled = false
+    const { db } = fixture()
+    const commands = new RoomV2Commands(db, () => undefined, { betaFeaturesEnabled: () => betaEnabled })
+    db.characterHeader = name => ({ name, generation: 1, position: 0 })
+    db.statusDefs = () => []
+    db.statuses = () => []
+    Object.assign(db, {
+      mapToken: (id: string) => ({ id, binding: { kind: 'character', characterName: 'Hero' } }),
+      mapHasStroke: () => false, mapHasVfx: () => false, saveMapItem: () => true, deleteMapItem: () => undefined,
+    })
+
+    // Official commands succeed even when betaEnabled === false
+    await expect(commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'official-auto', protocolVersion: 2, patch: { enabled: true, actionEditor: true } })).resolves.toBeTruthy()
+    await expect(commands.mutate('gm', 'GM', {
+      type: 'status.apply', requestId: 'manual-st', protocolVersion: 2,
+      status: { id: 's1', actorKey: 'pc:Hero', statusId: 'vulnerable', label: '脆弱', polarity: 'debuff', stacks: 1, visibility: 'public', expiresOn: 'manual' },
+    })).resolves.toBeTruthy()
+
+    // Beta-only commands rejected with FORBIDDEN
+    await expect(commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'beta-st', protocolVersion: 2, patch: { statusAutomationEnabled: true } })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'beta-vfx', protocolVersion: 2, patch: { mapVfxEnabled: true } })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(commands.mutate('gm', 'GM', { type: 'room.setScene', requestId: 'beta-scene', protocolVersion: 2, active: true })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(commands.mutate('gm', 'GM', { type: 'map.setSpotlight', requestId: 'beta-spot', protocolVersion: 2, tokenId: 't1' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(commands.mutate('gm', 'GM', {
+      type: 'statusDef.save', requestId: 'beta-def', protocolVersion: 2,
+      def: { id: 'custom_1', name: '测试', polarity: 'buff', clearOn: 'manual', modifiers: [], triggers: [] },
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(commands.mutate('gm', 'GM', {
+      type: 'map.vfx.create', requestId: 'beta-mapvfx', protocolVersion: 2,
+      vfx: { id: 'v1', fxId: 'fog', geometry: { kind: 'point', point: [1, 1] } },
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    // Once betaEnabled === true, beta commands succeed
+    betaEnabled = true
+    await expect(commands.mutate('gm', 'GM', { type: 'room.updateAutomation', requestId: 'beta-on', protocolVersion: 2, patch: { statusAutomationEnabled: true, mapVfxEnabled: true } })).resolves.toBeTruthy()
+    await expect(commands.mutate('gm', 'GM', { type: 'room.setScene', requestId: 'beta-scene-ok', protocolVersion: 2, active: true })).resolves.toBeTruthy()
+    await expect(commands.mutate('gm', 'GM', {
+      type: 'statusDef.save', requestId: 'beta-def-ok', protocolVersion: 2,
+      def: { id: 'custom_1', name: '测试', polarity: 'buff', clearOn: 'manual', modifiers: [], triggers: [] },
+    })).resolves.toBeTruthy()
+  })
 })

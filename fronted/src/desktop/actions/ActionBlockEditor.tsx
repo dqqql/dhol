@@ -121,6 +121,7 @@ export const BlockListEditor = memo(function BlockListEditor({
   depth,
   character,
   statusDefs,
+  betaEnabled = true,
   actionRange,
   draggingBlockId,
   dropIndicator,
@@ -133,6 +134,7 @@ export const BlockListEditor = memo(function BlockListEditor({
   depth: number
   character: CharacterSummary
   statusDefs?: readonly RoomStatusDef[]
+  betaEnabled?: boolean
   actionRange?: ActionRange
   draggingBlockId: string | null
   dropIndicator: DropIndicatorState | null
@@ -245,6 +247,7 @@ export const BlockListEditor = memo(function BlockListEditor({
                   depth={depth}
                   character={character}
                   statusDefs={statusDefs}
+                  betaEnabled={betaEnabled}
                   actionRange={actionRange}
                   draggingBlockId={draggingBlockId}
                   dropIndicator={dropIndicator}
@@ -270,7 +273,7 @@ export const BlockListEditor = memo(function BlockListEditor({
           </button>
           {pickerOpen && (
             <div className="ae-inline-picker">
-              {BLOCK_CATALOG.map(item => (
+              {(betaEnabled ? BLOCK_CATALOG : BLOCK_CATALOG.filter(item => item.kind !== 'play_vfx')).map(item => (
                 <button
                   key={item.kind}
                   type="button"
@@ -438,6 +441,7 @@ function BlockFields({
   depth,
   character,
   statusDefs,
+  betaEnabled = true,
   actionRange,
   draggingBlockId,
   dropIndicator,
@@ -449,6 +453,7 @@ function BlockFields({
   depth: number
   character: CharacterSummary
   statusDefs?: readonly RoomStatusDef[]
+  betaEnabled?: boolean
   actionRange?: ActionRange
   draggingBlockId: string | null
   dropIndicator: DropIndicatorState | null
@@ -912,6 +917,7 @@ function BlockFields({
               depth={depth + 1}
               character={character}
               statusDefs={statusDefs}
+              betaEnabled={betaEnabled}
               actionRange={actionRange}
               draggingBlockId={draggingBlockId}
               dropIndicator={dropIndicator}
@@ -929,6 +935,7 @@ function BlockFields({
               depth={depth + 1}
               character={character}
               statusDefs={statusDefs}
+              betaEnabled={betaEnabled}
               actionRange={actionRange}
               draggingBlockId={draggingBlockId}
               dropIndicator={dropIndicator}
@@ -990,6 +997,7 @@ function BlockFields({
                 depth={depth + 1}
                 character={character}
                 statusDefs={statusDefs}
+                betaEnabled={betaEnabled}
                 actionRange={actionRange}
                 draggingBlockId={draggingBlockId}
                 dropIndicator={dropIndicator}

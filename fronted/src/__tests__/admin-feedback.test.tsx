@@ -71,6 +71,7 @@ describe('feedback and admin screens', () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith('/overview')) return Response.json({ activeRooms: 1, totalRooms: 2, totalOnlineUsers: 3, totalMembers: 4, pendingFeedback: 1, totalFeedback: 1 })
       if (url.endsWith('/rooms')) return Response.json({ rooms: [{ inviteCode: 'BDG666', name: '测试房间', onlineCount: 3, memberCount: 4, characterCount: 2, createdAt: '2026-01-01T00:00:00Z', lastActiveAt: '2026-01-02T00:00:00Z', deletedAt: null }] })
+      if (url.endsWith('/beta-gate')) return Response.json({ mode: 'whitelist', rooms: [{ inviteCode: 'BDG666', note: '内测团', createdAt: '2026-01-01T00:00:00Z' }] })
       return Response.json({ items: [{ id: 'one', category: 'feature', title: '新增快捷键', content: '希望加入快捷键', authorName: '小明', roomCode: 'BDG666', status: 'pending', createdAt: '2026-01-01T00:00:00Z', replies: [] }] })
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -79,6 +80,17 @@ describe('feedback and admin screens', () => {
     expect(container.textContent).toContain('测试房间')
     await act(async () => { (Array.from(container.querySelectorAll('.admin-tabs button')).find(button => button.textContent === '房间管理') as HTMLButtonElement).click() })
     expect(container.textContent).toContain('删除房间')
+    expect(container.textContent).toContain('关闭内测资格')
+    await act(async () => { (Array.from(container.querySelectorAll('.admin-tabs button')).find(button => button.textContent === '内测门禁') as HTMLButtonElement).click() })
+    expect(container.textContent).toContain('内测门禁（房间码资格）')
+    expect(container.textContent).toContain('BDG666')
+    const codeInput = container.querySelector('input[aria-label="内测房间码"]') as HTMLInputElement
+    const noteInput = container.querySelector('input[aria-label="内测备注"]') as HTMLInputElement
+    await act(async () => { changeValue(codeInput, 'abc123'); changeValue(noteInput, '新内测') })
+    await act(async () => { container.querySelector('.admin-section form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/beta-gate/rooms'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ inviteCode: 'ABC123', note: '新内测' }) }))
+    await act(async () => { (Array.from(container.querySelectorAll('button')).find(button => button.textContent === '关闭内测资格') as HTMLButtonElement).click() })
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/beta-gate/rooms/BDG666/remove'), expect.objectContaining({ method: 'POST' }))
     await act(async () => { (Array.from(container.querySelectorAll('.admin-tabs button')).find(button => button.textContent === '反馈管理') as HTMLButtonElement).click() })
     expect(container.textContent).toContain('新增快捷键')
     expect(container.textContent).toContain('发送管理员回复')

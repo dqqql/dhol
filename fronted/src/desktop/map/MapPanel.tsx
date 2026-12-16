@@ -290,6 +290,7 @@ export default function MapPanel({
   statusDefs = [],
   sceneActive = false,
   spotlightTokenId = null,
+  betaEnabled = true,
   onToggleScene,
   onSetSpotlight,
   onMapAttack,
@@ -315,6 +316,7 @@ export default function MapPanel({
   statusDefs?: readonly RoomStatusDef[]
   sceneActive?: boolean
   spotlightTokenId?: string | null
+  betaEnabled?: boolean
   onToggleScene?: () => void
   onSetSpotlight?: (tokenId: string | null) => void
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
@@ -606,7 +608,7 @@ export default function MapPanel({
         if (e.key === '1') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
         if (e.key === '2') { e.preventDefault(); setTool('pen'); setHoverGroundVfxId(null); return }
         if (e.key === '3') { e.preventDefault(); setTool('eraser'); return }
-        if (e.key === '4' && automation.mapVfxEnabled) {
+        if (e.key === '4' && betaEnabled && automation.mapVfxEnabled) {
           e.preventDefault()
           setHoverGroundVfxId(null)
           if (vfxSelection) setTool('vfx_ground')
@@ -637,7 +639,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, automation.mapVfxEnabled, vfxSelection])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection])
 
   useEffect(() => {
     if (minimized) return
@@ -1280,22 +1282,24 @@ export default function MapPanel({
                 <span>{label}</span>
               </button>
             ))}
-            <button
-              type="button"
-              className={`room-map-btn ${tool === 'vfx_ground' ? 'is-active' : ''}`}
-              aria-label="放置特效"
-              aria-pressed={tool === 'vfx_ground'}
-              disabled={!automation.mapVfxEnabled}
-              onClick={() => {
-                setAddMenuOpen(false)
-                setHoverGroundVfxId(null)
-                setVfxPickerOpen(true)
-              }}
-              title={automation.mapVfxEnabled ? '放置特效 (4)' : '当前房间未开启地图特效'}
-            >
-              <span className="room-map-tool-key" aria-hidden="true">4</span>
-              <span>放置特效</span>
-            </button>
+            {betaEnabled && (
+              <button
+                type="button"
+                className={`room-map-btn ${tool === 'vfx_ground' ? 'is-active' : ''}`}
+                aria-label="放置特效"
+                aria-pressed={tool === 'vfx_ground'}
+                disabled={!automation.mapVfxEnabled}
+                onClick={() => {
+                  setAddMenuOpen(false)
+                  setHoverGroundVfxId(null)
+                  setVfxPickerOpen(true)
+                }}
+                title={automation.mapVfxEnabled ? '放置特效 (4)' : '当前房间未开启地图特效'}
+              >
+                <span className="room-map-tool-key" aria-hidden="true">4</span>
+                <span>放置特效</span>
+              </button>
+            )}
           </div>
 
           <div className="room-map-divider" />
@@ -1435,7 +1439,7 @@ export default function MapPanel({
       <div className="room-map-board-container">
         <div className="room-map-vfx-stage">
           {mapBoard}
-          {automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
+          {betaEnabled && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
         </div>
       </div>
 

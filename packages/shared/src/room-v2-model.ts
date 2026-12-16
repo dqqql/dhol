@@ -125,11 +125,16 @@ export function mergeRoomAutomation(previous: RoomAutomationSettings, patch: Roo
     enemyTokenStatus: { ...previous.enemyTokenStatus, ...e, hp: { ...previous.enemyTokenStatus.hp, ...e?.hp }, stress: { ...previous.enemyTokenStatus.stress, ...e?.stress } },
   })
 }
+export type BetaGateMode = 'whitelist' | 'all'
+export interface BetaGateRoomEntry { inviteCode: string; note?: string; createdAt: string }
+export interface BetaGateConfig { mode: BetaGateMode; rooms: BetaGateRoomEntry[] }
+
 export interface RoomV2Model {
   statuses?: ActorStatus[]
   statusDefs?: RoomStatusDef[]
   sceneActive?: boolean
   spotlightTokenId?: string | null
+  betaFeaturesEnabled?: boolean
   characterActions?: Record<string, ActionScript[]>
   protocolVersion: 2
   roomId: string
