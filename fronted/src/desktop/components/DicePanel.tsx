@@ -1,5 +1,11 @@
 import { forwardRef, useState } from 'react'
-import { DEFAULT_ROOM_AUTOMATION, formatRoomLogEntry, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings, type RoomLogEntry, type RoomNoticeCategory } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, formatRoomLogEntry, type DiceModifierMode, type DiceRollRecord, type DiceRollRequest, type RoomAutomationSettings, type RoomLogEntry, type RoomNoticeCategory, type RoomNoticeKind } from '@dhgc/shared/desktop'
+
+const EXPANDABLE_ACTION_LOG_KINDS = new Set<RoomNoticeKind>([
+  'action.executed',
+  'action.cancelled',
+  'combat.enemyAttack',
+])
 
 export type DicePanelTab = 'dual' | 'standard'
 
@@ -79,6 +85,10 @@ const DicePanel = forwardRef<HTMLElement, {
   const [modifier, setModifier] = useState(0)
   const [dualAdvantage, setDualAdvantage] = useState<{ mode: DiceModifierMode; count: number }>({ mode: 'normal', count: 0 })
   const [standardAdvantage, setStandardAdvantage] = useState<DiceModifierMode>('normal')
+  const [expandedLogIds, setExpandedLogIds] = useState<Record<string, boolean>>({})
+  const toggleLogExpanded = (key: string) => {
+    setExpandedLogIds(prev => ({ ...prev, [key]: !prev[key] }))
+  }
   const canUseStandardAdvantage = standardDice.length === 1 && standardDice[0].sides === 20 && standardDice[0].count === 1
   const standardFormula = standardDice.map(({ sides, count }) => `${count}d${sides}`).join(' + ')
     + (modifier > 0 ? ` + ${modifier}` : modifier < 0 ? ` - ${Math.abs(modifier)}` : '')
@@ -169,9 +179,15 @@ const DicePanel = forwardRef<HTMLElement, {
               }
               const formatted = item.entry ? formatRoomLogEntry(item.entry) : null
               if (formatted?.structured) {
+                const itemKey = item.id ?? String(i)
                 const catClass = formatted.category ? `is-cat-${LOG_CATEGORY_CLASS[formatted.category]}` : ''
+                const noticeKind = item.entry?.notice?.kind
+                const isExpandableAction = Boolean(noticeKind && EXPANDABLE_ACTION_LOG_KINDS.has(noticeKind))
+                const steps = formatted.steps ?? []
+                const hasExpandableSteps = isExpandableAction && steps.length > 0
+                const expanded = hasExpandableSteps && Boolean(expandedLogIds[itemKey])
                 return (
-                  <div key={item.id ?? i} className="history-item is-structured">
+                  <div key={itemKey} className={`history-item is-structured${isExpandableAction ? ' is-action-log' : ''}`}>
                     <div className="room-log-head">
                       <div className="room-log-main">
                         {formatted.category && <span className={`room-log-cat ${catClass}`}>{formatted.category}</span>}
@@ -181,22 +197,55 @@ const DicePanel = forwardRef<HTMLElement, {
                       </div>
                       <span className="hist-time">{item.time}</span>
                     </div>
-                    {(formatted.result || (formatted.steps && formatted.steps.length > 0)) && (
+                    {isExpandableAction ? (
                       <div className="room-log-detail">
                         {formatted.result && (
-                          <span className={`room-log-result is-${formatted.tone ?? 'info'}`}>{formatted.result}</span>
-                        )}
-                        {formatted.steps && formatted.steps.length > 0 && (
-                          <div className="room-log-steps">
-                            {formatted.steps.map((step, idx) => (
-                              <span key={idx} className="room-log-step">
-                                {step.label && <span className="room-log-step-label">{step.label}</span>}
-                                <span className="room-log-step-val">{step.value}</span>
-                              </span>
-                            ))}
+                          <div className="room-log-summary-row">
+                            <span className={`room-log-result is-${formatted.tone ?? 'info'}`}>{formatted.result}</span>
                           </div>
                         )}
+                        {hasExpandableSteps && (
+                          <>
+                            <button
+                              type="button"
+                              className="room-log-expand-btn"
+                              aria-expanded={expanded}
+                              onClick={() => toggleLogExpanded(itemKey)}
+                            >
+                              {expanded ? '收起详情 ▾' : `展开详情 (${steps.length}步) ▸`}
+                            </button>
+                            {expanded && (
+                              <ol className="room-log-trace" aria-label="行动执行步骤">
+                                {steps.map((step, idx) => (
+                                  <li key={idx} className="room-log-trace__item">
+                                    <span className="room-log-trace__num">{String(idx + 1).padStart(2, '0')}</span>
+                                    {step.label && <span className="room-log-trace__label">{step.label}</span>}
+                                    <span className="room-log-trace__text">{step.value}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
+                          </>
+                        )}
                       </div>
+                    ) : (
+                      (formatted.result || steps.length > 0) && (
+                        <div className="room-log-detail">
+                          {formatted.result && (
+                            <span className={`room-log-result is-${formatted.tone ?? 'info'}`}>{formatted.result}</span>
+                          )}
+                          {steps.length > 0 && (
+                            <div className="room-log-steps">
+                              {steps.map((step, idx) => (
+                                <span key={idx} className="room-log-step">
+                                  {step.label && <span className="room-log-step-label">{step.label}</span>}
+                                  <span className="room-log-step-val">{step.value}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
                     )}
                   </div>
                 )
