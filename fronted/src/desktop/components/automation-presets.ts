@@ -5,7 +5,6 @@ export function automationPresetPatch(index: number, automation: RoomAutomationS
     const manualDefaults: RoomAutomationPatch = { ...DEFAULT_ROOM_AUTOMATION }
     delete manualDefaults.mapEnabled
     delete manualDefaults.enemyEnabled
-    delete manualDefaults.statusAutomationEnabled
     if (!betaEnabled) delete manualDefaults.mapVfxEnabled
     return manualDefaults
   }

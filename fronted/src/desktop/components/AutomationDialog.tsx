@@ -55,9 +55,10 @@ export default function AutomationDialog({ automation, betaEnabled = true, ready
   const allSectionOptions = automation.enabled && OPTIONS.every(option => automation[option.key])
   const allMapOptions = automation.enabled && automation.mapEnabled && automation.mapCombatBinding && automation.playerTokenStatus.enabled && (!automation.enemyEnabled || (automation.damagePromptOnHit && automation.enemyTokenStatus.enabled))
   const allActionOptions = automation.enabled && automation.actionEditor && automation.autoEnemyDamage
-  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled && !automation.actionEditor && !automation.autoEnemyDamage
+  const statusAutoActive = betaEnabled && automation.statusAutomationEnabled
+  const noOptions = [...OPTIONS, ...MAP_OPTIONS].every(option => !automation[option.key]) && !automation.playerTokenStatus.enabled && !automation.enemyTokenStatus.enabled && !automation.actionEditor && !automation.autoEnemyDamage && !statusAutoActive
   const betaFullReady = !betaEnabled || (automation.mapVfxEnabled && automation.statusAutomationEnabled)
-  const presetIndex = !automation.enabled || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions && betaFullReady ? 2 : 1
+  const presetIndex = (!automation.enabled && !statusAutoActive) || noOptions ? 0 : allSectionOptions && allMapOptions && allActionOptions && betaFullReady ? 2 : 1
   const selectedPreset = PRESETS[presetIndex]
   const selectPreset = (index: number) => { const patch = automationPresetPatch(index, automation, betaEnabled); if (patch) onChange(patch) }
   const sideLabels: Record<TokenStatusSide, string> = { top: '上', bottom: '下', left: '左', right: '右' }
