@@ -16,6 +16,7 @@ export default function RoomToolbar({
   automation = DEFAULT_ROOM_AUTOMATION,
   onStatusEditor,
   onAutomation,
+  onPermissions,
   onExport,
   onLeave,
   onDelete,
@@ -32,6 +33,7 @@ export default function RoomToolbar({
   automation?: RoomAutomationSettings
   onStatusEditor?: () => void
   onAutomation?: () => void
+  onPermissions?: () => void
   onExport: () => void
   onLeave: () => void
   onDelete?: () => void
@@ -167,6 +169,19 @@ export default function RoomToolbar({
                 {automation.enabled && activeAutomationCount > 0 && (
                   <span className="automation-entry__count">{activeAutomationCount}</span>
                 )}
+              </button>
+            )}
+            {onPermissions && (
+              <button
+                type="button"
+                role="menuitem"
+                className="room-more__item"
+                onClick={() => {
+                  setMoreOpen(false)
+                  onPermissions()
+                }}
+              >
+                <span>权限</span>
               </button>
             )}
             <button

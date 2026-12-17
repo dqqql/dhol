@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { computeEffectiveCharacter, deduplicateLogSubject, isDualRollSuccess, normalizeRoomAutomation, resolveActorStatusModifiers, resolveTopToast, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomNoticePayload, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
+import { computeEffectiveCharacter, deduplicateLogSubject, isDualRollSuccess, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resolveTopToast, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomNoticePayload, type RoomPermissionsPatch, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -14,6 +14,7 @@ import DicePanel, { type DicePanelTab } from './components/DicePanel'
 import RoomToolbar from './components/RoomToolbar'
 import BackupDialog from './components/BackupDialog'
 import AutomationDialog from './components/AutomationDialog'
+import PermissionsDialog from './components/PermissionsDialog'
 import EnemyLibraryDialog from './combat/EnemyLibraryDialog'
 import EnemyHandDock from './combat/EnemyHandDock'
 import AimingArrowOverlay, { type Point2D } from './combat/AimingArrowOverlay'
@@ -61,6 +62,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const [diceTab, setDiceTab] = useState<DicePanelTab>('dual')
   const [reactionMode, setReactionMode] = useState(false)
   const [automationOpen, setAutomationOpen] = useState(false)
+  const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [statusEditorOpen, setStatusEditorOpen] = useState(false)
   const [detail, setDetail] = useState<{ character: CharacterSummary; state: DetailState } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -273,6 +275,13 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     if (!exists) setDamagePromptQueue(queue => queue.filter(item => item.id !== damagePrompt.id))
   }, [damagePrompt, room?.characters])
   const betaEnabled = Boolean(room?.betaFeaturesEnabled)
+  const permissions = useMemo(() => normalizeRoomPermissions(room?.permissions), [room?.permissions])
+  const canControlCountdown = isGm || permissions.playerCountdown
+  const canControlFear = isGm || permissions.playerFear
+  const canControlUnboundCharacter = isGm || permissions.playerUnboundCharacter
+  const canOpenStatusEditor = isGm || permissions.playerStatusEditor
+  const canOpenActionEditor = isGm || permissions.playerActionEditor
+  const canEditMapOverlay = isGm || permissions.playerMapOverlay
   const activeToastVisible = Boolean(betaEnabled ? topToast : combatToast)
   useEffect(() => {
     const node = toastRef.current
@@ -1224,8 +1233,9 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         onSetGm={targetPlayerId => submit({ type: 'room.setGm', targetPlayerId })}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
         automation={automation}
-        onStatusEditor={room && room.betaFeaturesEnabled ? () => setStatusEditorOpen(true) : undefined}
+        onStatusEditor={room && room.betaFeaturesEnabled && canOpenStatusEditor ? () => setStatusEditorOpen(true) : undefined}
         onAutomation={isGm ? () => setAutomationOpen(true) : undefined}
+        onPermissions={isGm ? () => setPermissionsOpen(true) : undefined}
         onExport={() => sync.ui.setDialog('backup')}
         onLeave={onLeave}
         onDelete={isGm || (room?.members[0]?.nickname === session.nickname && Boolean(ownerKey)) ? () => { setDeleteError(''); setDeleteOpen(true) } : undefined}
@@ -1265,6 +1275,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
                 value={room.fear.value}
                 max={room.fear.max}
                 ready={ready}
+                canEdit={canControlFear}
                 onChange={handleFearChange}
                 combatSlot={
                   (automation.enemyEnabled || automation.mapEnabled) ? (
@@ -1291,6 +1302,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
               <CountdownTracker
                 clocks={room.clocks}
                 ready={ready}
+                canEdit={canControlCountdown}
                 onCreate={(name, max) => submit({ type: 'clock.create', id: crypto.randomUUID(), name, max })}
                 onAdjust={(id, delta) => submit({ type: 'clock.adjust', id, delta })}
                 onReset={id => submit({ type: 'clock.reset', id })}
@@ -1312,7 +1324,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             onHope={handleHopeChange}
             onMark={mark}
             onDetail={character => void openDetail(character)}
-            onActions={character => setActionEditorName(character.name)}
+            onActions={canOpenActionEditor ? character => setActionEditorName(character.name) : undefined}
             onDelete={remove}
             onAddIndicator={(character, name, value) => submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id: crypto.randomUUID(), indicatorName: name, value })}
             onAdjustIndicator={(character, id, delta) => submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id, delta })}
@@ -1321,6 +1333,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             bindings={room.characterBindings}
             playerId={session.playerId}
             isGm={isGm}
+            canOperateUnbound={canControlUnboundCharacter}
             memberNames={memberNames}
             onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
             actionEditorEnabled={automation.enabled && automation.actionEditor}
@@ -1406,6 +1419,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       onClose={() => setMapOpen(false)}
       automation={automation}
       isGm={isGm}
+      canEditOverlay={canEditMapOverlay}
       myBoundCharacterName={myBoundCharacterName}
       enemyHand={enemyHand}
       characters={room.characters}
@@ -1420,7 +1434,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)}
       onExecuteAction={handleExecutePlayerAction}
       tokenMoveModes={tokenMoveModes}
-      onOpenActionEditor={character => setActionEditorName(character.name)}
+      onOpenActionEditor={canOpenActionEditor ? character => setActionEditorName(character.name) : undefined}
       onApplyStatus={applyStatusWithTriggers}
       onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
       combatToast={activeToastVisible && <div className={`combat-toast ${betaEnabled ? 'combat-toast--v2' : ''} ${activeToastTone ? `is-${activeToastTone}` : ''}`} role="status" aria-live="polite">{toastContent}</div>}
@@ -1469,7 +1483,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         onChoice={gmReactionPrompt.resolve}
       />
     )}
-    {actionEditorName && room && (() => {
+    {actionEditorName && canOpenActionEditor && room && (() => {
       const targetChar = room.characters.find(c => c.name === actionEditorName)
       if (!targetChar) return null
       const canEditActions = isGm || room.characterBindings?.[targetChar.name] === session.playerId
@@ -1486,12 +1500,12 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             const requestId = sync.submit({ type: 'character.saveActions', name: targetChar.name, generation: targetChar.generation, actions })
             await sync.waitForCommit(requestId)
           }}
-          onOpenStatusEditor={room.betaFeaturesEnabled ? () => setStatusEditorOpen(true) : undefined}
+          onOpenStatusEditor={room.betaFeaturesEnabled && canOpenStatusEditor ? () => setStatusEditorOpen(true) : undefined}
           onClose={() => setActionEditorName(null)}
         />
       )
     })()}
-    {room?.betaFeaturesEnabled && statusEditorOpen && (
+    {room?.betaFeaturesEnabled && canOpenStatusEditor && statusEditorOpen && (
       <StatusEditorDialog
         statusDefs={room.statusDefs ?? []}
         statusAutomationEnabled={automation.statusAutomationEnabled}
@@ -1554,7 +1568,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         name={detail.character.name}
         spellcastTrait={liveDetail?.spellcastTrait ?? detail.character.spellcastTrait}
         state={detailState}
-        ready={ready}
+        ready={ready && (isGm || room?.characterBindings?.[detail.character.name] === session.playerId || canControlUnboundCharacter)}
         onClose={closeDetail}
         onRetry={() => void openDetail(detail.character)}
         onGoldChange={(index, marked) => mark(detail.character, 'gold', index, marked)}
@@ -1565,6 +1579,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       <BackupDialog onClose={() => sync.ui.setDialog(null)} onExport={exportBackup} />
     )}
     {automationOpen && <AutomationDialog automation={automation} betaEnabled={Boolean(room?.betaFeaturesEnabled)} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
+    {permissionsOpen && <PermissionsDialog permissions={permissions} ready={ready} onClose={() => setPermissionsOpen(false)} onChange={(patch: RoomPermissionsPatch) => submit({ type: 'room.updatePermissions', patch })} />}
 
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">

@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 
-export default function FearTracker({ value, max, ready, onChange, combatSlot }: {
+export default function FearTracker({ value, max, ready, canEdit = true, onChange, combatSlot }: {
   value: number
   max: number
   ready: boolean
+  canEdit?: boolean
   onChange: (delta: 1 | -1) => void
   combatSlot?: ReactNode
 }) {
@@ -34,15 +35,17 @@ export default function FearTracker({ value, max, ready, onChange, combatSlot }:
     <div className="fear-pips">
       {pips.map((filled, i) => <div key={i} className={`fear-pip ${filled ? 'filled' : ''}`} />)}
     </div>
-    <div className="fear-actions">
-      <button type="button" className="fear-btn" disabled={!ready || value === 0} onClick={() => onChange(-1)}>− 1</button>
-      <button type="button" className="fear-btn fear-btn--plus" disabled={!ready || value === max} onClick={() => onChange(1)}>+ 1</button>
-    </div>
-    <div className="fear-presets">
-      <button type="button" disabled={!ready || value === 0} onClick={() => handlePreset(0)}>0</button>
-      <button type="button" disabled={!ready || value >= max} onClick={() => handlePreset(Math.min(max, value + 2))}>+2</button>
-      <button type="button" disabled={!ready || value >= max} onClick={() => handlePreset(Math.min(max, value + 4))}>+4</button>
-      <button type="button" disabled={!ready || value === max} onClick={() => handlePreset(max)}>{max}</button>
-    </div>
+    {canEdit && <>
+      <div className="fear-actions">
+        <button type="button" className="fear-btn" disabled={!ready || value === 0} onClick={() => onChange(-1)}>− 1</button>
+        <button type="button" className="fear-btn fear-btn--plus" disabled={!ready || value === max} onClick={() => onChange(1)}>+ 1</button>
+      </div>
+      <div className="fear-presets">
+        <button type="button" disabled={!ready || value === 0} onClick={() => handlePreset(0)}>0</button>
+        <button type="button" disabled={!ready || value >= max} onClick={() => handlePreset(Math.min(max, value + 2))}>+2</button>
+        <button type="button" disabled={!ready || value >= max} onClick={() => handlePreset(Math.min(max, value + 4))}>+4</button>
+        <button type="button" disabled={!ready || value === max} onClick={() => handlePreset(max)}>{max}</button>
+      </div>
+    </>}
   </section>
 }

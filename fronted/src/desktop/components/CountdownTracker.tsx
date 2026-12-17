@@ -4,6 +4,7 @@ import type { CountdownClock } from '@dhgc/shared/desktop'
 export default function CountdownTracker({
   clocks,
   ready,
+  canEdit = true,
   onCreate,
   onAdjust,
   onReset,
@@ -12,6 +13,7 @@ export default function CountdownTracker({
 }: {
   clocks: CountdownClock[]
   ready: boolean
+  canEdit?: boolean
   onCreate: (name: string, max: number) => void
   onAdjust: (id: string, delta: 1 | -1) => void
   onReset: (id: string) => void
@@ -58,7 +60,7 @@ export default function CountdownTracker({
   return <section className="clocks-card" aria-labelledby="clocks-title">
     <div className="clocks-header">
       <h3 id="clocks-title" className="clocks-title">倒计时</h3>
-      <button type="button" disabled={!ready || clocks.length >= 20} onClick={() => setIsAddOpen(true)}>+ 新建</button>
+      {canEdit && <button type="button" disabled={!ready || clocks.length >= 20} onClick={() => setIsAddOpen(true)}>+ 新建</button>}
     </div>
 
     <div className="clocks-list">
@@ -76,17 +78,17 @@ export default function CountdownTracker({
           <div className="clock-track">
             {slots.map((filled, i) => <div key={i} className={`clock-slot ${filled ? 'filled' : ''}`} />)}
           </div>
-          <div className="clock-item-foot">
+          {canEdit && <div className="clock-item-foot">
             <div className="clock-steppers">
               <button type="button" disabled={!ready || clock.value <= 0} onClick={() => handleAdjust(clock, -1)}>−</button>
               <button type="button" disabled={!ready || clock.value >= clock.max} onClick={() => handleAdjust(clock, 1)}>+</button>
               <button type="button" disabled={!ready || clock.value === 0} style={{ fontSize: '12px', padding: '0 8px' }} onClick={() => handleReset(clock)}>重置</button>
             </div>
             <button type="button" className="clock-del-btn" disabled={!ready} onClick={() => setDeleteTarget(clock)}>删除</button>
-          </div>
+          </div>}
         </div>
       })}
-      {ready && clocks.length < 20 && <button type="button" className="clock-new-box" onClick={() => setIsAddOpen(true)}>+ 新建倒计时</button>}
+      {canEdit && ready && clocks.length < 20 && <button type="button" className="clock-new-box" onClick={() => setIsAddOpen(true)}>+ 新建倒计时</button>}
     </div>
 
     {/* 新建倒计时弹窗 (滑块 2-12) */}

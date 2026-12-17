@@ -7,6 +7,7 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
   let seq = 0
   let fear = 3
   let automation_json: string | null = null
+  let permissions_json: string | null = null
   let bindings: Record<string, string> = {}
   let roomMeta = { inviteCode, gmId: initialGmId, players: [{ id: 'gm' }, { id: 'player-a' }, { id: 'player-b' }] }
   const prompts = new Map<string, { prompt: CombatDamagePrompt; resolved: boolean }>()
@@ -17,11 +18,11 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
   const events: RoomEvent[] = []
   const db: CommandStorage = {
     receipt: (actor, requestId) => receipts.get(`${actor}:${requestId}`) ?? null,
-    metaRow: () => ({ room_json: JSON.stringify(roomMeta), seq, fear, xcard_json: null, automation_json, character_bindings_json: JSON.stringify(bindings) }),
+    metaRow: () => ({ room_json: JSON.stringify(roomMeta), seq, fear, xcard_json: null, automation_json, permissions_json, character_bindings_json: JSON.stringify(bindings) }),
     updateMeta: next => { roomMeta = next as typeof roomMeta },
     characterHeader: () => null, resources: () => null, nextPosition: () => 0,
     transaction: callback => { if (failNext) { failNext = false; throw new Error('disk failed') } return callback() },
-    advance: (next, nextFear, _xCard, automation) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation) },
+    advance: (next, nextFear, _xCard, automation, permissions) => { seq = next; if (nextFear !== undefined) fear = nextFear; if (automation) automation_json = JSON.stringify(automation); if (permissions) permissions_json = JSON.stringify(permissions) },
     saveReceipt: (actor, requestId, hash, receiptSeq, result) => { receipts.set(`${actor}:${requestId}`, { payload_hash: hash, seq: receiptSeq, result_json: JSON.stringify(result) }) },
     saveResources: () => undefined, saveCharacter: () => undefined, deleteCharacter: () => undefined,
     saveCharacterBindings: next => { bindings = next },
@@ -33,7 +34,7 @@ function fixture(randomInt?: (max: number) => number, initialGmId = 'gm', online
     clocks: () => [...clocks.values()], clock: id => clocks.get(id) ?? null,
     saveClock: clock => { clocks.set(clock.id, clock) }, deleteClock: id => { clocks.delete(id) },
   }
-  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt, onlineMembers }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, bindings, automation_json, gmId: roomMeta.gmId, receipts: receipts.size }) }
+  return { db, events, dice, clocks, commands: new RoomV2Commands(db, event => events.push(event), { randomInt, onlineMembers }), fail: () => { failNext = true }, setFear: (value: number) => { fear = value }, state: () => ({ seq, fear, bindings, automation_json, permissions_json, gmId: roomMeta.gmId, receipts: receipts.size }) }
 }
 
 describe('Room V2 command commits', () => {
@@ -152,6 +153,16 @@ describe('Room V2 command commits', () => {
     const unchanged = await room.commands.mutate('a', '甲', { type: 'room.updateAutomation', protocolVersion: 2, requestId: 'same-settings', patch: { enabled: true } })
     expect(unchanged.event).toBeNull()
     expect(room.state().seq).toBe(1)
+  })
+  it('restricts room permissions updates to GM, persists changes, and skips no-op patches', async () => {
+    const room = fixture()
+    expect(room.state().permissions_json).toBeNull()
+    await expect(room.commands.mutate('player-a', '甲', { type: 'room.updatePermissions', protocolVersion: 2, requestId: 'pl-perm', patch: { playerFear: false } })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+    const changed = await room.commands.mutate('gm', '主持人', { type: 'room.updatePermissions', protocolVersion: 2, requestId: 'gm-perm', patch: { playerFear: false, playerMapOverlay: false } })
+    expect(changed.event).toMatchObject({ type: 'room.permissionsChanged', permissions: { playerCountdown: true, playerFear: false, playerUnboundCharacter: true, playerStatusEditor: true, playerActionEditor: true, playerMapOverlay: false } })
+    expect(JSON.parse(room.state().permissions_json!)).toMatchObject({ playerFear: false, playerMapOverlay: false })
+    const unchanged = await room.commands.mutate('gm', '主持人', { type: 'room.updatePermissions', protocolVersion: 2, requestId: 'gm-perm-noop', patch: { playerFear: false } })
+    expect(unchanged.event).toBeNull()
   })
   it('deep merges token status patches and avoids nested no-op events', async () => {
     const room = fixture()

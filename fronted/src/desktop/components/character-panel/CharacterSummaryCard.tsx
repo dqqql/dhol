@@ -9,6 +9,7 @@ const attributes: Array<[keyof CharacterSummary['attributes'], string]> = CHARAC
 function CharacterSummaryCard({
   character,
   ready,
+  canOperate = true,
   targetingActive = false,
   isSelectedTarget = false,
   onSelectTarget,
@@ -32,6 +33,7 @@ function CharacterSummaryCard({
 }: {
   character: CharacterSummary
   ready: boolean
+  canOperate?: boolean
   targetingActive?: boolean
   isSelectedTarget?: boolean
   onSelectTarget?: () => void
@@ -96,7 +98,7 @@ function CharacterSummaryCard({
     )}
     {indicators.length > 0 && <div className="character-indicators" aria-label={`${character.name}的指示物`}>
       {indicators.map((indicator, index) => <span key={indicator.id} className="character-indicator-anchor">
-        <button type="button" className={`character-indicator character-indicator--${index % 6}`} aria-label={`${indicator.name} ${indicator.value}，左键增加，右键减少`} aria-describedby={`indicator-tip-${character.generation}-${indicator.id}`} disabled={!ready} onClick={() => onAdjustIndicator(indicator.id, 1)} onContextMenu={event => { event.preventDefault(); if (ready) onAdjustIndicator(indicator.id, -1) }}>{indicator.value}</button>
+        <button type="button" className={`character-indicator character-indicator--${index % 6}`} aria-label={`${indicator.name} ${indicator.value}，左键增加，右键减少`} aria-describedby={`indicator-tip-${character.generation}-${indicator.id}`} disabled={!ready || !canOperate} onClick={() => onAdjustIndicator(indicator.id, 1)} onContextMenu={event => { event.preventDefault(); if (ready && canOperate) onAdjustIndicator(indicator.id, -1) }}>{indicator.value}</button>
         <span id={`indicator-tip-${character.generation}-${indicator.id}`} className="character-indicator-tooltip" role="tooltip">
           <strong>{indicator.name} · {indicator.value}</strong>
           <span>左键增加 · 右键减少</span>
@@ -117,9 +119,9 @@ function CharacterSummaryCard({
         </span>
       </div>
       <div className="character-card__actions">
-        <button type="button" className="btn-indicator-add" disabled={!ready || indicators.length >= 6} onClick={() => setAddingIndicator(open => !open)}>指示物</button>
+        {canOperate && <button type="button" className="btn-indicator-add" disabled={!ready || indicators.length >= 6} onClick={() => setAddingIndicator(open => !open)}>指示物</button>}
         {binding && <button type="button" className={`btn-character-bind ${binding.own ? 'is-bound' : ''}`} title={binding.title} disabled={!ready || binding.disabled} onClick={binding.onClick}>{binding.label}</button>}
-        <button type="button" className="btn-remove-player" disabled={!ready} onClick={onDelete}>移除</button>
+        {canOperate && <button type="button" className="btn-remove-player" disabled={!ready} onClick={onDelete}>移除</button>}
       </div>
     </header>
     {(statuses.length > 0 || onApplyStatus) && (
@@ -145,7 +147,7 @@ function CharacterSummaryCard({
         {onApplyStatus && <StatusAddPopover actorKey={`pc:${character.name}`} statusDefs={statusDefs} onApplyStatus={onApplyStatus} disabled={!ready} />}
       </div>
     )}
-    {addingIndicator && <form className="indicator-popover" onSubmit={event => { event.preventDefault(); const number = Number(indicatorValue); if (!indicatorName.trim() || !Number.isSafeInteger(number) || number < 1 || number > 999) return; onAddIndicator(indicatorName.trim(), number); setIndicatorName(''); setIndicatorValue('1'); setAddingIndicator(false) }}>
+    {canOperate && addingIndicator && <form className="indicator-popover" onSubmit={event => { event.preventDefault(); const number = Number(indicatorValue); if (!indicatorName.trim() || !Number.isSafeInteger(number) || number < 1 || number > 999) return; onAddIndicator(indicatorName.trim(), number); setIndicatorName(''); setIndicatorValue('1'); setAddingIndicator(false) }}>
       <label>名字<input autoFocus maxLength={32} value={indicatorName} onChange={event => setIndicatorName(event.target.value)} required /></label>
       <label>初始数值<input type="number" min="1" max="999" step="1" value={indicatorValue} onChange={event => setIndicatorValue(event.target.value)} required /></label>
       <div><button type="button" onClick={() => setAddingIndicator(false)}>取消</button><button type="submit" className="button--primary">添加</button></div>
@@ -162,14 +164,14 @@ function CharacterSummaryCard({
           </div>
           <b className="hope-number">{character.resources.hope}</b>
         </div>
-        <div className="track-steppers">
+        {canOperate && <div className="track-steppers">
           <button type="button" disabled={!ready || character.resources.hope === 0} onClick={() => onHope(-1)} aria-label="减少一点希望">−</button>
           <button type="button" disabled={!ready || character.resources.hope === character.resources.hopeMax} onClick={() => onHope(1)} aria-label="增加一点希望">+</button>
-        </div>
+        </div>}
       </div>
-      <ResourceTrack resource="hp" marks={character.resources.hp} disabled={!ready} onChange={(index, marked) => onMark('hp', index, marked)} />
-      <ResourceTrack resource="stress" marks={character.resources.stress} disabled={!ready} onChange={(index, marked) => onMark('stress', index, marked)} />
-      <ResourceTrack resource="armor" marks={character.resources.armor} disabled={!ready} onChange={(index, marked) => onMark('armor', index, marked)} />
+      <ResourceTrack resource="hp" marks={character.resources.hp} disabled={!ready || !canOperate} onChange={(index, marked) => onMark('hp', index, marked)} />
+      <ResourceTrack resource="stress" marks={character.resources.stress} disabled={!ready || !canOperate} onChange={(index, marked) => onMark('stress', index, marked)} />
+      <ResourceTrack resource="armor" marks={character.resources.armor} disabled={!ready || !canOperate} onChange={(index, marked) => onMark('armor', index, marked)} />
     </section>
     <dl className="character-card__combat">
       <div className={effective.evasion.modified ? `stat-tooltip-anchor ${statClass(effective.evasion)}` : undefined}>
@@ -199,7 +201,7 @@ function CharacterSummaryCard({
         const val = formatStat(character.attributes[key], detail, true)
         const rollVal = detail.effective !== null ? String(detail.effective) : val
         return <div key={key} className={`attr-cell ${detail.modified ? `stat-tooltip-anchor ${statClass(detail)}` : ''}`}>
-          <button type="button" disabled={!ready || character.attributes[key] === null}
+          <button type="button" disabled={!ready || !canOperate || character.attributes[key] === null}
             aria-label={`${character.name} ${label}${val}，掷二元骰`} onClick={() => onQuickRollStat(character, label, rollVal)}>
             <span>{label}</span><strong>{val}</strong>
           </button>

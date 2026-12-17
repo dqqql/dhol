@@ -4,7 +4,7 @@ import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
 import { MAP_SIZE, type MapPoint } from './room-map'
 import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
-import { DEFAULT_ROOM_AUTOMATION, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomV2Model, type TrackResource } from './room-v2-model'
+import { DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomPermissions, type RoomPermissionsPatch, type RoomV2Model, type TrackResource } from './room-v2-model'
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusClearOn, type StatusPolarity } from './action-dsl'
 import { BUILTIN_STATUS_ID_SET, STATUS_CLEAR_ON_VALUES, validateRoomStatusDef, type RoomStatusDef } from './status-dsl'
 import { formatNoticeFallbackText, validateRoomNoticePayload, type RoomNoticePayload } from './room-notice-registry'
@@ -40,6 +40,7 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
 export type RoomCommand = MutationEnvelope & (
   | { type: 'room.adjustFear'; delta: 1 | -1 }
   | { type: 'room.updateAutomation'; patch: RoomAutomationPatch }
+  | { type: 'room.updatePermissions'; patch: RoomPermissionsPatch }
   | { type: 'room.setGm'; targetPlayerId: string }
   | { type: 'character.bindOwner'; name: string; generation: number; playerId: string | null }
   | { type: 'combat.sendDamagePrompt'; prompt: Omit<CombatDamagePrompt, 'createdAt'> }
@@ -86,6 +87,7 @@ export type RoomEvent = EventBase & (
   | { type: 'combat.damageResolved'; promptId: string; characterName: string; generation: number; action: DamagePromptAction; hpMarked: number; armorMarked: number; resources?: CharacterResources }
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
+  | { type: 'room.permissionsChanged'; permissions: RoomPermissions }
   | { type: 'room.gmChanged'; gmId: string; statuses?: ActorStatus[] }
   | { type: 'dice.rolled'; statusActor?: ActorKey; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources }; statuses?: ActorStatus[] }
   | { type: 'dice.historyCleared' }
@@ -257,6 +259,18 @@ export function parseMutationCommand(value: unknown): MutationCommand {
         const entries = Object.entries(patch)
         if (entries.length > 0 && entries.every(([key, item]) => booleanKeys.includes(key) ? typeof item === 'boolean' : key === 'playerTokenStatus' ? nested(item, false) : key === 'enemyTokenStatus' && nested(item, true))) {
           return { type: command.type, protocolVersion: 2, requestId: command.requestId, patch: patch as RoomAutomationPatch }
+        }
+      }
+      break
+    }
+    case 'room.updatePermissions': {
+      const patch = command.patch
+      const booleanKeys = Object.keys(DEFAULT_ROOM_PERMISSIONS)
+      const plain = Boolean(patch) && typeof patch === 'object' && !Array.isArray(patch) && (Object.getPrototypeOf(patch) === Object.prototype || Object.getPrototypeOf(patch) === null)
+      if (plain) {
+        const entries = Object.entries(patch as Record<string, unknown>)
+        if (entries.length > 0 && entries.every(([key, item]) => booleanKeys.includes(key) && typeof item === 'boolean')) {
+          return { type: command.type, protocolVersion: 2, requestId: command.requestId, patch: patch as RoomPermissionsPatch }
         }
       }
       break

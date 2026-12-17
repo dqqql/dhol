@@ -282,6 +282,7 @@ export default function MapPanel({
   onClose,
   automation,
   isGm,
+  canEditOverlay = true,
   myBoundCharacterName,
   enemyHand,
   characters,
@@ -308,6 +309,7 @@ export default function MapPanel({
   onClose(): void
   automation: RoomAutomationSettings
   isGm: boolean
+  canEditOverlay?: boolean
   myBoundCharacterName?: string
   enemyHand: EnemyHandCard[]
   characters: CharacterSummary[]
@@ -1373,11 +1375,11 @@ export default function MapPanel({
           </div>
         </div>
 
-        <MapOverlayEditor
+        {canEditOverlay && <MapOverlayEditor
           overlay={projected.overlay}
           onOpen={() => setAddMenuOpen(false)}
           onApply={image => submit({ type: 'map.overlay.set', image })}
-        />
+        />}
 
         {/* 新增 Token 选项 */}
         <div className="room-map-add" ref={addMenu} onKeyDown={event => {

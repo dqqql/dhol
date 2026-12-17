@@ -6,7 +6,7 @@ import { charactersOnPage, pageCount } from './pagination'
 
 const CharacterNotesDialog = lazy(() => import('./CharacterNotesDialog'))
 
-export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onActions, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, memberNames = {}, onBindOwner, actionEditorEnabled = false, statusAutomationEnabled = false, statusDefs = [], characterActions = {}, statuses = [], onApplyStatus, onRemoveStatus }: {
+export default function CharacterPanelBoard({ roomId, characters, page, ready, targetingActive = false, selectedTargetKey = null, onSelectTarget, onPage, onHope, onMark, onDetail, onActions, onDelete, onAddIndicator, onAdjustIndicator, onQuickRollStat, bindingEnabled = false, bindings = {}, playerId = '', isGm = false, canOperateUnbound = true, memberNames = {}, onBindOwner, actionEditorEnabled = false, statusAutomationEnabled = false, statusDefs = [], characterActions = {}, statuses = [], onApplyStatus, onRemoveStatus }: {
   roomId: string
   characters: CharacterSummary[]
   page: number
@@ -27,6 +27,7 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
   bindings?: Record<string, string>
   playerId?: string
   isGm?: boolean
+  canOperateUnbound?: boolean
   memberNames?: Record<string, string>
   onBindOwner?: (character: CharacterSummary, playerId: string | null) => void
   actionEditorEnabled?: boolean
@@ -53,6 +54,7 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
       {charactersOnPage(characters, safePage).map(character => {
         const key = `${character.name}:${character.generation}`
         const owner = bindings[character.name]
+        const canOperate = isGm || owner === playerId || canOperateUnbound
         const binding = !bindingEnabled || !onBindOwner ? undefined : owner === playerId
           ? { label: '已绑定', title: '点击解绑', disabled: false, own: true, onClick: () => onBindOwner(character, null) }
           : owner ? isGm
@@ -64,13 +66,14 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
             key={key}
             character={character}
             ready={ready}
+            canOperate={canOperate}
             targetingActive={targetingActive}
             isSelectedTarget={selectedTargetKey === key}
             onSelectTarget={onSelectTarget ? () => onSelectTarget(character) : undefined}
             onHope={delta => onHope(character, delta)}
             onMark={(resource, index, marked) => onMark(character, resource, index, marked)}
             onDetail={() => onDetail(character)}
-            onActions={onActions ? () => onActions(character) : undefined}
+            onActions={onActions && canOperate ? () => onActions(character) : undefined}
             onNotes={() => setNotesTarget(character)}
             onDelete={() => setDeleteTarget(character)}
             onAddIndicator={(name, value) => onAddIndicator(character, name, value)}
@@ -82,8 +85,8 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
             statusDefs={statusDefs}
             equippedActionCount={(characterActions[character.name] ?? []).filter(action => action.equipped).length}
             statuses={statuses.filter(status => status.actorKey === `pc:${character.name}`)}
-            onApplyStatus={onApplyStatus}
-            onRemoveStatus={onRemoveStatus}
+            onApplyStatus={canOperate ? onApplyStatus : undefined}
+            onRemoveStatus={canOperate ? onRemoveStatus : undefined}
           />
         )
       })}

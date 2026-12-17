@@ -37,6 +37,10 @@ describe('v2 protocol', () => {
     for (const patch of [{}, { enabled: 1 }, { unknown: true }, { enabled: true, unknown: false }, null, []]) {
       expect(() => parseMutationCommand({ ...base, type: 'room.updateAutomation', patch })).toThrow('INVALID_COMMAND')
     }
+    expect(parseMutationCommand({ ...base, type: 'room.updatePermissions', patch: { playerFear: false, playerMapOverlay: false } })).toMatchObject({ patch: { playerFear: false, playerMapOverlay: false } })
+    for (const patch of [{}, { playerFear: 0 }, { unknown: true }, { playerFear: false, unknown: true }, null, []]) {
+      expect(() => parseMutationCommand({ ...base, type: 'room.updatePermissions', patch })).toThrow('INVALID_COMMAND')
+    }
     const roll = { ...base, type: 'dice.roll', payload: { mode: 'dual', modifier_mode: 'normal', repeat: 1, modifier: 0, dice: [], reaction: true, source_character_name: ' 阿岚 ' } }
     expect(parseMutationCommand(roll)).toMatchObject({ payload: { reaction: true, source_character_name: '阿岚' } })
     for (const payload of [{ ...roll.payload, reaction: 'true' }, { ...roll.payload, source_character_name: 'a'.repeat(65) }]) {

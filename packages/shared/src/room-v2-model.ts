@@ -126,6 +126,37 @@ export function mergeRoomAutomation(previous: RoomAutomationSettings, patch: Roo
     enemyTokenStatus: { ...previous.enemyTokenStatus, ...e, hp: { ...previous.enemyTokenStatus.hp, ...e?.hp }, stress: { ...previous.enemyTokenStatus.stress, ...e?.stress } },
   })
 }
+export interface RoomPermissions {
+  playerCountdown: boolean
+  playerFear: boolean
+  playerUnboundCharacter: boolean
+  playerStatusEditor: boolean
+  playerActionEditor: boolean
+  playerMapOverlay: boolean
+}
+export const DEFAULT_ROOM_PERMISSIONS: RoomPermissions = {
+  playerCountdown: true,
+  playerFear: true,
+  playerUnboundCharacter: true,
+  playerStatusEditor: true,
+  playerActionEditor: true,
+  playerMapOverlay: true,
+}
+export type RoomPermissionsPatch = Partial<RoomPermissions>
+export function normalizeRoomPermissions(value?: unknown): RoomPermissions {
+  const input = asRecord(value)
+  return {
+    playerCountdown: asBoolean(input.playerCountdown, true),
+    playerFear: asBoolean(input.playerFear, true),
+    playerUnboundCharacter: asBoolean(input.playerUnboundCharacter, true),
+    playerStatusEditor: asBoolean(input.playerStatusEditor, true),
+    playerActionEditor: asBoolean(input.playerActionEditor, true),
+    playerMapOverlay: asBoolean(input.playerMapOverlay, true),
+  }
+}
+export function mergeRoomPermissions(previous: RoomPermissions, patch: RoomPermissionsPatch): RoomPermissions {
+  return normalizeRoomPermissions({ ...previous, ...patch })
+}
 export type BetaGateMode = 'whitelist' | 'all'
 export interface BetaGateRoomEntry { inviteCode: string; note?: string; createdAt: string }
 export interface BetaGateConfig { mode: BetaGateMode; rooms: BetaGateRoomEntry[] }
@@ -148,6 +179,7 @@ export interface RoomV2Model {
   characters: CharacterSummary[]
   fear: { value: number; max: number }
   automation?: RoomAutomationSettings
+  permissions?: RoomPermissions
   characterBindings?: Record<string, string>
   clocks: CountdownClock[]
   dice: DiceRollRecord[]

@@ -1,4 +1,4 @@
-import { formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, normalizeRoomAutomation, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
+import { formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { buildRoomActionLog } from './room-v2-log'
@@ -42,6 +42,7 @@ function loadCommandContext(metaRow: MetaRow) {
   return {
     metaRow, roomMeta, gmId: effectiveGmId(roomMeta),
     automation: normalizeRoomAutomation(metaRow.automation_json ? JSON.parse(metaRow.automation_json) : null),
+    permissions: normalizeRoomPermissions(metaRow.permissions_json ? JSON.parse(metaRow.permissions_json) : null),
     bindings: metaRow.character_bindings_json ? JSON.parse(metaRow.character_bindings_json) as Record<string, string> : {},
     xCardActive: undefined as boolean | undefined,
   }
@@ -185,7 +186,8 @@ export class RoomV2Commands {
         if (change.event) this.db.advance(seq,
           change.event.type === 'room.fearChanged' || change.event.type === 'dice.rolled' ? change.event.fear?.value : undefined,
           change.event.type === 'xcard.changed' ? change.event.xCard : undefined,
-          change.event.type === 'room.automationChanged' ? change.event.automation : undefined)
+          change.event.type === 'room.automationChanged' ? change.event.automation : undefined,
+          change.event.type === 'room.permissionsChanged' ? change.event.permissions : undefined)
         const receipt = change.event?.type.startsWith('map.') ? { ...result, event: null } : result
         this.db.saveReceipt(actor, requestId, hash, ack.seq, receipt)
       })
@@ -355,6 +357,7 @@ export class RoomV2Commands {
           event.events.push(item)
           if (item.type === 'room.fearChanged') this.db.advance(seq, item.fear.value)
           else if (item.type === 'room.automationChanged') this.db.advance(seq, undefined, undefined, item.automation)
+          else if (item.type === 'room.permissionsChanged') this.db.advance(seq, undefined, undefined, undefined, item.permissions)
           else if (item.type === 'xcard.changed') this.db.advance(seq, undefined, item.xCard)
         }
         if (hasPublicEvent) {
@@ -620,6 +623,12 @@ export class RoomV2Commands {
       const next = mergeRoomAutomation(automation, command.patch)
       if (JSON.stringify(automation) === JSON.stringify(next)) return { event: null, write: () => undefined }
       return { event: { type: 'room.automationChanged', requestId, seq, automation: next }, write: () => { context.automation = next } }
+    }
+    if (command.type === 'room.updatePermissions') {
+      if (actor !== gmId) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可修改权限设置')
+      const next = mergeRoomPermissions(context.permissions, command.patch)
+      if (JSON.stringify(context.permissions) === JSON.stringify(next)) return { event: null, write: () => undefined }
+      return { event: { type: 'room.permissionsChanged', requestId, seq, permissions: next }, write: () => { context.permissions = next } }
     }
     if (command.type === 'clock.create') {
       if (this.db.clock(command.id)) throw new CommandFailure('INVALID_COMMAND', '倒计时 ID 已存在')

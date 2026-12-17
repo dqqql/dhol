@@ -1,4 +1,4 @@
-import { removeStatusStacks, fitMapToken, mergeRoomAutomation, normalizeRoomAutomation, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model, type VfxPlayMessage, type VfxPlayRequest } from '@dhgc/shared/desktop'
+import { removeStatusStacks, fitMapToken, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, type CharacterSummary, type MapStroke, type MutationCommand, type MutationError, type RoomEvent, type RoomServerMessage, type RoomSnapshot, type RoomSynced, type RoomV2Model, type VfxPlayMessage, type VfxPlayRequest } from '@dhgc/shared/desktop'
 import { createRoomStore, type RoomStore } from './room-store'
 import { createUiStore } from './ui-store'
 import { RoomOutbox, type OutboxStorage, type PendingOperation } from '../sync/room-outbox'
@@ -64,6 +64,7 @@ function project(room: RoomV2Model, pending: PendingOperation[], actorId: string
       view = { ...view, characters: view.characters.map(item => item === character ? { ...character, resources } : item) }
     } else if (command.type === 'room.adjustFear') view = { ...view, fear: { ...view.fear, value: Math.max(0, Math.min(view.fear.max, view.fear.value + command.delta)) } }
     else if (command.type === 'room.updateAutomation') view = { ...view, automation: mergeRoomAutomation(normalizeRoomAutomation(view.automation), command.patch) }
+    else if (command.type === 'room.updatePermissions') view = { ...view, permissions: mergeRoomPermissions(normalizeRoomPermissions(view.permissions), command.patch) }
     else if (command.type === 'room.setGm') view = { ...view, gmId: command.targetPlayerId }
     else if (command.type === 'map.token.update' && view.map) view = { ...view, map: { ...view.map, tokens: view.map.tokens.map(token => token.id === command.id ? fitMapToken({ ...token, ...command.patch }) : token) } }
     else if (command.type === 'map.vfx.create' && view.map) view = { ...view, map: { ...view.map, groundVfx: [...(view.map.groundVfx ?? []).filter(item => item.id !== command.vfx.id), { ...command.vfx, createdBy: actorId }] } }
