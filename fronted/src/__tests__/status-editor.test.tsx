@@ -19,6 +19,7 @@ import EnemyHandDock, { computeCardActionBarPos, computePopoverPlacement } from 
 import { TriggerLeafBlockFields } from '../desktop/actions/ActionBlockEditor'
 import { runActionScript } from '../desktop/actions/action-runner'
 import { runCommittedTriggers } from '../desktop/status/status-triggers'
+import StatusMismatchDialog from '../desktop/status/StatusMismatchDialog'
 
 function mockDialogMethods() {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -1086,5 +1087,149 @@ describe('action-runner status automation integration', () => {
     }
     await runCommittedTriggers(afterFirst, event2, fakeSync)
     expect(flattenCommands().some(cmd => cmd.type === 'clock.adjust')).toBe(false)
+  })
+
+  it('renders StatusMismatchDialog as a top-layer native <dialog> and closes on 知道了 or cancel', () => {
+    mockDialogMethods()
+    const onClose = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        <StatusMismatchDialog
+          info={{ statusName: '希望盾', targetName: '火龙', reason: '状态「希望盾」包含玩家专属属性「闪避」，无法应用到敌人' }}
+          mapOpen
+          onClose={onClose}
+        />,
+      )
+    })
+    const dialog = container.querySelector('dialog')
+    expect(dialog).toBeTruthy()
+    expect(dialog?.hasAttribute('open')).toBe(true)
+    expect(dialog?.textContent).toContain('希望盾')
+    expect(dialog?.textContent).toContain('火龙')
+    act(() => {
+      dialog!.dispatchEvent(new Event('cancel', { cancelable: true }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    act(() => {
+      findButton(container, '知道了').click()
+    })
+    expect(onClose).toHaveBeenCalledTimes(2)
+    act(() => { root.unmount() })
+    container.remove()
+  })
+
+  it('fires threshold triggers inside action-runner deal_damage and modify_resource on edge transition without duplicating', async () => {
+    const lowHopeDef: RoomStatusDef = {
+      id: 'desperate_hope',
+      name: '绝境微光',
+      polarity: 'buff',
+      targetScope: 'player',
+      clearOn: 'manual',
+      modifiers: [],
+      triggers: [{
+        id: 't_hope',
+        when: 'on_roll',
+        triggerMode: 'threshold',
+        threshold: { metric: 'hope', op: '<=', value: 1 },
+        blocks: [{ kind: 'adjust_clock', id: 'b_hope_clk', clockName: '绝境', mode: 'tick', delta: 1 }],
+      }],
+    }
+    const enemyBloodiedDef: RoomStatusDef = {
+      id: 'enemy_bloodied',
+      name: '残血狂暴',
+      polarity: 'buff',
+      targetScope: 'enemy',
+      clearOn: 'manual',
+      modifiers: [],
+      triggers: [{
+        id: 't_enemy_hp',
+        when: 'on_roll',
+        triggerMode: 'threshold',
+        threshold: { metric: 'hpRemaining', op: '<=', value: 2 },
+        blocks: [{ kind: 'adjust_clock', id: 'b_enemy_clk', clockName: '狂暴', mode: 'tick', delta: 1 }],
+      }],
+    }
+    const roomState: RoomV2Model = {
+      protocolVersion: 2,
+      roomId: 'r1',
+      name: '测试房',
+      inviteCode: 'TEST01',
+      expiresAt: '9999-12-31T23:59:59.999Z',
+      seq: 1,
+      members: [],
+      characters: [{ ...structuredClone(sampleCharacter), resources: { ...structuredClone(sampleCharacter.resources), hope: 2 } }],
+      fear: { value: 2, max: 12 },
+      automation: { ...DEFAULT_ROOM_AUTOMATION, enabled: true, actionEditor: true, autoEnemyDamage: true, statusAutomationEnabled: true },
+      clocks: [
+        { id: 'c_hope', name: '绝境', value: 0, max: 4 },
+        { id: 'c_enemy', name: '狂暴', value: 0, max: 4 },
+      ],
+      dice: [],
+      xCard: { active: false, updatedAt: null },
+      map: {
+        tokens: [{
+          id: 'tok-e1',
+          image: 'dragon',
+          name: '火龙',
+          labelColor: '#7F1D1D',
+          x: 2,
+          y: 2,
+          binding: { kind: 'enemy', enemyId: 'e1', enemyName: '火龙' },
+          enemyStatus: { hpMarked: 2, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 2 },
+        }],
+        strokes: [],
+      },
+      statusDefs: [lowHopeDef, enemyBloodiedDef],
+      statuses: [
+        statusDefToActorStatus(lowHopeDef, 'pc:阿岚', { id: 'st-hope' }),
+        statusDefToActorStatus(enemyBloodiedDef, 'enemy:e1', { id: 'st-enemy' }),
+      ],
+    }
+
+    // 1. modify_resource (hope 2 -> 1) crosses <= 1 threshold and ticks clock once
+    const hopeScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'spend_hope',
+      name: '消耗希望',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'modify_resource', id: 'mr1', target: 'self', resource: 'hope', mode: 'subtract', amount: 1 }],
+    }
+    const hopeRes = await runActionScript({
+      mode: 'dry_run',
+      script: hopeScript,
+      actor: { kind: 'character', name: '阿岚', generation: 1 },
+      room: roomState,
+    })
+    expect(hopeRes.trace.filter(s => s.blockId === 'mr1_threshold')).toHaveLength(1)
+
+    // 2. deal_damage (direct_hp_marks 2 -> enemy hpRemaining 4 -> 2) crosses <= 2 threshold in live mode
+    const submitted: Array<Record<string, unknown>> = []
+    const dmgScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'strike_dragon',
+      name: '重击',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'deal_damage', id: 'dd1', mode: 'direct_hp_marks', formula: '2', damageType: 'physical' }],
+    }
+    const dmgRes = await runActionScript({
+      mode: 'live',
+      script: dmgScript,
+      actor: { kind: 'character', name: '阿岚', generation: 1 },
+      room: roomState,
+      targets: [{ name: '火龙', actor: { kind: 'enemy', instanceId: 'e1', enemyName: '火龙', tokenId: 'tok-e1' }, defense: 14, thresholdMajor: 8, thresholdSevere: 16 }],
+      sync: { submit: cmd => { submitted.push(cmd as unknown as Record<string, unknown>); return 'req-dmg' } },
+    })
+    expect(dmgRes.trace.filter(s => s.blockId === 'dd1_threshold')).toHaveLength(1)
+    const innerCmds = submitted.flatMap(cmd => (
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? (cmd.commands as Array<Record<string, unknown>>) : [cmd]
+    ))
+    expect(innerCmds.filter(cmd => cmd.type === 'clock.adjust')).toHaveLength(1)
   })
 })

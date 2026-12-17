@@ -292,11 +292,16 @@ describe('status targetScope, threshold triggers, compatibility, and enemy stats
     const parsedMapOp = parseMapOperation({
       type: 'map.token.update',
       id: 'tok1',
-      patch: { enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 3 } },
+      patch: { enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 100 } },
     })
     expect(parsedMapOp).toMatchObject({
-      patch: { enemyStatus: { difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 3 } },
+      patch: { enemyStatus: { difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 100 } },
     })
+    expect(() => parseMapOperation({
+      type: 'map.token.update',
+      id: 'tok1',
+      patch: { enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 0, stressMax: 4, attackModifier: 101 } },
+    })).toThrow()
 
     const active = statusDefToActorStatus(enemyEnrage, 'enemy:e1', { id: 'st-e1' })
     const effEnemy = computeEffectiveEnemy(

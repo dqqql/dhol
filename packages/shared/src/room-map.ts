@@ -128,7 +128,7 @@ function enemyStatus(value: unknown): MapEnemyStatus | null {
     next.severeThreshold = item.severeThreshold
   }
   if (item.attackModifier !== undefined) {
-    if (!integer(item.attackModifier, 50, -50)) invalid()
+    if (!integer(item.attackModifier, 100, -100)) invalid()
     next.attackModifier = item.attackModifier
   }
   return next

@@ -956,6 +956,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const severity = damageSeverity(total, thresholds.major, thresholds.severe)
             let enemyHpNote = ''
             const damageStart = pending.length
+            const beforeDamageRoom = statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH ? structuredClone(room) : undefined
             let damagedDirectly = false
             if (block.mode === 'direct_hp_marks') {
               const pc = characterFor(target)
@@ -994,6 +995,21 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               })
               for (const entry of dmgTriggers.entries) {
                 trace.push({ blockId: `${block.id}_on_damage_taken`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
+              }
+              const threshTriggers = await runThresholdStatusTriggers({
+                actorKeys: [key],
+                beforeRoom: beforeDamageRoom,
+                afterRoom: room,
+                draft: room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: statuses,
+                depth: triggerDepth,
+                roll: options.roll,
+                suppressRoomLog: true,
+              })
+              for (const entry of threshTriggers.entries) {
+                trace.push({ blockId: `${block.id}_threshold`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
               }
             }
             targetDamages.push({ name: target.name, total, hpNote: enemyHpNote, modifiers: targetMods })
@@ -1045,6 +1061,10 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const resource = block.resource
             if (!pc && resource !== 'fear' && (target.actor?.kind !== 'enemy' || (resource !== 'hp' && resource !== 'stress'))) continue
             const targetKey = target.actor ? toActorKey(target.actor) : `pc:${name}` as const
+            const beforeResRoom = statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && (resource === 'hp' || resource === 'stress' || resource === 'armor' || resource === 'hope')
+              ? structuredClone(room)
+              : undefined
+            let resourceChanged = false
             if (resource === 'hp' || resource === 'stress' || resource === 'armor') {
               let triggeredWhen: 'on_damage_taken' | 'on_armor_marked' | null = null
               if (pc || resource === 'armor') {
@@ -1052,6 +1072,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                   blockedArmorCount++
                 } else {
                   const applied = applyTrack(name, resource, amount.value, marked)
+                  if (applied > 0) resourceChanged = true
                   if (applied > 0 && marked && (resource === 'hp' || resource === 'armor')) {
                     triggeredWhen = resource === 'armor' ? 'on_armor_marked' : 'on_damage_taken'
                   }
@@ -1060,6 +1081,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 const result = applyEnemyTokenTrack(target, resource, amount.value, marked)
                 if (result.note) enemyNotes.push(result.note)
                 if (result.status === 'no_track') missingTrackCount++
+                if (result.status === 'applied') resourceChanged = true
                 if (marked && (result.hpMarkedDelta ?? 0) > 0) triggeredWhen = 'on_damage_taken'
               }
               if (triggeredWhen && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && await flush(resourceStart)) {
@@ -1086,7 +1108,10 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               const applied = next - pc.resources.hope
               for (let n = 0; n < Math.abs(applied); n++) submit({ type: 'character.adjustHope', name, generation: pc.generation, delta })
               pc.resources.hope = next
-              if (applied) undo.push({ name, resource: 'hope', delta: -applied })
+              if (applied) {
+                resourceChanged = true
+                undo.push({ name, resource: 'hope', delta: -applied })
+              }
             } else if (resource === 'fear') {
               const next = Math.max(0, Math.min(room.fear.max, room.fear.value + delta * amount.value))
               const applied = next - room.fear.value
@@ -1095,6 +1120,24 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               if (applied) undo.push({ name: 'room', resource: 'fear', delta: -applied })
             } else if (resource === 'indicator') {
               applyCharacterIndicator(name, block.indicatorName, block.mode, amount.value)
+            }
+            if (resourceChanged && beforeResRoom && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && await flush(resourceStart)) {
+              room.statuses = [...statuses]
+              const threshTriggers = await runThresholdStatusTriggers({
+                actorKeys: [targetKey],
+                beforeRoom: beforeResRoom,
+                afterRoom: room,
+                draft: room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: statuses,
+                depth: triggerDepth,
+                roll: options.roll,
+                suppressRoomLog: true,
+              })
+              for (const entry of threshTriggers.entries) {
+                trace.push({ blockId: `${block.id}_threshold`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
+              }
             }
           }
           const enemySuffix = enemyNotes.length > 0 ? `：${enemyNotes.join('、')}` : ''

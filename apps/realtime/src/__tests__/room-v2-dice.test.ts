@@ -224,6 +224,8 @@ describe('room broadcast routing', () => {
     expect(delivered.map(events => events[2].statusExecutor)).toEqual([undefined, undefined, undefined])
     room.broadcast({ type: 'room.batched', seq: 4, requestId: 'player-batch', events: [] }, 'old')
     expect(delivered.map(events => events[3].statusExecutor)).toEqual(['hidden', undefined, undefined])
+    room.broadcast({ type: 'map.token.changed', seq: 5, requestId: 'enemy-hp', token: { id: 'tok-1', image: 'dragon', name: '火龙', labelColor: '#7F1D1D', x: 1, y: 1, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '火龙' }, enemyStatus: { hpMarked: 4, hpMax: 6, stressMarked: 0, stressMax: 4 } } }, 'new')
+    expect(delivered.map(events => events[4].statusExecutor)).toEqual(['all', undefined, undefined])
   })
 
   it('sweeps inactive VFX rate windows while preserving active players', async () => {

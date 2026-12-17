@@ -26,6 +26,7 @@ import ActionChoiceModal from './actions/ActionChoiceModal'
 import ReactionRollModal from './actions/ReactionRollModal'
 import GmReactionRollModal, { type GmReactionRollMode, type GmReactionRollPrompt } from './actions/GmReactionRollModal'
 import StatusEditorDialog from './status/StatusEditorDialog'
+import StatusMismatchDialog, { type StatusMismatchInfo } from './status/StatusMismatchDialog'
 import { runCommittedTriggers, runStatusTriggers } from './status/status-triggers'
 import { ActionInterruptedError, formatActionConciseSummary, formatActionNoticeSteps, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
@@ -64,7 +65,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const [automationOpen, setAutomationOpen] = useState(false)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [statusEditorOpen, setStatusEditorOpen] = useState(false)
-  const [statusMismatch, setStatusMismatch] = useState<{ statusName: string; targetName: string; reason: string } | null>(null)
+  const [statusMismatch, setStatusMismatch] = useState<StatusMismatchInfo | null>(null)
   const [detail, setDetail] = useState<{ character: CharacterSummary; state: DetailState } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -1613,22 +1614,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     {permissionsOpen && <PermissionsDialog permissions={permissions} ready={ready} onClose={() => setPermissionsOpen(false)} onChange={(patch: RoomPermissionsPatch) => submit({ type: 'room.updatePermissions', patch })} />}
 
     {statusMismatch && (
-      <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="status-mismatch-title">
-        <div className="modal-box modal-box--sm">
-          <div className="modal-bar">
-            <h2 id="status-mismatch-title">状态类型不匹配</h2>
-            <button type="button" onClick={() => setStatusMismatch(null)}>关闭</button>
-          </div>
-          <div className="modal-content">
-            <p><strong>状态：</strong>{statusMismatch.statusName}</p>
-            <p><strong>目标：</strong>{statusMismatch.targetName}</p>
-            <p>{statusMismatch.reason}</p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-              <button type="button" className="button button--primary" onClick={() => setStatusMismatch(null)}>知道了</button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <StatusMismatchDialog info={statusMismatch} mapOpen={mapOpen} onClose={() => setStatusMismatch(null)} />
     )}
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">
