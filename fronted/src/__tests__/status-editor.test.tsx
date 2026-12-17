@@ -1231,5 +1231,48 @@ describe('action-runner status automation integration', () => {
       cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? (cmd.commands as Array<Record<string, unknown>>) : [cmd]
     ))
     expect(innerCmds.filter(cmd => cmd.type === 'clock.adjust')).toHaveLength(1)
+
+    // 3. Regression: live mode with waitForCommit marking HP via modify_resource must still fire threshold trigger (single flush)
+    const liveSubmitted: Array<Record<string, unknown>> = []
+    let waitCommitCalls = 0
+    const hpMarkScript: ActionScript = {
+      schemaVersion: 1,
+      id: 'mark_enemy_hp',
+      name: '标记敌人生命',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{ kind: 'modify_resource', id: 'mr_hp', target: 'targets', resource: 'hp', mode: 'mark', amount: 2 }],
+    }
+    const hpMarkRes = await runActionScript({
+      mode: 'live',
+      script: hpMarkScript,
+      actor: { kind: 'character', name: '阿岚', generation: 1 },
+      room: roomState,
+      targets: [{ name: '火龙', actor: { kind: 'enemy', instanceId: 'e1', enemyName: '火龙', tokenId: 'tok-e1' }, defense: 14, thresholdMajor: 8, thresholdSevere: 16 }],
+      sync: {
+        submit: cmd => { liveSubmitted.push(cmd as unknown as Record<string, unknown>); return `req-${liveSubmitted.length}` },
+        waitForCommit: async requestId => {
+          waitCommitCalls++
+          return {
+            type: 'room.batched',
+            seq: 2,
+            requestId,
+            events: [{
+              type: 'map.token.changed',
+              seq: 2,
+              requestId: `${requestId}:0`,
+              token: { ...roomState.map!.tokens[0], enemyStatus: { ...roomState.map!.tokens[0].enemyStatus!, hpMarked: 4 } },
+            }],
+          }
+        },
+      },
+    })
+    expect(waitCommitCalls).toBeGreaterThan(0)
+    expect(hpMarkRes.trace.filter(s => s.blockId === 'mr_hp_threshold')).toHaveLength(1)
+    const liveInner = liveSubmitted.flatMap(cmd => (
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? (cmd.commands as Array<Record<string, unknown>>) : [cmd]
+    ))
+    expect(liveInner.filter(cmd => cmd.type === 'clock.adjust')).toHaveLength(1)
   })
 })

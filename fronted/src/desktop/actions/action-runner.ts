@@ -1065,8 +1065,8 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               ? structuredClone(room)
               : undefined
             let resourceChanged = false
+            let triggeredWhen: 'on_damage_taken' | 'on_armor_marked' | null = null
             if (resource === 'hp' || resource === 'stress' || resource === 'armor') {
-              let triggeredWhen: 'on_damage_taken' | 'on_armor_marked' | null = null
               if (pc || resource === 'armor') {
                 if (resource === 'armor' && marked && statusAutomationEnabled && resolveActorStatusModifiers(targetKey, statuses, true, room.statusDefs).flags.preventArmorMark) {
                   blockedArmorCount++
@@ -1083,24 +1083,6 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
                 if (result.status === 'no_track') missingTrackCount++
                 if (result.status === 'applied') resourceChanged = true
                 if (marked && (result.hpMarkedDelta ?? 0) > 0) triggeredWhen = 'on_damage_taken'
-              }
-              if (triggeredWhen && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && await flush(resourceStart)) {
-                room.statuses = [...statuses]
-                const resTriggers = await runStatusTriggers({
-                  when: triggeredWhen,
-                  actorKeys: [targetKey],
-                  room,
-                  draft: room, sync: options.sync,
-                  mode: options.mode,
-                  statusesOverride: statuses,
-                  targetRefs: block.target === 'targets' ? [options.actor] : undefined,
-                  depth: triggerDepth,
-                  roll: options.roll,
-                  suppressRoomLog: true,
-                })
-                for (const entry of resTriggers.entries) {
-                  trace.push({ blockId: `${block.id}_${triggeredWhen}`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
-                }
               }
             } else if (resource === 'hope') {
               if (!pc) continue
@@ -1121,22 +1103,41 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             } else if (resource === 'indicator') {
               applyCharacterIndicator(name, block.indicatorName, block.mode, amount.value)
             }
-            if (resourceChanged && beforeResRoom && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && await flush(resourceStart)) {
+            if ((triggeredWhen || (resourceChanged && beforeResRoom)) && statusAutomationEnabled && triggerDepth < MAX_STATUS_TRIGGER_DEPTH && await flush(resourceStart)) {
               room.statuses = [...statuses]
-              const threshTriggers = await runThresholdStatusTriggers({
-                actorKeys: [targetKey],
-                beforeRoom: beforeResRoom,
-                afterRoom: room,
-                draft: room,
-                sync: options.sync,
-                mode: options.mode,
-                statusesOverride: statuses,
-                depth: triggerDepth,
-                roll: options.roll,
-                suppressRoomLog: true,
-              })
-              for (const entry of threshTriggers.entries) {
-                trace.push({ blockId: `${block.id}_threshold`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
+              if (triggeredWhen) {
+                const resTriggers = await runStatusTriggers({
+                  when: triggeredWhen,
+                  actorKeys: [targetKey],
+                  room,
+                  draft: room, sync: options.sync,
+                  mode: options.mode,
+                  statusesOverride: statuses,
+                  targetRefs: block.target === 'targets' ? [options.actor] : undefined,
+                  depth: triggerDepth,
+                  roll: options.roll,
+                  suppressRoomLog: true,
+                })
+                for (const entry of resTriggers.entries) {
+                  trace.push({ blockId: `${block.id}_${triggeredWhen}`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
+                }
+              }
+              if (resourceChanged && beforeResRoom) {
+                const threshTriggers = await runThresholdStatusTriggers({
+                  actorKeys: [targetKey],
+                  beforeRoom: beforeResRoom,
+                  afterRoom: room,
+                  draft: room,
+                  sync: options.sync,
+                  mode: options.mode,
+                  statusesOverride: statuses,
+                  depth: triggerDepth,
+                  roll: options.roll,
+                  suppressRoomLog: true,
+                })
+                for (const entry of threshTriggers.entries) {
+                  trace.push({ blockId: `${block.id}_threshold`, kind: 'broadcast_log', text: entry.text, ...(entry.hidden ? { hidden: true } : {}) })
+                }
               }
             }
           }
