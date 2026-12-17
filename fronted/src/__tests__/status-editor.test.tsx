@@ -18,6 +18,7 @@ import CombatDamageModal from '../desktop/combat/CombatDamageModal'
 import EnemyHandDock, { computeCardActionBarPos, computePopoverPlacement } from '../desktop/combat/EnemyHandDock'
 import { TriggerLeafBlockFields } from '../desktop/actions/ActionBlockEditor'
 import { runActionScript } from '../desktop/actions/action-runner'
+import { runCommittedTriggers } from '../desktop/status/status-triggers'
 
 function mockDialogMethods() {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -910,5 +911,180 @@ describe('action-runner status automation integration', () => {
     act(() => { root.unmount() })
     container.remove()
     vi.useRealTimers()
+  })
+
+  it('removes +检定加值 button, supports 玩家/敌人 targetScope switch with inline warning, and toggles trigger 时/属 mode', async () => {
+    const onSaveDef = vi.fn().mockResolvedValue(undefined)
+    const hopeDef: RoomStatusDef = {
+      id: 'hope_test',
+      name: '希望充盈',
+      polarity: 'buff',
+      targetScope: 'player',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'evasion', value: 1 }],
+      triggers: [{ id: 't1', when: 'on_roll', blocks: [] }],
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        <StatusEditorDialog
+          statusDefs={[hopeDef]}
+          statusAutomationEnabled
+          authorName="GM"
+          roomCode="TEST01"
+          ready
+          onSaveDef={onSaveDef}
+          onDeleteDef={vi.fn().mockResolvedValue(undefined)}
+          onClose={() => undefined}
+        />,
+      )
+    })
+
+    // Redundant "+ 检定加值" palette button is removed
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent?.includes('检定加值'))).toBe(false)
+
+    // Switch targetScope to 敌人 -> inline incompatibility warning appears for evasion
+    const enemyBtn = container.querySelector<HTMLButtonElement>('button[data-target-scope="enemy"]')!
+    expect(enemyBtn).toBeTruthy()
+    act(() => { enemyBtn.click() })
+    expect(container.querySelector('.se-compat-warning')?.textContent).toContain('闪避')
+
+    // Toggle trigger mode from 时 to 属
+    const modeBtn = container.querySelector<HTMLButtonElement>('.se-trigger-mode-field .ae-dynamic__toggle')!
+    expect(modeBtn.textContent?.trim()).toBe('时')
+    act(() => { modeBtn.click() })
+    expect(modeBtn.textContent?.trim()).toBe('属')
+    expect(container.querySelector('select[aria-label="触发属性 1"]')).toBeTruthy()
+    expect(container.querySelector('select[aria-label="触发条件 1"]')).toBeTruthy()
+    expect(container.querySelector('input[aria-label="触发阈值 1"]')).toBeTruthy()
+
+    act(() => { root.unmount() })
+    container.remove()
+  })
+
+  it('intercepts cross-type apply_status in action-runner and fires threshold triggers on edge transition only', async () => {
+    const playerOnlyDef: RoomStatusDef = {
+      id: 'hope_shield',
+      name: '希望盾',
+      polarity: 'buff',
+      targetScope: 'player',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'evasion', value: 2 }],
+      triggers: [],
+    }
+    const enemyThresholdDef: RoomStatusDef = {
+      id: 'bloodied',
+      name: '濒死反扑',
+      polarity: 'buff',
+      targetScope: 'enemy',
+      clearOn: 'manual',
+      modifiers: [],
+      triggers: [{
+        id: 't_thresh',
+        when: 'on_roll',
+        triggerMode: 'threshold',
+        threshold: { metric: 'hpRemaining', op: '<=', value: 2 },
+        blocks: [{ kind: 'adjust_clock', id: 'b_clk', clockName: '狂暴', mode: 'tick', delta: 1 }],
+      }],
+    }
+    const baseRoom: RoomV2Model = {
+      protocolVersion: 2,
+      roomId: 'r1',
+      name: '测试房',
+      inviteCode: 'TEST01',
+      expiresAt: '9999-12-31T23:59:59.999Z',
+      seq: 1,
+      members: [],
+      characters: [structuredClone(sampleCharacter)],
+      fear: { value: 2, max: 12 },
+      automation: { ...DEFAULT_ROOM_AUTOMATION, statusAutomationEnabled: true },
+      clocks: [{ id: 'c1', name: '狂暴', value: 0, max: 4 }],
+      dice: [],
+      xCard: { active: false, updatedAt: null },
+      map: {
+        tokens: [{
+          id: 'tok-enemy',
+          image: 'dragon',
+          name: '火龙',
+          labelColor: '#7F1D1D',
+          x: 2,
+          y: 2,
+          binding: { kind: 'enemy', enemyId: 'e1', enemyName: '火龙' },
+          enemyStatus: { hpMarked: 2, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 2 },
+        }],
+        strokes: [],
+      },
+      statusDefs: [playerOnlyDef, enemyThresholdDef],
+      statuses: [statusDefToActorStatus(enemyThresholdDef, 'enemy:e1', { id: 'st-blood' })],
+    }
+
+    // 1. apply_status of player-only status onto enemy is intercepted with callback
+    const incompatibleCalls: Array<{ statusName: string; targetName: string; reason: string }> = []
+    const script: ActionScript = {
+      schemaVersion: 1,
+      id: 'bad_apply',
+      name: '误施希望盾',
+      scope: 'character',
+      equipped: true,
+      trigger: { kind: 'on_manual_cast' },
+      body: [{
+        kind: 'apply_status',
+        id: 'as1',
+        target: 'targets',
+        statusId: 'hope_shield',
+        label: '希望盾',
+        polarity: 'buff',
+        expiresOn: 'manual',
+      }],
+    }
+    const runRes = await runActionScript({
+      mode: 'dry_run',
+      script,
+      actor: { kind: 'character', name: '阿岚', generation: 1 },
+      room: baseRoom,
+      targets: [{ name: '火龙', actor: { kind: 'enemy', instanceId: 'e1', enemyName: '火龙', tokenId: 'tok-enemy' }, defense: 14, thresholdMajor: 8, thresholdSevere: 16 }],
+      onStatusIncompatible: info => incompatibleCalls.push(info),
+    })
+    expect(incompatibleCalls).toHaveLength(1)
+    expect(incompatibleCalls[0].statusName).toBe('希望盾')
+    expect(runRes.statuses.some(s => s.statusId === 'hope_shield')).toBe(false)
+
+    // 2. Threshold trigger fires on false -> true edge (hpRemaining 4 -> 2), NOT on true -> true (2 -> 1)
+    const submitted: Array<Record<string, unknown>> = []
+    const flattenCommands = () => submitted.flatMap(cmd => (
+      cmd.type === 'room.batch' && Array.isArray(cmd.commands)
+        ? (cmd.commands as Array<Record<string, unknown>>)
+        : [cmd]
+    ))
+    const fakeSync = { submit: (cmd: Record<string, unknown>) => { submitted.push(cmd); return 'req-1' } } as never
+    const event1 = {
+      type: 'map.token.changed' as const,
+      seq: 2,
+      requestId: 'r2',
+      statusExecutor: 'all' as const,
+      token: {
+        ...baseRoom.map!.tokens[0],
+        enemyStatus: { hpMarked: 4, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 2 },
+      },
+    }
+    await runCommittedTriggers(baseRoom, event1, fakeSync)
+    expect(flattenCommands().some(cmd => cmd.type === 'clock.adjust')).toBe(true)
+
+    submitted.length = 0
+    const afterFirst = { ...baseRoom, seq: 2, map: { ...baseRoom.map!, tokens: [event1.token] } }
+    const event2 = {
+      type: 'map.token.changed' as const,
+      seq: 3,
+      requestId: 'r3',
+      statusExecutor: 'all' as const,
+      token: {
+        ...event1.token,
+        enemyStatus: { hpMarked: 5, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 2 },
+      },
+    }
+    await runCommittedTriggers(afterFirst, event2, fakeSync)
+    expect(flattenCommands().some(cmd => cmd.type === 'clock.adjust')).toBe(false)
   })
 })

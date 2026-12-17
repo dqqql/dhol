@@ -4,9 +4,11 @@ import {
   MAX_ROOM_STATUS_DEFS,
   VFX_CATALOG,
   computeEffectiveCharacter,
+  computeEffectiveEnemy,
   formatStatBreakdownTooltip,
   isDualRollSuccess,
   isStatusVfxId,
+  parseMapOperation,
   parseMutationCommand,
   renderStatusSummaryZh,
   removeStatusStacks,
@@ -15,6 +17,7 @@ import {
   validateActorStatus,
   validateRoomStatusDef,
   validateRoomStatusDefs,
+  validateStatusTargetCompatibility,
   type ActorStatus,
   type CharacterSummary,
   type RoomStatusDef,
@@ -249,4 +252,104 @@ it('allows overriding expiry on builtin status presets and shares dual-roll crit
   expect(isDualRollSuccess({ total: 6, critical: true }, 15)).toBe(true)
   expect(isDualRollSuccess({ total: 14, critical: false }, 15)).toBe(false)
   expect(isDualRollSuccess({ total: 15, critical: false }, 15)).toBe(true)
+})
+
+describe('status targetScope, threshold triggers, compatibility, and enemy stats', () => {
+  it('validates targetScope, threshold triggers, and optional MapEnemyStatus stats', () => {
+    const enemyEnrage = validateRoomStatusDef({
+      id: 'enemy_enrage',
+      name: '狂暴',
+      polarity: 'buff',
+      targetScope: 'enemy',
+      clearOn: 'manual',
+      modifiers: [
+        { id: 'm_diff', kind: 'difficulty', value: -2 },
+        { id: 'm_atk', kind: 'attackModifier', value: 3 },
+        { id: 'm_dmg', kind: 'damageBonus', value: 4 },
+      ],
+      triggers: [
+        {
+          id: 't_low_hp',
+          when: 'on_roll',
+          triggerMode: 'threshold',
+          threshold: { metric: 'hpRemaining', op: '<=', value: 2 },
+          blocks: [{ kind: 'modify_resource', id: 'b1', target: 'self', resource: 'stress', mode: 'heal', amount: 1 }],
+        },
+      ],
+    })
+    expect(enemyEnrage.targetScope).toBe('enemy')
+    expect(enemyEnrage.triggers[0].triggerMode).toBe('threshold')
+    expect(enemyEnrage.triggers[0].threshold).toEqual({ metric: 'hpRemaining', op: '<=', value: 2 })
+    expect(renderStatusSummaryZh(enemyEnrage).some(line => line.includes('目标：敌人'))).toBe(true)
+    expect(renderStatusSummaryZh(enemyEnrage).some(line => line.includes('当剩余生命 <= 2 时'))).toBe(true)
+
+    expect(() => validateRoomStatusDef({ ...enemyEnrage, targetScope: 'npc' })).toThrow('INVALID_STATUS_DEF')
+    expect(() => validateRoomStatusDef({
+      ...enemyEnrage,
+      triggers: [{ id: 'bad', when: 'on_roll', triggerMode: 'threshold', blocks: [] }],
+    })).toThrow('INVALID_STATUS_TRIGGER')
+
+    const parsedMapOp = parseMapOperation({
+      type: 'map.token.update',
+      id: 'tok1',
+      patch: { enemyStatus: { hpMarked: 1, hpMax: 6, stressMarked: 0, stressMax: 4, difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 3 } },
+    })
+    expect(parsedMapOp).toMatchObject({
+      patch: { enemyStatus: { difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 3 } },
+    })
+
+    const active = statusDefToActorStatus(enemyEnrage, 'enemy:e1', { id: 'st-e1' })
+    const effEnemy = computeEffectiveEnemy(
+      { difficulty: 14, majorThreshold: 8, severeThreshold: 16, attackModifier: 2 },
+      'enemy:e1',
+      [active],
+      true,
+      [enemyEnrage],
+    )
+    expect(effEnemy.difficulty.effective).toBe(12)
+    expect(effEnemy.attackModifier.effective).toBe(5)
+    expect(effEnemy.damageBonus.total).toBe(4)
+  })
+
+  it('rejects cross-type status applications with clear Chinese reasons while allowing valid and builtin statuses', () => {
+    const playerHopeDef: RoomStatusDef = {
+      id: 'hope_aura',
+      name: '希望护佑',
+      polarity: 'buff',
+      targetScope: 'player',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'evasion', value: 1 }],
+      triggers: [{
+        id: 't1',
+        when: 'on_roll',
+        triggerMode: 'threshold',
+        threshold: { metric: 'hope', op: '>=', value: 3 },
+        blocks: [{ kind: 'modify_resource', id: 'b1', target: 'self', resource: 'hope', mode: 'add', amount: 1 }],
+      }],
+    }
+    const enemyOnlyDef: RoomStatusDef = {
+      id: 'boss_phase',
+      name: '首领狂怒',
+      polarity: 'buff',
+      targetScope: 'enemy',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'difficulty', value: 2 }],
+      triggers: [],
+    }
+    expect(validateStatusTargetCompatibility(playerHopeDef, 'player')).toEqual({ ok: true })
+    const playerOnEnemy = validateStatusTargetCompatibility(playerHopeDef, 'enemy')
+    expect(playerOnEnemy.ok).toBe(false)
+    if (!playerOnEnemy.ok) expect(playerOnEnemy.reason).toContain('玩家专属')
+
+    expect(validateStatusTargetCompatibility(enemyOnlyDef, 'enemy')).toEqual({ ok: true })
+    const enemyOnPlayer = validateStatusTargetCompatibility(enemyOnlyDef, 'player')
+    expect(enemyOnPlayer.ok).toBe(false)
+    if (!enemyOnPlayer.ok) expect(enemyOnPlayer.reason).toContain('敌人专属')
+
+    // Builtin statuses remain universal for both players and enemies
+    for (const builtin of BUILTIN_ROOM_STATUS_DEFS) {
+      expect(validateStatusTargetCompatibility(builtin, 'player')).toEqual({ ok: true })
+      expect(validateStatusTargetCompatibility(builtin, 'enemy')).toEqual({ ok: true })
+    }
+  })
 })

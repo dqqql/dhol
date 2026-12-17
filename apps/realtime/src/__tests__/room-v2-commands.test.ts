@@ -489,4 +489,48 @@ describe('authoritative status transitions', () => {
       def: { id: 'custom_1', name: '测试', polarity: 'buff', clearOn: 'manual', modifiers: [], triggers: [] },
     })).resolves.toBeTruthy()
   })
+
+  it('persists targetScope/threshold on statusDef.save and rejects incompatible status.apply', async () => {
+    const room = fixture()
+    const defs: Array<import('@dhgc/shared/desktop').RoomStatusDef> = []
+    const statuses: Array<import('@dhgc/shared/desktop').ActorStatus> = []
+    room.db.characterHeader = name => name === '阿岚' ? { name, generation: 1, position: 0 } : null
+    room.db.statusDefs = () => defs
+    room.db.saveStatusDef = def => { const idx = defs.findIndex(item => item.id === def.id); if (idx >= 0) defs[idx] = def; else defs.push(def) }
+    room.db.statuses = () => statuses
+    room.db.saveStatus = st => { statuses.push(st) }
+
+    const enemyDef: import('@dhgc/shared/desktop').RoomStatusDef = {
+      id: 'boss_rage',
+      name: '狂怒',
+      polarity: 'buff',
+      targetScope: 'enemy',
+      clearOn: 'manual',
+      modifiers: [{ id: 'm1', kind: 'difficulty', value: 2 }],
+      triggers: [{
+        id: 't1',
+        when: 'on_roll',
+        triggerMode: 'threshold',
+        threshold: { metric: 'hpRemaining', op: '<=', value: 2 },
+        blocks: [],
+      }],
+    }
+    const saved = await room.commands.mutate('gm', 'GM', { type: 'statusDef.save', protocolVersion: 2, requestId: 'save-enemy-def', def: enemyDef })
+    expect(saved.event).toMatchObject({ type: 'statusDef.changed', statusDefs: [enemyDef] })
+
+    await expect(room.commands.mutate('gm', 'GM', {
+      type: 'status.apply',
+      protocolVersion: 2,
+      requestId: 'bad-apply-pc',
+      status: { id: 'st-bad', actorKey: 'pc:阿岚', statusId: 'boss_rage', label: '狂怒', polarity: 'buff', stacks: 1, visibility: 'public', expiresOn: 'manual' },
+    })).rejects.toMatchObject({ code: 'INVALID_COMMAND' })
+
+    const okApply = await room.commands.mutate('gm', 'GM', {
+      type: 'status.apply',
+      protocolVersion: 2,
+      requestId: 'ok-apply-enemy',
+      status: { id: 'st-ok', actorKey: 'enemy:e1', statusId: 'boss_rage', label: '狂怒', polarity: 'buff', stacks: 1, visibility: 'public', expiresOn: 'manual' },
+    })
+    expect(okApply.event).toMatchObject({ type: 'status.changed' })
+  })
 })

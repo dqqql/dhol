@@ -23,7 +23,16 @@ export type MapTokenBinding =
   | { kind: 'character'; characterName: string }
 
 export type MapPoint = [number, number]
-export interface MapEnemyStatus { hpMarked: number; hpMax: number; stressMarked: number; stressMax: number }
+export interface MapEnemyStatus {
+  hpMarked: number
+  hpMax: number
+  stressMarked: number
+  stressMax: number
+  difficulty?: number
+  majorThreshold?: number
+  severeThreshold?: number
+  attackModifier?: number
+}
 export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
 export type MapVfxGeometry =
@@ -103,9 +112,26 @@ export function fitMapToken(token: MapToken): MapToken {
 function enemyStatus(value: unknown): MapEnemyStatus | null {
   if (value === null) return null
   const item = record(value)
-  const integer = (n: unknown, max: number): n is number => Number.isInteger(n) && typeof n === 'number' && n >= 0 && n <= max
+  const integer = (n: unknown, max: number, min = 0): n is number => Number.isInteger(n) && typeof n === 'number' && n >= min && n <= max
   if (!integer(item.hpMax, 99) || !integer(item.stressMax, 99) || !integer(item.hpMarked, item.hpMax) || !integer(item.stressMarked, item.stressMax)) invalid()
-  return { hpMarked: item.hpMarked, hpMax: item.hpMax, stressMarked: item.stressMarked, stressMax: item.stressMax }
+  const next: MapEnemyStatus = { hpMarked: item.hpMarked, hpMax: item.hpMax, stressMarked: item.stressMarked, stressMax: item.stressMax }
+  if (item.difficulty !== undefined) {
+    if (!integer(item.difficulty, 99, 0)) invalid()
+    next.difficulty = item.difficulty
+  }
+  if (item.majorThreshold !== undefined) {
+    if (!integer(item.majorThreshold, 999, 0)) invalid()
+    next.majorThreshold = item.majorThreshold
+  }
+  if (item.severeThreshold !== undefined) {
+    if (!integer(item.severeThreshold, 999, 0)) invalid()
+    next.severeThreshold = item.severeThreshold
+  }
+  if (item.attackModifier !== undefined) {
+    if (!integer(item.attackModifier, 50, -50)) invalid()
+    next.attackModifier = item.attackModifier
+  }
+  return next
 }
 
 function binding(value: unknown): MapTokenBinding | null {

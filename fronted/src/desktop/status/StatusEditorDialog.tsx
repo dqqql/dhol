@@ -13,11 +13,20 @@ import {
   STATUS_NUMERIC_MODIFIER_KINDS,
   STATUS_ROLL_SCOPES,
   STATUS_ROLL_SCOPE_ZH,
+  STATUS_TARGET_SCOPES,
+  STATUS_TARGET_SCOPE_ZH,
+  STATUS_THRESHOLD_METRIC_ZH,
+  STATUS_THRESHOLD_OPS,
+  STATUS_THRESHOLD_OP_ZH,
   STATUS_TRIGGER_WHEN_VALUES,
   STATUS_TRIGGER_WHEN_ZH,
   VFX_BY_ID,
+  collectStatusTargetIncompatibilities,
+  effectiveStatusTargetScope,
   renderStatusSummaryZh,
   statusDefToActorStatus,
+  statusModifierKindsForTarget,
+  thresholdMetricsForTarget,
   validateRoomStatusDef,
   type MapToken,
   type RoomStatusDef,
@@ -25,6 +34,9 @@ import {
   type StatusModifier,
   type StatusPolarity,
   type StatusRollScope,
+  type StatusTargetScope,
+  type StatusThresholdMetric,
+  type StatusThresholdOp,
   type StatusTrigger,
   type StatusTriggerBlock,
   type StatusTriggerWhen,
@@ -110,6 +122,7 @@ function createBlankStatusDef(existingCount: number): RoomStatusDef {
     id: `status_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     name: `新状态 ${existingCount + 1}`,
     polarity: 'buff',
+    targetScope: 'player',
     clearOn: 'manual',
     modifiers: [],
     triggers: [],
@@ -696,17 +709,9 @@ export default function StatusEditorDialog({
                       type="button"
                       className="ae-palette-chip ae-palette-chip--blue"
                       disabled={activeDef.modifiers.length >= MAX_STATUS_MODIFIERS}
-                      onClick={() => addModifier('evasion')}
+                      onClick={() => addModifier(effectiveStatusTargetScope(activeDef) === 'enemy' ? 'difficulty' : 'evasion')}
                     >
                       + 添加常驻修正
-                    </button>
-                    <button
-                      type="button"
-                      className="ae-palette-chip ae-palette-chip--slate"
-                      disabled={activeDef.modifiers.length >= MAX_STATUS_MODIFIERS}
-                      onClick={() => addModifier('rollBonus')}
-                    >
-                      + 检定加值
                     </button>
                   </div>
                   <div className="ae-palette__group">
@@ -759,6 +764,27 @@ export default function StatusEditorDialog({
                             onChange={e => updateDraft(curr => ({ ...curr, name: e.target.value }))}
                           />
                         </label>
+                        <div className="ae-field">
+                          <span>适用目标</span>
+                          <div className="se-segmented" role="group" aria-label="适用目标">
+                            {STATUS_TARGET_SCOPES.map(scope => {
+                              const active = effectiveStatusTargetScope(activeDef) === scope
+                              return (
+                                <button
+                                  key={scope}
+                                  type="button"
+                                  data-target-scope={scope}
+                                  className={active ? 'is-active' : ''}
+                                  aria-pressed={active}
+                                  disabled={isBuiltinSelected}
+                                  onClick={() => updateDraft(curr => ({ ...curr, targetScope: scope as StatusTargetScope }))}
+                                >
+                                  {STATUS_TARGET_SCOPE_ZH[scope]}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
                         <div className="ae-field">
                           <span>性质</span>
                           <div className="se-segmented" role="group" aria-label="状态性质">
@@ -835,6 +861,19 @@ export default function StatusEditorDialog({
                       </div>
                     </div>
                   </div>
+
+                  {(() => {
+                    const warnings = isBuiltinSelected ? [] : collectStatusTargetIncompatibilities(activeDef, effectiveStatusTargetScope(activeDef))
+                    if (warnings.length === 0) return null
+                    return (
+                      <div className="se-compat-warning" role="alert">
+                        <strong>当前配置与适用目标「{STATUS_TARGET_SCOPE_ZH[effectiveStatusTargetScope(activeDef)]}」存在不兼容项：</strong>
+                        <ul>
+                          {warnings.map(reason => <li key={reason}>{reason}</li>)}
+                        </ul>
+                      </div>
+                    )
+                  })()}
 
                   {/* 1.5 持续特效积木（可选，最多 1 块） */}
                   {activeDef.vfx && (() => {
@@ -931,17 +970,22 @@ export default function StatusEditorDialog({
                                 }))
                               }}
                             >
-                              <optgroup label="数值加减">
-                                {STATUS_NUMERIC_MODIFIER_KINDS.map(kind => (
-                                  <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
-                                ))}
-                                <option value="rollBonus">{STATUS_MODIFIER_ZH.rollBonus}</option>
-                              </optgroup>
-                              <optgroup label="布尔开关">
-                                {STATUS_BOOLEAN_MODIFIER_KINDS.map(kind => (
-                                  <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
-                                ))}
-                              </optgroup>
+                                <optgroup label="数值加减">
+                                  {statusModifierKindsForTarget(effectiveStatusTargetScope(activeDef)).numeric.map(kind => (
+                                    <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
+                                  ))}
+                                  <option value="rollBonus">{STATUS_MODIFIER_ZH.rollBonus}</option>
+                                </optgroup>
+                                <optgroup label="布尔开关">
+                                  {statusModifierKindsForTarget(effectiveStatusTargetScope(activeDef)).boolean.map(kind => (
+                                    <option key={kind} value={kind}>{STATUS_MODIFIER_ZH[kind]}</option>
+                                  ))}
+                                </optgroup>
+                                {mod.kind !== 'rollBonus'
+                                  && !statusModifierKindsForTarget(effectiveStatusTargetScope(activeDef)).numeric.includes(mod.kind as never)
+                                  && !statusModifierKindsForTarget(effectiveStatusTargetScope(activeDef)).boolean.includes(mod.kind as never) && (
+                                    <option value={mod.kind}>{STATUS_MODIFIER_ZH[mod.kind]}（不兼容）</option>
+                                )}
                             </select>
                           </label>
                           {'value' in mod && (
@@ -992,11 +1036,19 @@ export default function StatusEditorDialog({
                   ))}
 
                   {/* 3. 触发器积木卡片（黄条 + 同款 .ae-cblock__branch 内嵌积木） */}
-                  {activeDef.triggers.map((trigger: StatusTrigger, tIndex) => (
+                  {activeDef.triggers.map((trigger: StatusTrigger, tIndex) => {
+                    const isThreshold = trigger.triggerMode === 'threshold' && Boolean(trigger.threshold)
+                    const currentScope = effectiveStatusTargetScope(activeDef)
+                    const allowedMetrics = thresholdMetricsForTarget(currentScope)
+                    const threshold = trigger.threshold ?? { metric: allowedMetrics[0], op: '<=' as StatusThresholdOp, value: 1 }
+                    const headSummary = isThreshold
+                      ? `当${STATUS_THRESHOLD_METRIC_ZH[threshold.metric]} ${threshold.op} ${threshold.value} 时`
+                      : STATUS_TRIGGER_WHEN_ZH[trigger.when]
+                    return (
                     <div key={trigger.id} className="ae-block ae-block--yellow">
                       <div className="ae-block__head">
                         <span className="ae-block__title">触发器</span>
-                        <span className="ae-block__cat">#{tIndex + 1} · {STATUS_TRIGGER_WHEN_ZH[trigger.when]}</span>
+                        <span className="ae-block__cat">#{tIndex + 1} · {headSummary}</span>
                         {!isBuiltinSelected && (
                           <div className="ae-block__controls">
                             <button
@@ -1022,26 +1074,126 @@ export default function StatusEditorDialog({
                         )}
                       </div>
                       <div className="ae-block__body">
-                        <div className="ae-field-row">
-                          <label className="ae-field">
-                            <span>触发时机</span>
-                            <select
-                              aria-label={`触发时机 ${tIndex + 1}`}
-                              value={trigger.when}
+                        <div className="ae-field-row se-trigger-timing-row">
+                          {isThreshold ? (
+                            <>
+                              <label className="ae-field">
+                                <span>资源 / 属性</span>
+                                <select
+                                  aria-label={`触发属性 ${tIndex + 1}`}
+                                  value={threshold.metric}
+                                  disabled={isBuiltinSelected}
+                                  onChange={e => {
+                                    const metric = e.target.value as StatusThresholdMetric
+                                    updateDraft(curr => ({
+                                      ...curr,
+                                      triggers: curr.triggers.map(item => (item.id === trigger.id
+                                        ? { ...item, triggerMode: 'threshold', threshold: { ...threshold, metric } }
+                                        : item)),
+                                    }))
+                                  }}
+                                >
+                                  {allowedMetrics.map(metric => (
+                                    <option key={metric} value={metric}>{STATUS_THRESHOLD_METRIC_ZH[metric]}</option>
+                                  ))}
+                                  {!allowedMetrics.includes(threshold.metric) && (
+                                    <option value={threshold.metric}>{STATUS_THRESHOLD_METRIC_ZH[threshold.metric]}（不兼容）</option>
+                                  )}
+                                </select>
+                              </label>
+                              <label className="ae-field">
+                                <span>条件</span>
+                                <select
+                                  aria-label={`触发条件 ${tIndex + 1}`}
+                                  value={threshold.op}
+                                  disabled={isBuiltinSelected}
+                                  onChange={e => {
+                                    const op = e.target.value as StatusThresholdOp
+                                    updateDraft(curr => ({
+                                      ...curr,
+                                      triggers: curr.triggers.map(item => (item.id === trigger.id
+                                        ? { ...item, triggerMode: 'threshold', threshold: { ...threshold, op } }
+                                        : item)),
+                                    }))
+                                  }}
+                                >
+                                  {STATUS_THRESHOLD_OPS.map(op => (
+                                    <option key={op} value={op}>{STATUS_THRESHOLD_OP_ZH[op]}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="ae-field ae-field--num">
+                                <span>阈值</span>
+                                <input
+                                  type="number"
+                                  aria-label={`触发阈值 ${tIndex + 1}`}
+                                  min={-50}
+                                  max={999}
+                                  step={1}
+                                  disabled={isBuiltinSelected}
+                                  value={threshold.value}
+                                  onChange={e => {
+                                    const parsed = Number.parseInt(e.target.value, 10)
+                                    const clamped = Number.isFinite(parsed) ? Math.max(-50, Math.min(999, parsed)) : 0
+                                    updateDraft(curr => ({
+                                      ...curr,
+                                      triggers: curr.triggers.map(item => (item.id === trigger.id
+                                        ? { ...item, triggerMode: 'threshold', threshold: { ...threshold, value: clamped } }
+                                        : item)),
+                                    }))
+                                  }}
+                                />
+                              </label>
+                            </>
+                          ) : (
+                            <label className="ae-field">
+                              <span>触发时机</span>
+                              <select
+                                aria-label={`触发时机 ${tIndex + 1}`}
+                                value={trigger.when}
+                                disabled={isBuiltinSelected}
+                                onChange={e => {
+                                  const when = e.target.value as StatusTriggerWhen
+                                  updateDraft(curr => ({
+                                    ...curr,
+                                    triggers: curr.triggers.map(item => (item.id === trigger.id ? { ...item, when } : item)),
+                                  }))
+                                }}
+                              >
+                                {STATUS_TRIGGER_WHEN_VALUES.map(when => (
+                                  <option key={when} value={when}>{STATUS_TRIGGER_WHEN_ZH[when]}</option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          <div className="ae-field se-trigger-mode-field">
+                            <span>模式</span>
+                            <button
+                              type="button"
+                              className={`ae-dynamic__toggle ${isThreshold ? 'is-active' : ''}`}
+                              aria-label={isThreshold ? `触发器 ${tIndex + 1} 切换为时点触发` : `触发器 ${tIndex + 1} 切换为属性阈值触发`}
                               disabled={isBuiltinSelected}
-                              onChange={e => {
-                                const when = e.target.value as StatusTriggerWhen
-                                updateDraft(curr => ({
-                                  ...curr,
-                                  triggers: curr.triggers.map(item => (item.id === trigger.id ? { ...item, when } : item)),
-                                }))
-                              }}
+                              onClick={() => updateDraft(curr => ({
+                                ...curr,
+                                triggers: curr.triggers.map(item => {
+                                  if (item.id !== trigger.id) return item
+                                  if (isThreshold) {
+                                    return { id: item.id, when: item.when, triggerMode: 'event', blocks: item.blocks }
+                                  }
+                                  const nextMetric = item.threshold?.metric && allowedMetrics.includes(item.threshold.metric)
+                                    ? item.threshold.metric
+                                    : 'hpRemaining'
+                                  return {
+                                    ...item,
+                                    triggerMode: 'threshold',
+                                    threshold: { metric: nextMetric, op: item.threshold?.op ?? '<=', value: item.threshold?.value ?? 1 },
+                                  }
+                                }),
+                              }))}
                             >
-                              {STATUS_TRIGGER_WHEN_VALUES.map(when => (
-                                <option key={when} value={when}>{STATUS_TRIGGER_WHEN_ZH[when]}</option>
-                              ))}
-                            </select>
-                          </label>
+                              {isThreshold ? '属' : '时'}
+                            </button>
+                          </div>
                         </div>
 
                         <div className="ae-cblock__branch">
@@ -1123,7 +1275,7 @@ export default function StatusEditorDialog({
                         </div>
                       </div>
                     </div>
-                  ))}
+                  )})}
                 </div>
               </div>
             </>

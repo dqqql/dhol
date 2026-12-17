@@ -22,6 +22,7 @@ import {
   termZh,
   toActorKey,
   validateActionScript,
+  validateStatusTargetCompatibility,
   MAP_SIZE,
   isTokenLineVfxId,
   mapTokenSize,
@@ -50,7 +51,7 @@ import { damageSeverity } from '../combat/damage-severity'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { matchesMapTokenFaction, resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from './action-editor-helpers'
 import type { RoomSync } from '../state/room-sync'
-import { MAX_STATUS_TRIGGER_DEPTH, runStatusTriggers } from '../status/status-triggers'
+import { MAX_STATUS_TRIGGER_DEPTH, runStatusTriggers, runThresholdStatusTriggers } from '../status/status-triggers'
 
 export const MAX_STEPS = 120
 export const MAX_TARGETS = 12
@@ -185,6 +186,7 @@ export interface ActionRunOptions {
   awaitInteraction?: (interactionId: string) => Promise<{ outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }>
   promptGmReaction?: (request: { targets: ActionTarget[]; trait: CharacterAttribute; difficulty: number; actionName: string; attackerName: string }) => Promise<'individual' | 'group' | 'ignore'>
   onNotice?: (message: string) => void
+  onStatusIncompatible?: (info: { statusName: string; targetName: string; reason: string }) => void
   onTokenMove?: (tokenId: string, direction: 'knockback' | 'pull') => void
   mapSize?: number
   getImprovised?: () => { advantageCount: number; experienceBonus: number; experienceCount: number }
@@ -214,9 +216,9 @@ export function tokenToActionTarget(
   return {
     name,
     actor: { kind: 'enemy', instanceId, enemyName: name, tokenId: token.id },
-    defense: enemy?.difficulty ?? 12,
-    thresholdMajor: enemy?.majorThreshold ?? 7,
-    thresholdSevere: enemy?.severeThreshold ?? 14,
+    defense: enemy?.difficulty ?? token.enemyStatus?.difficulty ?? 12,
+    thresholdMajor: enemy?.majorThreshold ?? token.enemyStatus?.majorThreshold ?? 7,
+    thresholdSevere: enemy?.severeThreshold ?? token.enemyStatus?.severeThreshold ?? 14,
   }
 }
 
@@ -324,7 +326,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
   const effectiveTargetDefense = (target: ActionTarget): number => {
     const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
     const mods = resolveActorStatusModifiers(key, [...statuses, ...(target.statuses ?? [])], statusAutomationEnabled, room.statusDefs)
-    return target.defense + mods.numeric.evasion.total
+    return target.defense + (target.actor?.kind === 'enemy' ? mods.numeric.difficulty.total : mods.numeric.evasion.total)
   }
   const effectiveTargetThresholds = (target: ActionTarget): { major: number; severe: number } => {
     const key = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
@@ -1107,12 +1109,22 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
           const isHidden = block.visibility === 'gm_only'
           if (isHidden) step.hidden = true
           const unboundNames: string[] = []
+          const incompatibleNotes: string[] = []
           for (const target of block.target === 'self' ? [{ name: actorName, actor: options.actor }] : targets) {
             if (target.actor?.kind === 'enemy' && target.actor.instanceId.startsWith('unbound:')) {
               unboundNames.push(target.name)
               continue
             }
             const targetKey = target.actor ? toActorKey(target.actor) : `pc:${target.name}` as const
+            if (matchedDef) {
+              const targetKind = targetKey.startsWith('pc:') ? 'player' : 'enemy'
+              const compat = validateStatusTargetCompatibility(matchedDef, targetKind)
+              if (!compat.ok) {
+                incompatibleNotes.push(`${target.name}：${compat.reason}`)
+                options.onStatusIncompatible?.({ statusName: matchedDef.name, targetName: target.name, reason: compat.reason })
+                continue
+              }
+            }
             if (targetKey === actorKey) flushPendingOnRollTick()
             const status: ActorStatus = matchedDef
               ? statusDefToActorStatus(matchedDef, targetKey, {
@@ -1153,13 +1165,28 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
               for (const entry of appliedTriggers.entries) {
                 trace.push({ blockId: `${block.id}_on_applied`, kind: 'broadcast_log', text: entry.text, ...(isHidden || entry.hidden ? { hidden: true } : {}) })
               }
+              const thresholdTriggers = await runThresholdStatusTriggers({
+                actorKeys: [targetKey],
+                afterRoom: room,
+                draft: room,
+                sync: options.sync,
+                mode: options.mode,
+                statusesOverride: [status],
+                depth: triggerDepth,
+                roll: options.roll,
+                suppressRoomLog: true,
+              })
+              for (const entry of thresholdTriggers.entries) {
+                trace.push({ blockId: `${block.id}_threshold`, kind: 'broadcast_log', text: entry.text, ...(isHidden || entry.hidden ? { hidden: true } : {}) })
+              }
             }
           }
           if (unboundNames.length > 0) {
             options.onNotice?.(`棋子「${unboundNames.join('、')}」未绑定角色或敌人，请先绑定后再施加状态`)
           }
           const unboundNote = unboundNames.length > 0 ? `（跳过未绑定棋子：${unboundNames.join('、')}，请先绑定）` : ''
-          step.text = `施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}${unboundNote}`
+          const incompatibleNote = incompatibleNotes.length > 0 ? `（类型不匹配已拦截：${incompatibleNotes.join('；')}）` : ''
+          step.text = `施加${block.label}状态${stacks.detail ? `（${stacks.detail}）` : ''}${unboundNote}${incompatibleNote}`
           break
         }
         case 'remove_status': {

@@ -16,6 +16,13 @@ import { VFX_BY_ID, clampVfxScale, clampVfxSpeed, isStatusVfxId, isValidHexColor
 export type StatusRollScope = 'all' | 'weapon' | 'spellcast'
 export const STATUS_ROLL_SCOPES: readonly StatusRollScope[] = ['all', 'weapon', 'spellcast']
 
+export type StatusTargetScope = 'player' | 'enemy'
+export const STATUS_TARGET_SCOPES: readonly StatusTargetScope[] = ['player', 'enemy']
+export const STATUS_TARGET_SCOPE_ZH: Record<StatusTargetScope, string> = {
+  player: '玩家',
+  enemy: '敌人',
+}
+
 export const STATUS_CLEAR_ON_VALUES: readonly StatusClearOn[] = [
   'manual',
   'scene_start',
@@ -32,6 +39,8 @@ export const STATUS_NUMERIC_MODIFIER_KINDS = [
   'severeThreshold',
   'proficiency',
   'damageBonus',
+  'difficulty',
+  'attackModifier',
   'agility',
   'strength',
   'finesse',
@@ -40,6 +49,28 @@ export const STATUS_NUMERIC_MODIFIER_KINDS = [
   'knowledge',
 ] as const
 export type StatusNumericModifierKind = (typeof STATUS_NUMERIC_MODIFIER_KINDS)[number]
+
+export const PLAYER_NUMERIC_MODIFIER_KINDS: readonly StatusNumericModifierKind[] = [
+  'evasion',
+  'armorScore',
+  'majorThreshold',
+  'severeThreshold',
+  'proficiency',
+  'damageBonus',
+  'agility',
+  'strength',
+  'finesse',
+  'instinct',
+  'presence',
+  'knowledge',
+]
+export const ENEMY_NUMERIC_MODIFIER_KINDS: readonly StatusNumericModifierKind[] = [
+  'difficulty',
+  'majorThreshold',
+  'severeThreshold',
+  'attackModifier',
+  'damageBonus',
+]
 
 export const STATUS_BOOLEAN_MODIFIER_KINDS = [
   'rollAdvantage',
@@ -50,6 +81,15 @@ export const STATUS_BOOLEAN_MODIFIER_KINDS = [
   'preventArmorMark',
 ] as const
 export type StatusBooleanModifierKind = (typeof STATUS_BOOLEAN_MODIFIER_KINDS)[number]
+
+export const PLAYER_BOOLEAN_MODIFIER_KINDS: readonly StatusBooleanModifierKind[] = STATUS_BOOLEAN_MODIFIER_KINDS
+export const ENEMY_BOOLEAN_MODIFIER_KINDS: readonly StatusBooleanModifierKind[] = [
+  'rollAdvantage',
+  'rollDisadvantage',
+  'grantAdvantageAgainst',
+  'imposeDisadvantageAgainst',
+  'preventMovement',
+]
 
 export type StatusModifier =
   | { id: string; kind: StatusNumericModifierKind; value: number }
@@ -69,9 +109,104 @@ export const STATUS_TRIGGER_WHEN_VALUES = [
 ] as const
 export type StatusTriggerWhen = (typeof STATUS_TRIGGER_WHEN_VALUES)[number]
 
+export type StatusTriggerMode = 'event' | 'threshold'
+export const STATUS_TRIGGER_MODES: readonly StatusTriggerMode[] = ['event', 'threshold']
+
+export const STATUS_THRESHOLD_OPS = ['<=', '<', '=', '>=', '>'] as const
+export type StatusThresholdOp = (typeof STATUS_THRESHOLD_OPS)[number]
+export const STATUS_THRESHOLD_OP_ZH: Record<StatusThresholdOp, string> = {
+  '<=': '小于等于 (<=)',
+  '<': '小于 (<)',
+  '=': '等于 (=)',
+  '>=': '大于等于 (>=)',
+  '>': '大于 (>)',
+}
+
+export const PLAYER_THRESHOLD_METRICS = [
+  'hpMarked',
+  'hpRemaining',
+  'stressMarked',
+  'stressRemaining',
+  'armorMarked',
+  'armorScore',
+  'hope',
+  'evasion',
+  'majorThreshold',
+  'severeThreshold',
+  'agility',
+  'strength',
+  'finesse',
+  'instinct',
+  'presence',
+  'knowledge',
+] as const
+export const ENEMY_THRESHOLD_METRICS = [
+  'hpMarked',
+  'hpRemaining',
+  'stressMarked',
+  'stressRemaining',
+  'difficulty',
+  'majorThreshold',
+  'severeThreshold',
+  'attackModifier',
+  'damageBonus',
+] as const
+export const STATUS_THRESHOLD_METRICS = [
+  'hpMarked',
+  'hpRemaining',
+  'stressMarked',
+  'stressRemaining',
+  'armorMarked',
+  'armorScore',
+  'hope',
+  'evasion',
+  'difficulty',
+  'majorThreshold',
+  'severeThreshold',
+  'attackModifier',
+  'damageBonus',
+  'agility',
+  'strength',
+  'finesse',
+  'instinct',
+  'presence',
+  'knowledge',
+] as const
+export type StatusThresholdMetric = (typeof STATUS_THRESHOLD_METRICS)[number]
+
+export const STATUS_THRESHOLD_METRIC_ZH: Record<StatusThresholdMetric, string> = {
+  hpMarked: '生命已标记',
+  hpRemaining: '剩余生命',
+  stressMarked: '压力已标记',
+  stressRemaining: '剩余压力',
+  armorMarked: '护甲已标记',
+  armorScore: '护甲值',
+  hope: '希望点',
+  evasion: '闪避',
+  difficulty: '难度',
+  majorThreshold: '重伤阈值',
+  severeThreshold: '严重阈值',
+  attackModifier: '攻击加值',
+  damageBonus: '伤害骰加值',
+  agility: '敏捷',
+  strength: '力量',
+  finesse: '灵巧',
+  instinct: '本能',
+  presence: '风度',
+  knowledge: '知识',
+}
+
+export interface StatusThresholdCondition {
+  metric: StatusThresholdMetric
+  op: StatusThresholdOp
+  value: number
+}
+
 export interface StatusTrigger {
   id: string
   when: StatusTriggerWhen
+  triggerMode?: StatusTriggerMode
+  threshold?: StatusThresholdCondition
   blocks: StatusTriggerBlock[]
 }
 
@@ -86,6 +221,7 @@ export interface RoomStatusDef {
   id: string
   name: string
   polarity: StatusPolarity
+  targetScope?: StatusTargetScope
   reminderText?: string
   clearOn: StatusClearOn
   clearCount?: number
@@ -122,6 +258,8 @@ export const STATUS_MODIFIER_ZH: Record<StatusNumericModifierKind | 'rollBonus' 
   severeThreshold: '严重阈值',
   proficiency: '熟练度',
   damageBonus: '伤害加值',
+  difficulty: '难度',
+  attackModifier: '攻击加值',
   agility: '敏捷',
   strength: '力量',
   finesse: '灵巧',
@@ -209,14 +347,37 @@ function validateModifier(input: unknown): StatusModifier {
 }
 
 function validateTrigger(input: unknown): StatusTrigger {
-  if (!isRecord(input) || typeof input.id !== 'string' || !identifier.test(input.id) || !isEnum(input.when, STATUS_TRIGGER_WHEN_VALUES) || !Array.isArray(input.blocks) || input.blocks.length > MAX_STATUS_TRIGGER_BLOCKS) {
+  if (!isRecord(input) || typeof input.id !== 'string' || !identifier.test(input.id) || !Array.isArray(input.blocks) || input.blocks.length > MAX_STATUS_TRIGGER_BLOCKS) {
     throw new Error('INVALID_STATUS_TRIGGER')
+  }
+  const triggerMode: StatusTriggerMode = input.triggerMode === undefined ? 'event' : (isEnum(input.triggerMode, STATUS_TRIGGER_MODES) ? input.triggerMode : (() => { throw new Error('INVALID_STATUS_TRIGGER') })())
+  const rawWhen = input.when ?? (triggerMode === 'threshold' ? 'on_roll' : undefined)
+  if (!isEnum(rawWhen, STATUS_TRIGGER_WHEN_VALUES)) {
+    throw new Error('INVALID_STATUS_TRIGGER')
+  }
+  let threshold: StatusThresholdCondition | undefined
+  if (triggerMode === 'threshold') {
+    if (!isRecord(input.threshold) || !isEnum(input.threshold.metric, STATUS_THRESHOLD_METRICS) || !isEnum(input.threshold.op, STATUS_THRESHOLD_OPS) || !isInt(input.threshold.value, -50, 999)) {
+      throw new Error('INVALID_STATUS_TRIGGER')
+    }
+    threshold = { metric: input.threshold.metric, op: input.threshold.op, value: input.threshold.value }
+  } else if (input.threshold !== undefined) {
+    if (!isRecord(input.threshold) || !isEnum(input.threshold.metric, STATUS_THRESHOLD_METRICS) || !isEnum(input.threshold.op, STATUS_THRESHOLD_OPS) || !isInt(input.threshold.value, -50, 999)) {
+      throw new Error('INVALID_STATUS_TRIGGER')
+    }
+    threshold = { metric: input.threshold.metric, op: input.threshold.op, value: input.threshold.value }
   }
   const blocks = input.blocks.map(validateStatusTriggerBlock)
   if (new Set(blocks.map(block => block.id)).size !== blocks.length) {
     throw new Error('INVALID_STATUS_TRIGGER')
   }
-  return { id: input.id, when: input.when, blocks }
+  return {
+    id: input.id,
+    when: rawWhen,
+    ...(triggerMode === 'threshold' ? { triggerMode } : {}),
+    ...(threshold ? { threshold } : {}),
+    blocks,
+  }
 }
 
 export function validateRoomStatusDef(input: unknown): RoomStatusDef {
@@ -227,6 +388,11 @@ export function validateRoomStatusDef(input: unknown): RoomStatusDef {
   const name = input.name.trim()
   if (name.length < 1 || [...name].length > 32) throw new Error('INVALID_STATUS_DEF')
   if (!isEnum(input.polarity, ['buff', 'debuff', 'neutral'] as const)) throw new Error('INVALID_STATUS_DEF')
+  let targetScope: StatusTargetScope | undefined
+  if (input.targetScope !== undefined) {
+    if (!isEnum(input.targetScope, STATUS_TARGET_SCOPES)) throw new Error('INVALID_STATUS_DEF')
+    targetScope = input.targetScope
+  }
   let reminderText: string | undefined
   if (input.reminderText !== undefined) {
     if (typeof input.reminderText !== 'string' || input.reminderText.length > 160) throw new Error('INVALID_STATUS_DEF')
@@ -269,6 +435,7 @@ export function validateRoomStatusDef(input: unknown): RoomStatusDef {
     id: input.id,
     name,
     polarity: input.polarity,
+    ...(targetScope !== undefined ? { targetScope } : {}),
     ...(reminderText !== undefined ? { reminderText } : {}),
     clearOn: input.clearOn,
     ...(clearCount !== undefined ? { clearCount } : {}),
@@ -332,7 +499,7 @@ export function renderStatusSummaryZh(def: RoomStatusDef): string[] {
   const clearLabel = def.clearOn === 'manual'
     ? STATUS_CLEAR_ON_ZH.manual
     : `${STATUS_CLEAR_ON_ZH[def.clearOn]}（${def.clearCount ?? 1} 次后解除）`
-  lines.push(`├─ 性质：${termZh(ACTION_POLARITY_ZH, def.polarity)} · 解除：${clearLabel}`)
+  lines.push(`├─ 性质：${termZh(ACTION_POLARITY_ZH, def.polarity)} · 目标：${STATUS_TARGET_SCOPE_ZH[def.targetScope ?? 'player']} · 解除：${clearLabel}`)
   if (def.reminderText?.trim()) {
     lines.push(`├─ 提醒：${def.reminderText.trim()}`)
   }
@@ -367,7 +534,10 @@ export function renderStatusSummaryZh(def: RoomStatusDef): string[] {
       const lastTrigger = tIndex === def.triggers.length - 1
       const tBranch = `   ${lastTrigger ? '└─ ' : '├─ '}`
       const tChildPrefix = `   ${lastTrigger ? '   ' : '│  '}`
-      lines.push(`${tBranch}${STATUS_TRIGGER_WHEN_ZH[trigger.when]}`)
+      const triggerTitle = trigger.triggerMode === 'threshold' && trigger.threshold
+        ? `当${STATUS_THRESHOLD_METRIC_ZH[trigger.threshold.metric]} ${trigger.threshold.op} ${trigger.threshold.value} 时`
+        : STATUS_TRIGGER_WHEN_ZH[trigger.when]
+      lines.push(`${tBranch}${triggerTitle}`)
       if (trigger.blocks.length === 0) {
         lines.push(`${tChildPrefix}└─ （未添加效果积木）`)
       } else {
@@ -583,6 +753,136 @@ export function computeEffectiveCharacter(
     attributes,
     damageBonus: resolved.numeric.damageBonus,
     rollBonus: resolved.rollBonus,
+    flags: resolved.flags,
+    flagSources: resolved.flagSources,
+  }
+}
+
+export function effectiveStatusTargetScope(def: Pick<RoomStatusDef, 'targetScope'>): StatusTargetScope {
+  return def.targetScope ?? 'player'
+}
+
+export function statusModifierKindsForTarget(target: StatusTargetScope): {
+  numeric: readonly StatusNumericModifierKind[]
+  boolean: readonly StatusBooleanModifierKind[]
+} {
+  return target === 'enemy'
+    ? { numeric: ENEMY_NUMERIC_MODIFIER_KINDS, boolean: ENEMY_BOOLEAN_MODIFIER_KINDS }
+    : { numeric: PLAYER_NUMERIC_MODIFIER_KINDS, boolean: PLAYER_BOOLEAN_MODIFIER_KINDS }
+}
+
+export function thresholdMetricsForTarget(target: StatusTargetScope): readonly StatusThresholdMetric[] {
+  return target === 'enemy' ? ENEMY_THRESHOLD_METRICS : PLAYER_THRESHOLD_METRICS
+}
+
+const PLAYER_ONLY_MODIFIERS = new Set<string>(['evasion', 'armorScore', 'proficiency', 'agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge', 'preventArmorMark'])
+const ENEMY_ONLY_MODIFIERS = new Set<string>(['difficulty', 'attackModifier'])
+const PLAYER_ONLY_METRICS = new Set<string>(['armorMarked', 'armorScore', 'hope', 'evasion', 'agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge'])
+const ENEMY_ONLY_METRICS = new Set<string>(['difficulty', 'attackModifier', 'damageBonus'])
+const PLAYER_ONLY_RESOURCES: Record<string, string> = {
+  hope: '希望点',
+  armor: '护甲槽',
+  indicator: '指示物',
+}
+
+export function collectStatusTargetIncompatibilities(
+  def: Pick<RoomStatusDef, 'id' | 'name' | 'modifiers' | 'triggers'>,
+  targetKind: StatusTargetScope,
+): string[] {
+  if (BUILTIN_STATUS_ID_SET.has(def.id)) return []
+  const reasons: string[] = []
+  const seen = new Set<string>()
+  const push = (reason: string) => {
+    if (!seen.has(reason)) {
+      seen.add(reason)
+      reasons.push(reason)
+    }
+  }
+  for (const mod of def.modifiers) {
+    if (targetKind === 'enemy' && PLAYER_ONLY_MODIFIERS.has(mod.kind)) {
+      push(`状态「${def.name}」包含玩家专属属性「${STATUS_MODIFIER_ZH[mod.kind]}」，无法应用到敌人`)
+    } else if (targetKind === 'player' && ENEMY_ONLY_MODIFIERS.has(mod.kind)) {
+      push(`状态「${def.name}」包含敌人专属属性「${STATUS_MODIFIER_ZH[mod.kind]}」，无法应用到玩家`)
+    }
+  }
+  for (const trigger of def.triggers) {
+    if (trigger.triggerMode === 'threshold' && trigger.threshold) {
+      const metric = trigger.threshold.metric
+      if (targetKind === 'enemy' && PLAYER_ONLY_METRICS.has(metric)) {
+        push(`状态「${def.name}」的阈值触发包含玩家专属属性「${STATUS_THRESHOLD_METRIC_ZH[metric]}」，无法应用到敌人`)
+      } else if (targetKind === 'player' && ENEMY_ONLY_METRICS.has(metric)) {
+        push(`状态「${def.name}」的阈值触发包含敌人专属属性「${STATUS_THRESHOLD_METRIC_ZH[metric]}」，无法应用到玩家`)
+      }
+    }
+    for (const block of trigger.blocks) {
+      if (block.kind === 'modify_resource' && block.target === 'self') {
+        const resLabel = PLAYER_ONLY_RESOURCES[block.resource]
+        if (targetKind === 'enemy' && resLabel) {
+          push(`状态「${def.name}」包含玩家专属属性「${resLabel}」，无法应用到敌人`)
+        }
+      }
+    }
+  }
+  return reasons
+}
+
+export function validateStatusTargetCompatibility(
+  def: RoomStatusDef,
+  targetKind: StatusTargetScope,
+): { ok: true } | { ok: false; reason: string } {
+  if (BUILTIN_STATUS_ID_SET.has(def.id)) return { ok: true }
+  const fieldReasons = collectStatusTargetIncompatibilities(def, targetKind)
+  if (fieldReasons.length > 0) {
+    return { ok: false, reason: fieldReasons[0] }
+  }
+  if (def.targetScope !== undefined && def.targetScope !== targetKind) {
+    return {
+      ok: false,
+      reason: `状态「${def.name}」仅适用于${STATUS_TARGET_SCOPE_ZH[def.targetScope]}，无法应用到${STATUS_TARGET_SCOPE_ZH[targetKind]}`,
+    }
+  }
+  return { ok: true }
+}
+
+export function compareThreshold(actual: number, op: StatusThresholdOp, target: number): boolean {
+  switch (op) {
+    case '<=': return actual <= target
+    case '<': return actual < target
+    case '=': return actual === target
+    case '>=': return actual >= target
+    case '>': return actual > target
+  }
+}
+
+export interface EffectiveEnemyResult {
+  difficulty: EffectiveStatDetail
+  majorThreshold: EffectiveStatDetail
+  severeThreshold: EffectiveStatDetail
+  attackModifier: EffectiveStatDetail
+  damageBonus: { total: number; contributions: StatContribution[] }
+  flags: ResolvedActorStatusModifiers['flags']
+  flagSources: ResolvedActorStatusModifiers['flagSources']
+}
+
+export function computeEffectiveEnemy(
+  enemy: { difficulty?: number; majorThreshold?: number; severeThreshold?: number; attackModifier?: number },
+  actorKey: ActorKey,
+  activeStatuses: readonly ActorStatus[],
+  enabled: boolean,
+  statusDefs?: readonly RoomStatusDef[],
+): EffectiveEnemyResult {
+  const resolved = resolveActorStatusModifiers(actorKey, activeStatuses, enabled, statusDefs)
+  const attackRollBonus = resolved.rollBonus.forScope('weapon')
+  const combinedAttack = {
+    total: resolved.numeric.attackModifier.total + attackRollBonus.total,
+    contributions: [...resolved.numeric.attackModifier.contributions, ...attackRollBonus.contributions],
+  }
+  return {
+    difficulty: buildStatDetail(parseNumericStat(enemy.difficulty), resolved.numeric.difficulty, 0),
+    majorThreshold: buildStatDetail(parseNumericStat(enemy.majorThreshold), resolved.numeric.majorThreshold, 0),
+    severeThreshold: buildStatDetail(parseNumericStat(enemy.severeThreshold), resolved.numeric.severeThreshold, 0),
+    attackModifier: buildStatDetail(parseNumericStat(enemy.attackModifier), combinedAttack),
+    damageBonus: resolved.numeric.damageBonus,
     flags: resolved.flags,
     flagSources: resolved.flagSources,
   }

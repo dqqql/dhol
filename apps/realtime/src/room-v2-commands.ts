@@ -1,4 +1,4 @@
-import { formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
+import { findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { buildRoomActionLog } from './room-v2-log'
@@ -405,6 +405,12 @@ export class RoomV2Commands {
       const existing = previous.find(item => item.id === command.status.id)
       if (!this.canEditStatus(actor, context, command.status.actorKey, command.status.visibility) || existing && !this.canEditStatus(actor, context, existing.actorKey, existing.visibility)) throw new CommandFailure('INVALID_COMMAND', '无权修改状态')
       if (command.status.actorKey.startsWith('pc:') && !this.db.characterHeader(command.status.actorKey.slice(3))) throw new CommandFailure('INVALID_COMMAND', '目标角色不存在')
+      const matchedDef = findStatusDef(command.status.statusId, this.db.statusDefs?.() ?? [])
+      if (matchedDef) {
+        const targetKind = command.status.actorKey.startsWith('pc:') ? 'player' : 'enemy'
+        const compat = validateStatusTargetCompatibility(matchedDef, targetKind)
+        if (!compat.ok) throw new CommandFailure('INVALID_COMMAND', compat.reason)
+      }
       const withoutSelf = previous.filter(item => item.id !== command.status.id)
       if (withoutSelf.length >= 200 || withoutSelf.filter(item => item.actorKey === command.status.actorKey).length >= 24) throw new CommandFailure('INVALID_COMMAND', '状态数量已达上限')
       const status = { ...command.status, createdAt: new Date().toISOString() }

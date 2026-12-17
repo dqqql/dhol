@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
-import { computeEffectiveCharacter, deduplicateLogSubject, isDualRollSuccess, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resolveTopToast, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomNoticePayload, type RoomPermissionsPatch, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
+import { computeEffectiveCharacter, deduplicateLogSubject, findStatusDef, isDualRollSuccess, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resolveTopToast, validateStatusTargetCompatibility, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomNoticePayload, type RoomPermissionsPatch, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
 import { RoomSync } from './state/room-sync'
 import type { DesktopSession } from './desktop-api'
 import { apiBase } from './desktop-api'
@@ -64,6 +64,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const [automationOpen, setAutomationOpen] = useState(false)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [statusEditorOpen, setStatusEditorOpen] = useState(false)
+  const [statusMismatch, setStatusMismatch] = useState<{ statusName: string; targetName: string; reason: string } | null>(null)
   const [detail, setDetail] = useState<{ character: CharacterSummary; state: DetailState } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -303,7 +304,11 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   useEffect(() => {
     if (!ready || !isGm || !room?.map || !automation.mapEnabled || !automation.enemyEnabled) return
     const sameStatus = (a: MapToken['enemyStatus'] | null | undefined, b: MapToken['enemyStatus'] | null | undefined) =>
-      (a ?? null) === (b ?? null) || (Boolean(a && b) && a!.hpMarked === b!.hpMarked && a!.hpMax === b!.hpMax && a!.stressMarked === b!.stressMarked && a!.stressMax === b!.stressMax)
+      (a ?? null) === (b ?? null) || (Boolean(a && b)
+        && a!.hpMarked === b!.hpMarked && a!.hpMax === b!.hpMax
+        && a!.stressMarked === b!.stressMarked && a!.stressMax === b!.stressMax
+        && a!.difficulty === b!.difficulty && a!.majorThreshold === b!.majorThreshold
+        && a!.severeThreshold === b!.severeThreshold && a!.attackModifier === b!.attackModifier)
     for (const token of room.map.tokens) {
       if (token.binding?.kind !== 'enemy') continue
       const enemyId = token.binding.enemyId
@@ -317,7 +322,16 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         setEnemyHand(current => current.map(item => item.instanceId === enemyId && (item.hpMarked !== hpMarked || item.stressMarked !== stressMarked) ? { ...item, hpMarked, stressMarked } : item))
         continue
       }
-      const enemyStatus = { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax }
+      const enemyStatus = {
+        hpMarked: card.hpMarked,
+        hpMax: card.hpMax,
+        stressMarked: card.stressMarked,
+        stressMax: card.stressMax,
+        difficulty: card.difficulty,
+        majorThreshold: card.majorThreshold,
+        severeThreshold: card.severeThreshold,
+        attackModifier: card.attackModifier,
+      }
       if (!sameStatus(token.enemyStatus, enemyStatus)) {
         try { sync.submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus } }) } catch { /* sync state reports the error */ }
       }
@@ -394,6 +408,22 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   }
 
   function applyStatusWithTriggers(status: Omit<ActorStatus, 'createdAt'>) {
+    const matchedDef = findStatusDef(status.statusId, room?.statusDefs)
+    if (matchedDef) {
+      const targetKind = status.actorKey.startsWith('pc:') ? 'player' : 'enemy'
+      const compat = validateStatusTargetCompatibility(matchedDef, targetKind)
+      if (!compat.ok) {
+        const targetName = status.actorKey.startsWith('pc:')
+          ? status.actorKey.slice(3)
+          : (() => {
+              const id = status.actorKey.slice(6)
+              const tok = room?.map?.tokens.find(t => (t.binding?.kind === 'enemy' && t.binding.enemyId === id) || t.id === id)
+              return tok?.binding?.kind === 'enemy' ? tok.binding.enemyName : (tok?.name ?? id)
+            })()
+        setStatusMismatch({ statusName: matchedDef.name, targetName, reason: compat.reason })
+        return
+      }
+    }
     submit({ type: 'status.apply', status })
   }
 
@@ -664,7 +694,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       : item))
     const updated = { ...card, [resource === 'hp' ? 'hpMarked' : 'stressMarked']: clamped }
     for (const token of room?.map?.tokens ?? []) {
-      if (token.binding?.kind === 'enemy' && token.binding.enemyId === instanceId) submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: { hpMarked: updated.hpMarked, hpMax: updated.hpMax, stressMarked: updated.stressMarked, stressMax: updated.stressMax } } })
+      if (token.binding?.kind === 'enemy' && token.binding.enemyId === instanceId) submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: { hpMarked: updated.hpMarked, hpMax: updated.hpMax, stressMarked: updated.stressMarked, stressMax: updated.stressMax, difficulty: updated.difficulty, majorThreshold: updated.majorThreshold, severeThreshold: updated.severeThreshold, attackModifier: updated.attackModifier } } })
     }
 
     if (becameDefeated) {
@@ -724,7 +754,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
           if (hasDisadv && !hasAdv) return 'disadvantage'
           return 'normal'
         })()
-    const attackBonus = enemy.attackModifier + (enemyMods?.rollBonus.forScope('weapon').total ?? 0)
+    const attackBonus = enemy.attackModifier + (enemyMods?.numeric.attackModifier.total ?? 0) + (enemyMods?.rollBonus.forScope('weapon').total ?? 0)
 
     setAttacking(true)
     setDiceTab('standard')
@@ -1022,6 +1052,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         awaitInteraction,
         promptGmReaction,
         onNotice: msg => sync.ui.setNotice(msg),
+        onStatusIncompatible: info => setStatusMismatch(info),
       })
       const publicSummary = formatActionRoomSummary(result.trace)
       const localSummary = formatActionRoomSummary(result.trace, { includeHidden: isGm })
@@ -1581,6 +1612,24 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
     {automationOpen && <AutomationDialog automation={automation} betaEnabled={Boolean(room?.betaFeaturesEnabled)} ready={ready} onClose={() => setAutomationOpen(false)} onChange={(patch: RoomAutomationPatch) => submit({ type: 'room.updateAutomation', patch })} />}
     {permissionsOpen && <PermissionsDialog permissions={permissions} ready={ready} onClose={() => setPermissionsOpen(false)} onChange={(patch: RoomPermissionsPatch) => submit({ type: 'room.updatePermissions', patch })} />}
 
+    {statusMismatch && (
+      <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="status-mismatch-title">
+        <div className="modal-box modal-box--sm">
+          <div className="modal-bar">
+            <h2 id="status-mismatch-title">状态类型不匹配</h2>
+            <button type="button" onClick={() => setStatusMismatch(null)}>关闭</button>
+          </div>
+          <div className="modal-content">
+            <p><strong>状态：</strong>{statusMismatch.statusName}</p>
+            <p><strong>目标：</strong>{statusMismatch.targetName}</p>
+            <p>{statusMismatch.reason}</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+              <button type="button" className="button button--primary" onClick={() => setStatusMismatch(null)}>知道了</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
     {deleteOpen && (
       <div className="modal-overlay show" role="dialog" aria-modal="true" aria-labelledby="delete-room-title">
         <div className="modal-box modal-box--sm">
