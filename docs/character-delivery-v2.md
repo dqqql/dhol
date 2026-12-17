@@ -10,6 +10,6 @@
 
 - 同一房间按去除首尾空白的角色名匹配。一次请求失败后用相同的 `Idempotency-Key` 和内容重试，保留已提交的结果。重新主动发送使用新键，覆盖生命、压力、希望、护甲消耗和金币。角色和请求按 UTF-8 分别限 512 KiB 和 544 KiB。
 - `sheet.spellcastTrait` 是六属性之一或显式的 `null`。仅当字段缺失才从历史字段或卡牌推断。旧角色保留原有的架势资料。伙伴仅提供只读信息，不写入房间资源。
-- 聚焦和库存读取同一套类型和费用字段。自制卡使用 `variantSpecial.realType`。旧 variant 缺失真实类型时保持野兽形态展示。保留零费用，兼容回想、召回和旧 RC. 标记。
+- 聚焦和库存读取同一套类型和费用字段。自制卡使用 `variantSpecial.realType`。`sheet-custom-` 开头的私有卡未填类型时显示“自定义”，缺失真实类型的旧野兽卡仍显示“野兽形态”。优先读取 `recallCost`，包括 0。兼容回想、召回及旧 `RC.` 标记。私有卡的费用在 `cardSelectDisplay.item4`，第三格是玩家标签。领域卡的费用在 `item3`。
 - 跨仓样本位于 `packages/shared/src/__tests__/fixtures/p7-v2.json`。同一份请求用于校验、资源覆盖、摘要及详情测试。实测 6cb3d45 的校验器可以接收它，但旧摘要仍会从“知识检定”推断施法属性。先发布接收端 Worker 和前端，再发布车卡器。
 - 本地测试若被 `.dev.vars` 的开发来源覆盖，可在临时 Vitest 配置的 Miniflare bindings 中指定与 wrangler.toml 一致的 `ALLOWED_ORIGIN`，以复测线上来源的预检。不要改生产权限。

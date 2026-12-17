@@ -151,7 +151,9 @@ function storyEntries(value: unknown): { question: string; answer: string }[] {
 function cardType(card: SheetRecord) {
   const type = scalar(card.type) ?? ''
   const real = scalar(record(card.variantSpecial)?.realType ?? card.realType)
-  if (type === 'variant' && real) return { ...TYPE_CONFIG.variant, label: real }
+  if (type === 'variant' && (real || scalar(card.id)?.startsWith('sheet-custom-'))) {
+    return { ...TYPE_CONFIG.variant, label: real || '自定义' }
+  }
   return Object.prototype.hasOwnProperty.call(TYPE_CONFIG, type) ? TYPE_CONFIG[type] : { label: '卡牌', cls: '' }
 }
 
@@ -159,9 +161,11 @@ function CardMeta({ card }: { card: SheetRecord }) {
   const custom = card.type === 'variant' && cardType(card).label !== '野兽形态'
   if (card.type !== 'domain' && !custom) return null
   const level = scalar(card.level ?? card['等级'])
-  const display = scalar(record(card.cardSelectDisplay)?.item3)
+  const display = record(card.cardSelectDisplay)
+  const cost = (value: unknown) => scalar(value)?.match(/^RC\.\s*(\d+)$/i)?.[1]
   const recall = scalar(card.recallCost ?? card.recall ?? card['回想'] ?? card['召回'] ?? card['回想费用'] ?? card['召回费用']
-    ?? display?.match(/^RC\.\s*(\d+)$/i)?.[1])
+    ?? (custom ? cost(display?.item4) : undefined)
+    ?? (scalar(card.id)?.startsWith('sheet-custom-') ? undefined : cost(display?.item3)))
   if (level === null && recall === null) return null
   return (
     <span className="sheet-card-cell__domain-meta">

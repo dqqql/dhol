@@ -1,5 +1,6 @@
+import browserDelivery from '../../../packages/shared/src/__tests__/fixtures/p85-browser.json'
 import delivery from '../../../packages/shared/src/__tests__/fixtures/p7-v2.json'
-import { resourcesFromSheet, summaryFromSheet } from '@dhgc/shared/desktop'
+import { parseCharacterDelivery, resourcesFromSheet, summaryFromSheet } from '@dhgc/shared/desktop'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import ReadOnlyCharacterSheet from '../desktop/components/character-panel/ReadOnlyCharacterSheet'
@@ -108,4 +109,26 @@ it('keeps both ancestries, pairs sparse experience rows and matches the current 
   expect(summary.spellcastTrait).toBeNull()
   const html=renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={sheet} resources={resources} spellcastTrait={summary.spellcastTrait}/>)
   for (const text of ['人类','精灵','引路者','>-1<','阿云','星图','星象','回想费用 0','sheet-spellcast-val">—']) expect(html).toContain(text)
+})
+
+it('reads the fourth private-card field without relabeling legacy beasts', () => {
+  const sheet = { ruleSetId: 'daggerheart' as const, name: '小禾', hope: 1,
+    cards: [{ id: 'sheet-custom-private-123-test', type: 'variant', name: '长明灯',
+      level: 3, variantSpecial: { realType: '' }, cardSelectDisplay: { item3: '标签', item4: 'RC.4' } }],
+    inventory_cards: [{ type: 'variant', name: '狼' }] }
+  const html = renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={sheet} resources={resourcesFromSheet(sheet)} />)
+  expect(html).toContain('自定义')
+  expect(html).toContain('回想费用 4')
+  expect(html.match(/野兽形态/g)).toHaveLength(1)
+})
+
+// Captured locally after using DHSheet's private card editor and its Send dialog.
+it('parses and renders an untyped card created by the browser, including the actual fee', () => {
+  const { sheet } = parseCharacterDelivery(JSON.stringify(browserDelivery))
+  const resources = resourcesFromSheet(sheet)
+  const summary = summaryFromSheet(sheet, resources, 1, 0)
+  expect(summary.spellcastTrait).toBe('knowledge')
+  const html = renderToStaticMarkup(<ReadOnlyCharacterSheet sheet={sheet} resources={resources} spellcastTrait={summary.spellcastTrait} />)
+  for (const label of ['长明灯', '自定义', '等级 3', '回想费用 4', '照亮']) expect(html).toContain(label)
+  expect(html).not.toContain('野兽形态')
 })

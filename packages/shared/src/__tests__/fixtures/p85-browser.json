@@ -1,0 +1,388 @@
+{
+  "schemaVersion": 2,
+  "sheet": {
+    "ruleSetId": "daggerheart",
+    "level": "2",
+    "profession": "Wizard",
+    "community": "",
+    "ancestry1": "",
+    "ancestry2": "",
+    "mixedAncestryEnabled": false,
+    "subclass": "School-of-Knowledge-Foundation",
+    "characterBackground": "",
+    "characterAppearance": "",
+    "characterMotivation": "",
+    "hope": 0,
+    "hopeMax": 6,
+    "evasion": "11",
+    "armorValue": "",
+    "minorThreshold": "",
+    "majorThreshold": "",
+    "hpMax": 7,
+    "stressMax": 6,
+    "armorMax": 0,
+    "armorName": "",
+    "armorThreshold": "",
+    "armorBaseScore": "",
+    "armorFeature": "",
+    "companionName": "",
+    "companionDescription": "",
+    "companionWeapon": "",
+    "companionRange": "",
+    "companionEvasion": "",
+    "companionStressMax": 0,
+    "primaryWeaponName": "",
+    "primaryWeaponTrait": "",
+    "primaryWeaponDamage": "",
+    "primaryWeaponFeature": "",
+    "secondaryWeaponName": "",
+    "secondaryWeaponTrait": "",
+    "secondaryWeaponDamage": "",
+    "secondaryWeaponFeature": "",
+    "inventoryWeapon1Name": "",
+    "inventoryWeapon1Trait": "",
+    "inventoryWeapon1Damage": "",
+    "inventoryWeapon1Feature": "",
+    "inventoryWeapon1Primary": false,
+    "inventoryWeapon1Secondary": false,
+    "inventoryWeapon2Name": "",
+    "inventoryWeapon2Trait": "",
+    "inventoryWeapon2Damage": "",
+    "inventoryWeapon2Feature": "",
+    "inventoryWeapon2Primary": false,
+    "inventoryWeapon2Secondary": false,
+    "name": "小禾",
+    "proficiency": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "hp": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "stress": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "armorBoxes": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "gold": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "experience": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "experienceValues": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "ancestryExperience": [],
+    "ancestryExperienceValues": [],
+    "inventory": [
+      "一支火把、50 英尺长的绳索、基本补给品。",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "companionStress": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "companionExperience": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "companionExperienceValue": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "ancestry1Ref": {
+      "id": "",
+      "name": ""
+    },
+    "ancestry2Ref": {
+      "id": "",
+      "name": ""
+    },
+    "subclassRef": {
+      "id": "School-of-Knowledge-Foundation",
+      "name": "知识学派基石"
+    },
+    "communityRef": {
+      "id": "",
+      "name": ""
+    },
+    "professionRef": {
+      "id": "Wizard",
+      "name": "法师  -  典籍&辉耀"
+    },
+    "agility": {
+      "value": "",
+      "checked": false,
+      "spellcasting": false
+    },
+    "strength": {
+      "value": "",
+      "checked": false,
+      "spellcasting": false
+    },
+    "finesse": {
+      "value": "",
+      "checked": false,
+      "spellcasting": false
+    },
+    "instinct": {
+      "value": "",
+      "checked": false,
+      "spellcasting": false
+    },
+    "presence": {
+      "value": "",
+      "checked": false,
+      "spellcasting": false
+    },
+    "knowledge": {
+      "value": "",
+      "checked": false,
+      "spellcasting": true
+    },
+    "professionStory": {
+      "background": [
+        {
+          "question": "你的社群曾期望你承担什么责任？你是如何辜负他们的？",
+          "answer": ""
+        },
+        {
+          "question": "你一生都在寻找一本影响深远的书籍或一件意义重大的物品。它是什么，为什么对你如此重要？",
+          "answer": ""
+        },
+        {
+          "question": "你有一个强大的对手。对方是谁，你为何如此执着于击败对方？",
+          "answer": ""
+        }
+      ],
+      "connections": [
+        {
+          "question": "我向你提出过什么你觉得自己可能无法做到的请求？",
+          "answer": ""
+        },
+        {
+          "question": "我们有什么共同的怪癖或奇怪的爱好？",
+          "answer": ""
+        },
+        {
+          "question": "有什么关于你自己的秘密只向我一个人透露过？",
+          "answer": ""
+        }
+      ]
+    },
+    "trainingOptions": {
+      "intelligent": [
+        false,
+        false,
+        false
+      ],
+      "radiantInDarkness": [
+        false
+      ],
+      "creatureComfort": [
+        false
+      ],
+      "armored": [
+        false
+      ],
+      "vicious": [
+        false,
+        false,
+        false
+      ],
+      "resilient": [
+        false,
+        false,
+        false
+      ],
+      "bonded": [
+        false
+      ],
+      "aware": [
+        false,
+        false,
+        false
+      ]
+    },
+    "cards": [
+      {
+        "id": "Wizard",
+        "name": "法师",
+        "type": "profession",
+        "class": "法师",
+        "description": "**魔法伎俩 Prestidigitation：** 你可以随意施展无害、微妙的魔法效果。例如，你可以改变物体的颜色、制造气味、点燃蜡烛、让小物体漂浮、照亮房间或修复小物件。\n\n**奇异规律 Strange Patterns：** 选择一个介于 **1** 到 **12** 之间的数字。当你的任意一枚二元骰掷出该数字时，**获得 1 希望点**或**清除 1 压力点**。你可以在进行一次长休时改变这个数字。",
+        "hint": "无论通过学院研习还是个人修行，被称为法师之人皆需经年累月借助书籍、宝石、药剂与草药等工具来获取并锤炼浩瀚魔力。一些法师穷尽一生专精某学派的法术，而另一些人则从各种不同的学派中学习。许多法师都成为了他们社群中睿智而强大的存在，或为统治者建言献策，或治疗疾病提供药品，甚至统领战争议会。虽然这些法师都以收集魔法学识为共同目标，但与他们发生冲突最多的也往往是他们的法师同僚——关于奥术秘藏的获取、保管与分享的话题导致的激烈争论，已酿成无数血案。",
+        "headerDisplay": "法师",
+        "cardSelectDisplay": {
+          "item1": "典籍",
+          "item2": "辉耀"
+        },
+        "professionSpecial": {
+          "起始生命": 5,
+          "起始闪避": 11,
+          "希望特性": "**死期未至 Not This Time：** **花费 3 希望点**，迫使远距离范围内的某个敌人重掷一次攻击掷骰或伤害掷骰。"
+        }
+      },
+      {
+        "id": "School-of-Knowledge-Foundation",
+        "name": "知识学派基石",
+        "type": "subclass",
+        "class": "法师",
+        "level": 1,
+        "description": "**准备就绪 Prepared：** 从你可用的领域中获取一张等于或低于你等级的额外领域卡。\n\n**熟能生巧 Adept：** 当你运用一项经历时，你可以**标记 1 压力点**来代替**花费 1 希望点**。当你这样做时，该掷骰的经历调整值翻倍。",
+        "headerDisplay": "知识学派",
+        "cardSelectDisplay": {
+          "item1": "法师",
+          "item2": "基石",
+          "item3": "知识"
+        }
+      },
+      {
+        "id": "sheet-custom-private-1797511110176-8rbw",
+        "name": "长明灯",
+        "type": "variant",
+        "class": "",
+        "level": 3,
+        "description": "**照亮** 黑暗",
+        "recallCost": 4,
+        "cardSelectDisplay": {
+          "item1": "",
+          "item2": "",
+          "item3": "",
+          "item4": "RC.4"
+        },
+        "variantSpecial": {
+          "realType": "自定义",
+          "subCategory": ""
+        }
+      }
+    ],
+    "inventory_cards": [],
+    "spellcastTrait": "knowledge",
+    "desktopView": {
+      "version": 1,
+      "evasion": "11",
+      "armorValue": "",
+      "minorThreshold": "",
+      "majorThreshold": "",
+      "attributes": {
+        "agility": "",
+        "strength": "",
+        "finesse": "",
+        "instinct": "",
+        "presence": "",
+        "knowledge": ""
+      },
+      "hpMax": 7,
+      "stressMax": 6,
+      "armorMax": 0,
+      "primaryWeaponAttribute": "",
+      "primaryWeaponRange": "",
+      "secondaryWeaponAttribute": "",
+      "secondaryWeaponRange": ""
+    }
+  }
+}
