@@ -120,11 +120,11 @@ export default function AutomationDialog({ automation, betaEnabled = true, ready
         </div>)}
         {betaEnabled && <>
           <div className="automation-row">
-            <div><strong>地图特效</strong><p>开启后，所有房间成员可即兴播放、在行动与状态中触发特效，并放置或清除地面持续特效。</p></div>
-            {toggle(automation.mapVfxEnabled, () => onChange({ mapVfxEnabled: !automation.mapVfxEnabled }), '地图特效')}
+            <div><strong>特效</strong><p>特效分三种，一种是在地图上手动放的，持续类的。一种是一次性的，在动作编辑器里有积木。一种是在目标身上持续的，在状态编辑器里有积木</p></div>
+            {toggle(automation.mapVfxEnabled, () => onChange({ mapVfxEnabled: !automation.mapVfxEnabled }), '特效')}
           </div>
           <div className="automation-row">
-            <div><strong>状态自动化</strong><p>独立开关：开启后状态会自动派生角色卡数值、执行触发器、拦截禁止移动与禁止标甲；关闭时状态仅作视觉标签与提醒文本。</p></div>
+            <div><strong>状态自动化</strong><p>独立开关：开启后状态会自动结算编辑好的自动化效应；关闭时状态仅作视觉标签与提醒文本。</p></div>
             {toggle(automation.statusAutomationEnabled, () => onChange({ statusAutomationEnabled: !automation.statusAutomationEnabled }), '状态自动化')}
           </div>
         </>}

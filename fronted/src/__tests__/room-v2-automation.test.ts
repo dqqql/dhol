@@ -34,7 +34,9 @@ describe('room automation event projection', () => {
     const render = (automation: ReturnType<typeof normalizeRoomAutomation>) => renderToStaticMarkup(createElement(AutomationDialog, { automation, ready: true, onChange: () => undefined, onClose: () => undefined }))
     const manual = render(normalizeRoomAutomation())
     expect(DEFAULT_ROOM_AUTOMATION.mapVfxEnabled).toBe(false)
-    expect(manual).toContain('aria-checked="false" aria-label="地图特效"')
+    expect(manual).toContain('aria-checked="false" aria-label="特效"')
+    expect(manual).toContain('特效分三种，一种是在地图上手动放的，持续类的。一种是一次性的，在动作编辑器里有积木。一种是在目标身上持续的，在状态编辑器里有积木')
+    expect(manual).toContain('独立开关：开启后状态会自动结算编辑好的自动化效应；关闭时状态仅作视觉标签与提醒文本。')
     expect(manual).toContain('所有规则自动化均默认关闭，可随时单独启停。')
     expect(manual).toContain('aria-label="自动化预设" aria-valuetext="完全手动"')
     expect(manual).toContain('aria-checked="false" aria-label="启用主界面与二元骰全部选项"')
@@ -95,7 +97,7 @@ describe('room automation event projection', () => {
       automation: normalizeRoomAutomation({ enabled: true, reactionRollToggle: true, autoFearOnFearRoll: true, autoHopeOnHopeRoll: true, mapCombatBinding: true, damagePromptOnHit: true, actionEditor: true, autoEnemyDamage: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }),
       betaEnabled: false, ready: true, onChange: () => undefined, onClose: () => undefined,
     }))
-    expect(nonBetaHtml).not.toContain('aria-label="地图特效"')
+    expect(nonBetaHtml).not.toContain('aria-label="特效"')
     expect(nonBetaHtml).not.toContain('aria-label="状态自动化"')
     expect(nonBetaHtml).toContain('aria-label="自动化预设" aria-valuetext="全自动"')
 
@@ -108,8 +110,8 @@ describe('room automation event projection', () => {
     expect(baseOff).not.toContain('aria-label="启用敌人" disabled=""')
 
     const mapDisabled = render(normalizeRoomAutomation({ enabled: true, mapEnabled: false, enemyEnabled: true, mapCombatBinding: true, damagePromptOnHit: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } }))
-    expect(mapDisabled).toContain('aria-checked="false" aria-label="地图特效"')
-    expect(mapDisabled).not.toContain('aria-label="地图特效" disabled=""')
+    expect(mapDisabled).toContain('aria-checked="false" aria-label="特效"')
+    expect(mapDisabled).not.toContain('aria-label="特效" disabled=""')
     expect(mapDisabled).toContain('需先开启地图')
     expect(mapDisabled).toContain('aria-label="地图 Token 绑定与攻击" disabled=""')
     expect(mapDisabled).toContain('aria-label="命中受伤弹窗提醒" disabled=""')
