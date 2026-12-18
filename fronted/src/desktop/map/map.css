@@ -553,13 +553,12 @@
 .room-map-resource-expanded {
   animation: roomMapResourceExpand 180ms ease-out;
 }
-.room-map-resource-expanded polygon { cursor: pointer; }
+.room-map-resource-expanded polygon { cursor: pointer; outline: none; }
 .room-map-resource-expanded polygon:hover,
 .room-map-resource-expanded polygon:focus-visible {
   filter: brightness(1.25);
   stroke: var(--theme-mapHighlight);
   stroke-width: 0.045;
-  outline: none;
 }
 .room-map-resource-expanded polygon[aria-disabled="true"] { cursor: default; opacity: 0.55; }
 @keyframes roomMapResourceExpand {
