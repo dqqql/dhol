@@ -493,6 +493,8 @@ export default function MapPanel({
   const failures = [...sync.mapFailures().values()].filter(item => !projected.erased.has(item.stroke.id))
   const pendingCount = pending.filter(item => item.command.type.startsWith('map.')).length
   const selected = projected.tokens.get(selectedId)
+  const resourceToken = !minimized && betaEnabled && selected?.id === resourceTokenId
+    && (isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName) ? selected : undefined
   const targetCharacter = (token: MapToken | undefined): CharacterSummary | undefined => {
     const binding = token?.binding
     return binding?.kind === 'character' ? characters.find(character => character.name === binding.characterName) : undefined
@@ -611,6 +613,7 @@ export default function MapPanel({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (resourceTokenId) { e.preventDefault(); setResourceTokenId(''); return }
         if (vfxPickerOpen) { e.preventDefault(); setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         if (tool === 'vfx_ground' || tool === 'eraser') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
@@ -650,7 +653,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection, resourceTokenId])
 
   useEffect(() => {
     if (minimized) return
@@ -1171,7 +1174,7 @@ export default function MapPanel({
                     )}
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
-                    {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
+                    {!minimized && resourceToken?.id !== token.id && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
                     {!minimized && tokenStatuses.length > 0 && (
                       <TokenStatusBadges token={token} statuses={tokenStatuses} />
                     )}
@@ -1212,6 +1215,18 @@ export default function MapPanel({
               })
             )}
           </g>
+          {resourceToken && (() => {
+            const footprint = mapTokenSize(resourceToken)
+            const group = groups.get(`${resourceToken.x},${resourceToken.y},${footprint}`)!
+            const index = group.findIndex(token => token.id === resourceToken.id)
+            const clustered = group.length > 1
+            const x = resourceToken.x + (clustered ? (index % 2 ? 1 : -1) * 0.19 : 0)
+            const y = resourceToken.y + (clustered ? (index % 4 < 2 ? -1 : 1) * 0.17 : 0)
+            return <g transform={`translate(${x} ${y})`}>
+              <TokenResourceEditor token={resourceToken} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand}
+                sync={sync} connected={connected} geometry={{ centerX: footprint / 2, centerY: footprint / 2, size: clustered ? footprint * 0.65 : footprint - 0.12, labelY: footprint - 0.24 }} />
+            </g>
+          })()}
           {aimingStart && aimingTip && <line x1={aimingStart[0]} y1={aimingStart[1]} x2={aimingTip[0]} y2={aimingTip[1]} stroke="var(--semantic-enemy)" strokeWidth="0.065" strokeLinecap="round" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
         </svg>
   )
@@ -1227,6 +1242,7 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
+        if (resourceTokenId) { setResourceTokenId(''); return }
         if (vfxPickerOpen) { setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         if (tool === 'vfx_ground' || tool === 'eraser') { setTool('select'); setHoverGroundVfxId(null); return }
@@ -1575,10 +1591,6 @@ export default function MapPanel({
 
       {selected && (
         <div className="room-map-footer">
-          {betaEnabled && resourceTokenId === selected.id && (isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName) && <TokenResourceEditor
-            token={selected} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand}
-            sync={sync} connected={connected} onClose={() => setResourceTokenId('')}
-          />}
           <MapTokenEditor
             key={selected.id}
             token={selected}

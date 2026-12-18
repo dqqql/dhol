@@ -36,11 +36,11 @@ describe('temporary beta token controls', () => {
     vi.useRealTimers()
     localStorage.clear()
   })
-  function render({ isGm = true, betaEnabled = true, myBoundCharacterName = '', mapToken = token }: { isGm?: boolean; betaEnabled?: boolean; myBoundCharacterName?: string; mapToken?: MapToken } = {}) {
+  function render({ isGm = true, betaEnabled = true, myBoundCharacterName = '', mapToken = token, resources = {} }: { isGm?: boolean; betaEnabled?: boolean; myBoundCharacterName?: string; mapToken?: MapToken; resources?: Partial<typeof character.resources> } = {}) {
     const sync = { options: { roomId: 'beta-token' }, mapFailures: () => new Map(), getState: () => ({ room: null }), submit, subscribeVfx: () => () => {} } as unknown as RoomSync
     act(() => root.render(<MapPanel map={{ tokens: [mapToken], strokes: [] }} sync={sync} pending={[]} connected onClose={vi.fn()}
       automation={normalizeRoomAutomation({ enabled: true, mapCombatBinding: true, playerTokenStatus: { enabled: true }, enemyTokenStatus: { enabled: true } })}
-      isGm={isGm} betaEnabled={betaEnabled} myBoundCharacterName={myBoundCharacterName} enemyHand={[]} characters={[character]} onMapAttack={vi.fn()} />))
+      isGm={isGm} betaEnabled={betaEnabled} myBoundCharacterName={myBoundCharacterName} enemyHand={[]} characters={[{ ...character, resources: { ...character.resources, ...resources } }]} onMapAttack={vi.fn()} />))
   }
   function pointer(type: string, x = 100) {
     const target = type === 'pointerdown' ? container.querySelector('[data-token-id="t"]')! : container.querySelector('.room-map-board')!
@@ -51,9 +51,12 @@ describe('temporary beta token controls', () => {
     })
   }
   function click(label: string) {
-    const button = Array.from(container.querySelectorAll('button')).find(item => item.textContent === label || item.getAttribute('aria-label') === label)
+    const button = Array.from(container.querySelectorAll('button, [role="button"]')).find(item => item.textContent === label || item.getAttribute('aria-label') === label)
     expect(button, label).toBeTruthy()
-    act(() => button!.click())
+    act(() => {
+      button!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+      button!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+    })
   }
   const editor = () => container.querySelector('[aria-label="Token 数值调整"]')
   function hold() { pointer('pointerdown'); act(() => vi.advanceTimersByTime(500)); pointer('pointerup') }
@@ -67,13 +70,16 @@ describe('temporary beta token controls', () => {
     pointer('pointerup')
     expect(editor()).toBeTruthy()
     expect(submit).not.toHaveBeenCalled()
-    click('增加生命')
+    expect(editor()!.querySelectorAll('.room-map-resource-expanded')).toHaveLength(4)
+    expect(editor()!.querySelectorAll('polygon[role="button"]')).toHaveLength(11)
+    click('生命设为 2 / 2')
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'character.setMark', name: character.name, resource: 'hp', index: 0, marked: false }))
-    click('增加压力')
+    expect(editor()).toBeTruthy()
+    click('压力设为 1 / 2')
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ resource: 'stress', index: 0, marked: true }))
-    click('减少护甲')
+    click('护甲设为 0 / 1')
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ resource: 'armor', index: 0, marked: true }))
-    click('增加希望')
+    click('希望设为 3 / 6')
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'character.adjustHope', delta: 1 }))
   })
   it('cancels the hold when dragging or releasing early', () => {
@@ -109,7 +115,24 @@ describe('temporary beta token controls', () => {
   })
   it('updates enemy remaining HP through the existing token status sync', () => {
     render({ mapToken: { ...token, binding: { kind: 'enemy', enemyId: 'enemy', enemyName: 'Enemy' }, enemyStatus: { hpMax: 3, hpMarked: 1, stressMax: 2, stressMarked: 0 } } })
-    hold(); click('减少生命')
+    hold(); click('生命设为 1 / 3')
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'map.token.update', patch: { enemyStatus: expect.objectContaining({ hpMarked: 2 }) } }))
+  })
+  it('sets a distant segment in one batch, supports zero, and closes on Escape or a map click', () => {
+    render(); hold()
+    click('希望设为 6 / 6')
+    expect(submit).toHaveBeenLastCalledWith({ type: 'room.batch', commands: Array.from({ length: 4 }, () => ({ type: 'character.adjustHope', name: character.name, generation: character.generation, delta: 1 })) })
+    click('生命设为 0 / 2')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'character.setMark', resource: 'hp', index: 1, marked: true }))
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(editor()).toBeNull()
+    hold()
+    pointer('pointerdown'); pointer('pointerup')
+    expect(editor()).toBeNull()
+  })
+  it('only adds HP marks when reducing remaining HP, preserving existing scattered marks', () => {
+    render({ resources: { hp: [true, false, false] } }); hold()
+    click('生命设为 1 / 3')
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'character.setMark', resource: 'hp', index: 1, marked: true }))
   })
 })
