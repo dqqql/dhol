@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { mapTokenSize, type ActorStatus, type MapToken, type MapTokenBinding, type MapTokenSize, type RoomStatusDef } from '@dhgc/shared/desktop'
+import { mapTokenSize, type ActorStatus, type CharacterSummary, type MapToken, type MapTokenBinding, type MapTokenSize, type RoomStatusDef } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import StatusAddPopover from '../components/StatusAddPopover'
 import { tokenActorKey } from './map-geometry'
@@ -20,6 +20,8 @@ export default function MapTokenEditor({
   isGm,
   canUnbind,
   enemyHand,
+  betaEnabled = false,
+  characters = [],
   tokenStatuses,
   statusDefs = [],
   onApplyStatus,
@@ -36,6 +38,8 @@ export default function MapTokenEditor({
   isGm: boolean
   canUnbind: boolean
   enemyHand: EnemyHandCard[]
+  betaEnabled?: boolean
+  characters?: CharacterSummary[]
   tokenStatuses: ActorStatus[]
   statusDefs?: readonly RoomStatusDef[]
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
@@ -44,6 +48,7 @@ export default function MapTokenEditor({
   const [name, setName] = useState(token.name)
   const [color, setColor] = useState(token.labelColor)
   const [bindingMenuOpen, setBindingMenuOpen] = useState(false)
+  const [bindingPage, setBindingPage] = useState<'character' | 'enemy' | null>(null)
   const [colorPopoverOpen, setColorPopoverOpen] = useState(false)
   const editFormId = useId()
   const colorPopoverRef = useRef<HTMLDivElement>(null)
@@ -147,7 +152,33 @@ export default function MapTokenEditor({
             {onApplyStatus && <StatusAddPopover actorKey={actorKey} statusDefs={statusDefs} onApplyStatus={onApplyStatus} map />}
           </div>
         )}
-        {bindingEnabled && (token.binding ? <span className="room-map-binding-pill"><span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>{canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}</span> : isGm && enemyEnabled && enemyHand.length > 0 ? <span className="room-map-binding-menu-wrap"><button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => setBindingMenuOpen(open => !open)}>绑定</button>{bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定怪物手牌">{enemyHand.map(card => <button type="button" key={card.instanceId} onClick={() => { save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax, difficulty: card.difficulty, majorThreshold: card.majorThreshold, severeThreshold: card.severeThreshold, attackModifier: card.attackModifier } }); setBindingMenuOpen(false) }}>{card.name}</button>)}</span>}</span> : null)}
+        {bindingEnabled && (token.binding ? (
+          <span className="room-map-binding-pill">
+            <span title={token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}>已绑: {token.binding.kind === 'enemy' ? token.binding.enemyName : token.binding.characterName}</span>
+            {canUnbind && <button type="button" aria-label="解绑 Token" title="解绑 Token" onClick={() => save({ binding: null, enemyStatus: null })}>×</button>}
+          </span>
+        ) : isGm && (betaEnabled || enemyEnabled && enemyHand.length > 0) ? (
+          <span className="room-map-binding-menu-wrap">
+            <button type="button" className="room-map-btn-sm" aria-expanded={bindingMenuOpen} onClick={() => { setBindingMenuOpen(open => !open); setBindingPage(null) }}>绑定</button>
+            {bindingMenuOpen && <span className="room-map-binding-menu" role="group" aria-label="绑定角色卡">
+              {betaEnabled && bindingPage === null ? <>
+                <button type="button" onClick={() => setBindingPage('character')}>玩家 ›</button>
+                <button type="button" onClick={() => setBindingPage('enemy')}>敌人 ›</button>
+              </> : <>
+                {betaEnabled && <button type="button" onClick={() => setBindingPage(null)}>‹ 返回</button>}
+                {bindingPage === 'character' ? characters.length ? characters.map(character => (
+                  <button type="button" key={character.name} onClick={() => {
+                    if (save({ binding: { kind: 'character', characterName: character.name }, enemyStatus: null })) setBindingMenuOpen(false)
+                  }}>{character.name}</button>
+                )) : <span>暂无玩家角色卡</span> : !enemyEnabled || !enemyHand.length ? <span>暂无可绑定的敌人</span> : enemyHand.map(card => (
+                  <button type="button" key={card.instanceId} onClick={() => {
+                    if (save({ binding: { kind: 'enemy', enemyId: card.instanceId, enemyName: card.name }, enemyStatus: { hpMarked: card.hpMarked, hpMax: card.hpMax, stressMarked: card.stressMarked, stressMax: card.stressMax, difficulty: card.difficulty, majorThreshold: card.majorThreshold, severeThreshold: card.severeThreshold, attackModifier: card.attackModifier } })) setBindingMenuOpen(false)
+                  }}>{card.name}</button>
+                ))}
+              </>}
+            </span>}
+          </span>
+        ) : null)}
         <RangeControl value={rangeIndex} onChange={onRangeChange} />
         <button type="submit" form={editFormId} className="button--primary room-map-btn-sm" disabled={!hasChanges}>
           保存
