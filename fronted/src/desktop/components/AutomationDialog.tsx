@@ -24,7 +24,7 @@ function StatusPreview({ kind, automation }: { kind: 'playerTokenStatus' | 'enem
 }
 
 const BASE_MODULE_OPTIONS: Array<{ key: 'mapEnabled' | 'enemyEnabled'; title: string; description: string }> = [
-  { key: 'mapEnabled', title: '启用地图', description: '开启后可使用房间地图、Token 放置与玩家绑定功能；关闭后顶栏隐藏「地图」入口。' },
+  { key: 'mapEnabled', title: '启用地图', description: '开启后可使用房间地图、Token 放置与角色棋子关联功能；关闭后顶栏隐藏「地图」入口。' },
   { key: 'enemyEnabled', title: '启用敌人', description: '开启后可使用敌人库、底部敌人手牌与攻击掷骰功能；关闭后顶栏隐藏「敌人」入口。' },
 ]
 const OPTIONS: Array<{ key: 'reactionRollToggle' | 'autoFearOnFearRoll' | 'autoHopeOnHopeRoll'; title: string; description: string }> = [
@@ -33,8 +33,8 @@ const OPTIONS: Array<{ key: 'reactionRollToggle' | 'autoFearOnFearRoll' | 'autoH
   { key: 'autoHopeOnHopeRoll', title: '希望结果自动增加希望点', description: '从角色卡快捷掷出的常规二元骰出现希望结果或关键成功时，对应角色希望点自动 +1（上限为希望槽最大值，反应掷骰不触发）。' },
 ]
 const MAP_OPTIONS: Array<{ key: 'mapCombatBinding' | 'damagePromptOnHit'; title: string; description: string }> = [
-  { key: 'mapCombatBinding', title: '地图 Token 绑定与攻击', description: '主持人可将地图 Token 绑定至怪物手牌并右键发起攻击；玩家可在角色卡点绑定，放置 Token 时自动关联角色卡。' },
-  { key: 'damagePromptOnHit', title: '命中受伤弹窗提醒', description: '主持人攻击命中并结算伤害后，自动向对应角色卡的绑定玩家弹出扣血/扣甲确认窗（20 秒未操作自动忽略）。' },
+  { key: 'mapCombatBinding', title: '地图 Token 关联与攻击', description: '主持人可将地图 Token 关联至怪物手牌并右键发起攻击；玩家入座即掌控所选角色，放置 Token 时自动关联该角色卡。此开关不影响席位归属。' },
+  { key: 'damagePromptOnHit', title: '命中受伤弹窗提醒', description: '主持人攻击命中并结算伤害后，自动向当前占据对应角色席位的玩家弹出扣血/扣甲确认窗（20 秒未操作自动忽略）。' },
 ]
 const PRESETS: Array<{ label: string; color: string }> = [
   { label: '完全手动', color: 'var(--preset-manual)' },
@@ -193,12 +193,12 @@ export default function AutomationDialog({ automation, betaEnabled = true, ready
         <div className={`automation-row ${!automation.enabled ? 'is-disabled' : ''}`}>
           <div>
             <strong>启用行动编辑器</strong>
-            <p>开启后角色卡底部新增「行动」入口，可通过积木编辑器配置领域卡与自定义行动，并在地图右键已绑定角色 Token 使用装配区行动。</p>
+            <p>开启后角色卡底部新增「行动」入口，可通过积木编辑器配置领域卡与自定义行动，并在地图右键已关联角色卡的 Token 使用装配区行动。</p>
           </div>
           {toggle(automation.actionEditor, () => onChange({ actionEditor: !automation.actionEditor }), '启用行动编辑器', !automation.enabled)}
         </div>
         <div className={`automation-row ${!automation.enabled || !automation.actionEditor || !automation.mapEnabled || !automation.enemyEnabled ? 'is-disabled' : ''}`}>
-          <div><strong>敌人自动扣血</strong><p>行动伤害命中已绑定的敌人 Token 后，按伤害阈值自动标记生命，并同步怪物手牌。</p></div>
+          <div><strong>敌人自动扣血</strong><p>行动伤害命中已关联怪物手牌的敌人 Token 后，按伤害阈值自动标记生命，并同步怪物手牌。</p></div>
           {toggle(automation.autoEnemyDamage, () => onChange({ autoEnemyDamage: !automation.autoEnemyDamage }), '敌人自动扣血', !automation.enabled || !automation.actionEditor || !automation.mapEnabled || !automation.enemyEnabled)}
         </div>
       </section>

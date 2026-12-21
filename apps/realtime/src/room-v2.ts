@@ -1,6 +1,7 @@
+import { parseRoomSeatId, type RoomSeatId, type RoomSeatsResponse } from '@dhgc/shared/desktop'
 import { DurableObject } from 'cloudflare:workers'
 import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
-import { CommandFailure, RoomV2Commands } from './room-v2-commands'
+import { CommandFailure, payloadHash, RoomV2Commands } from './room-v2-commands'
 import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
 import { effectiveGmId, RoomV2Storage, type StoredMeta } from './room-v2-storage'
@@ -83,12 +84,81 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     return task
   }
 
+  private rejectSeat(message: string): Response {
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
+    server.accept()
+    server.close(4004, message)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  private seatSockets(): Array<{ socket: WebSocket; session: RoomV2Session }> {
+    return this.ctx.getWebSockets().flatMap(socket => {
+      const session = socket.deserializeAttachment() as RoomV2Session | null
+      return session?.seat && session.exp > Date.now() / 1000 ? [{ socket, session }] : []
+    })
+  }
+
+  // During a rolling frontend upgrade, existing stable users keep their identities.
+  private occupiedSeats(): Array<{ socket: WebSocket; session: RoomV2Session }> {
+    const occupied = this.seatSockets()
+    const meta = this.db.meta()
+    if (!meta) return occupied
+    const row = this.db.metaRow()
+    const bindings = row?.character_bindings_json ? JSON.parse(row.character_bindings_json) as Record<string, string> : {}
+    for (const socket of this.ctx.getWebSockets()) {
+      const session = socket.deserializeAttachment() as RoomV2Session | null
+      if (!session || session.seat || session.exp <= Date.now() / 1000) continue
+      const character = Object.entries(bindings).find(([, owner]) => owner === session.playerId)?.[0]
+      const seat: RoomSeatId | undefined = session.playerId === effectiveGmId(meta) ? 'gm' : character ? `character:${character}` : undefined
+      if (seat && !occupied.some(item => item.session.seat === seat)) occupied.push({ socket, session: { ...session, seat } })
+    }
+    return occupied
+  }
+
+  private seats(): RoomSeatsResponse | null {
+    const meta = this.db.meta()
+    if (!meta) return null
+    const online = this.occupiedSeats()
+    const ids: RoomSeatId[] = ['gm', ...this.db.snapshot('', [])!.room.characters.map(c => `character:${c.name}` as const)]
+    return { roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode, seats: ids.map(id => {
+      const occupant = online.find(item => item.session.seat === id)?.session
+      return { id, label: id === 'gm' ? '主持人（GM）' : id.slice(10), occupant: occupant ? { playerId: occupant.playerId, nickname: occupant.nickname } : null }
+    }) }
+  }
+
+  // The persisted authorization view is always rebuilt from live socket seats.
+  private syncSeatPermissions(): void {
+    const meta = this.db.meta()
+    if (!meta) return
+    const online = this.occupiedSeats()
+    const gm = online.find(item => item.session.seat === 'gm')?.session
+    const bindings = Object.fromEntries(online.filter(item => item.session.seat?.startsWith('character:')).map(item => [item.session.seat!.slice(10), item.session.playerId]))
+    this.db.transaction(() => {
+      this.db.updateMeta({ ...meta, gmId: gm?.playerId ?? '', gmNickname: gm?.nickname })
+      this.db.saveCharacterBindings(bindings)
+      this.db.advance(this.db.metaRow()!.seq + 1)
+    })
+    for (const { socket, session } of online) void this.sendSnapshot(socket, session, []).catch(() => undefined)
+    this.broadcastPresence()
+  }
+
+  private releaseSeat(socket: WebSocket, evicted = false): void {
+    const session = socket.deserializeAttachment() as RoomV2Session | null
+    if (!session || !session.seat && !this.seatSockets().length) return
+    socket.serializeAttachment(null)
+    if (evicted) {
+      try { this.send(socket, { type: 'seat.evicted', code: 'SEAT_EVICTED', message: '你已被 GM 移出该席位，请重新选择身份' }) } catch { /* closed */ }
+      try { socket.close(4003, 'SEAT_EVICTED') } catch { /* closed */ }
+    }
+    this.syncSeatPermissions()
+  }
+
   private onlineMembers(exclude?: WebSocket): Map<string, string> {
     const online = new Map<string, string>()
     for (const socket of this.ctx.getWebSockets()) {
       if (socket === exclude) continue
       const session = socket.deserializeAttachment() as RoomV2Session | null
-      if (session?.playerId) online.set(session.playerId, session.nickname)
+      if (session?.playerId && session.exp > Date.now() / 1000) online.set(session.playerId, session.nickname)
     }
     return online
   }
@@ -175,18 +245,28 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player: input.meta.players[0] })
     }
     if (url.pathname === '/internal/v2/join' && request.method === 'POST') {
-      const input = await request.json() as { playerId: string; nickname: string; ownerKey?: string }
+      const input = await request.json() as { playerId: string; nickname: string; seat?: unknown; seatProtocol?: number; ownerKey?: string }
       const meta = this.db.meta()
       if (!meta) return json({ code: 'ROOM_NOT_FOUND' }, 404)
-      // Keep only the creator in persisted room metadata. Previous joins remain valid
-      // through their signed sessions, while repeat joins no longer grow the room record.
-      const isOwner = Boolean(meta.ownerKeyHash && input.ownerKey && /^[a-f0-9]{64}$/.test(input.ownerKey) &&
-        await roomOwnerKeyHash(input.ownerKey) === meta.ownerKeyHash && meta.players[0])
-      const player = isOwner ? { id: meta.players[0].id, nickname: input.nickname } : { id: input.playerId, nickname: input.nickname }
-      if (meta.players.length > 1 || (isOwner && meta.players[0].nickname !== input.nickname)) {
-        this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]], ...(isOwner && (!meta.gmId || meta.gmId === meta.players[0].id) ? { gmNickname: input.nickname } : {}) })
+      if (input.seat !== undefined) {
+        let seat: RoomSeatId
+        try { seat = parseRoomSeatId(input.seat) } catch { return json({ code: 'INVALID_SEAT', message: '请选择有效席位' }, 400) }
+        const available = this.seats()?.seats.find(item => item.id === seat)
+        if (!available) return json({ code: 'SEAT_NOT_FOUND', message: '该角色席位不存在，请刷新席位' }, 404)
+        if (available.occupant) return json({ code: 'SEAT_OCCUPIED', message: '席位已被占用，请选择其他身份' }, 409)
       }
-      this.reportAdminHub(isOwner ? 0 : 1)
+      let player = { id: input.playerId, nickname: input.nickname }
+      if (input.seatProtocol !== 1 && input.seat === undefined) {
+        // Keep only the creator in persisted room metadata. Previous joins remain valid
+        // through their signed sessions, while repeat joins no longer grow the room record.
+        const isOwner = Boolean(meta.ownerKeyHash && input.ownerKey && /^[a-f0-9]{64}$/.test(input.ownerKey) &&
+          await roomOwnerKeyHash(input.ownerKey) === meta.ownerKeyHash && meta.players[0])
+        player = isOwner ? { id: meta.players[0].id, nickname: input.nickname } : { id: input.playerId, nickname: input.nickname }
+        if (meta.players.length > 1 || (isOwner && meta.players[0].nickname !== input.nickname)) {
+          this.db.updateMeta({ ...meta, players: [isOwner ? player : meta.players[0]], ...(isOwner && (!meta.gmId || meta.gmId === meta.players[0].id) ? { gmNickname: input.nickname } : {}) })
+        }
+        this.reportAdminHub(isOwner ? 0 : 1)
+      } else this.reportAdminHub(1)
       const betaFeaturesEnabled = await this.resolveBetaEnabled(meta.inviteCode, true)
       return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player })
     }
@@ -209,6 +289,10 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         return json({ code: 'PERSISTENCE_FAILED' }, 503)
       }
     }
+    if (url.pathname === '/internal/v2/seats' && request.method === 'GET') {
+      const seats = this.seats()
+      return seats ? json(seats) : json({ code: 'ROOM_NOT_FOUND' }, 404)
+    }
     const session = await this.session(request)
     if (!session) return json({ code: 'UNAUTHORIZED' }, 401)
     if (url.pathname === '/internal/v2/delete' && request.method === 'DELETE') {
@@ -219,18 +303,27 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         const ownerKey = request.headers.get('X-Room-Owner-Key') ?? ''
         ownerKeyAuthorized = Boolean(/^[a-f0-9]{64}$/.test(ownerKey) && meta.players[0]?.nickname === session.nickname && await roomOwnerKeyHash(ownerKey) === meta.ownerKeyHash)
       }
-      if (session.playerId !== effectiveGmId(meta) && !ownerKeyAuthorized) return json({ code: 'ROOM_DELETE_FORBIDDEN' }, 403)
+      if (!(session.seat ? session.seat === 'gm' && this.seatSockets().some(item => item.session.playerId === session.playerId && item.session.seat === 'gm') : session.playerId === effectiveGmId(meta)) && !ownerKeyAuthorized) return json({ code: 'ROOM_DELETE_FORBIDDEN' }, 403)
       return this.deleteRoom(meta)
     }
     if (url.pathname === '/internal/v2/ws' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      if (session.seatProtocol === 1 || session.seat !== undefined) {
+        let seat: RoomSeatId
+        try { seat = parseRoomSeatId(session.seat) } catch { return this.rejectSeat('SEAT_INVALID: 请选择有效席位') }
+        const available = this.seats()?.seats.find(item => item.id === seat)
+        if (!available) return this.rejectSeat('SEAT_NOT_FOUND: 该角色席位不存在，请刷新席位')
+        if (available.occupant || this.seatSockets().some(item => item.session.playerId === session.playerId)) return this.rejectSeat('SEAT_OCCUPIED: 席位已被占用，请选择其他身份')
+      }
       const pair = new WebSocketPair()
       const [client, server] = Object.values(pair) as [WebSocket, WebSocket]
       server.serializeAttachment(session)
       this.ctx.acceptWebSocket(server, [`player:${session.playerId}`])
       this.reportAdminHub()
-      this.broadcastPresence(server)
+      if (session.seat) this.syncSeatPermissions()
+      else this.broadcastPresence(server)
       return new Response(null, { status: 101, webSocket: client })
     }
+    if ((session.seatProtocol === 1 || session.seat) && !this.seatSockets().some(item => item.session.playerId === session.playerId && item.session.seat === session.seat)) return json({ code: 'SEAT_REQUIRED', message: '请先选择身份进入房间' }, 403)
     if (url.pathname === '/internal/v2/snapshot' && request.method === 'GET') {
       const data = this.snapshot(session.playerId, [])
       if (!data) return json(null)
@@ -254,14 +347,17 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   private send(socket: WebSocket, value: unknown): void { socket.send(JSON.stringify(value)) }
 
   private async sendSnapshot(socket: WebSocket, session: RoomV2Session, pendingRequestIds: string[]): Promise<void> {
+    const betaFeaturesEnabled = await this.resolveBetaEnabled(session.inviteCode, true)
+    if (!socket.deserializeAttachment()) return
     const data = this.snapshot(session.playerId, pendingRequestIds)
     if (!data) return
-    const betaFeaturesEnabled = await this.resolveBetaEnabled(session.inviteCode, true)
     const message: RoomSnapshot = { type: 'room.snapshot', protocolVersion: 2, ...data, room: { ...data.room, betaFeaturesEnabled } }
     this.send(socket, message)
   }
 
   private broadcast(event: RoomEvent, actorId?: string): void {
+    const deleted = event.type === 'room.batched' ? event.events.filter(item => item.type === 'character.deleted').map(item => item.name) : event.type === 'character.deleted' ? [event.name] : []
+    for (const { socket, session } of this.seatSockets()) if (deleted.some(name => session.seat === `character:${name}`)) this.releaseSeat(socket, true)
     const sockets = this.ctx.getWebSockets()
     const publicEvent = sockets.length ? eventForPlayers(event) : event
     // Delegate committed manual operations once, even when the GM has multiple tabs.
@@ -374,6 +470,26 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     }
     try {
       const command = parseMutationCommand(input)
+      const legacy = (item: { type: string }) => item.type === 'room.setGm' || item.type === 'character.bindOwner' || item.type === 'room.evictSeat'
+      if ((command.type === 'room.setGm' || command.type === 'character.bindOwner' || command.type === 'room.batch' && command.commands.some(legacy)) && (session.seat || this.seatSockets().length > 0)) throw new CommandFailure('FORBIDDEN', '请通过切换身份选择席位')
+      if (command.type === 'room.evictSeat') {
+        if (session.seat !== 'gm' || command.seat === 'gm') throw new CommandFailure('FORBIDDEN', '仅主持人可空出角色席位')
+        const hash = await payloadHash(command)
+        const current = socket.deserializeAttachment() as RoomV2Session | null
+        if (current?.seat !== 'gm' || current.playerId !== session.playerId) throw new CommandFailure('FORBIDDEN', '当前席位已释放')
+        const prior = this.db.receipt(session.playerId, requestId)
+        if (prior) {
+          if (prior.payload_hash !== hash) throw new CommandFailure('REQUEST_ID_REUSED', '请求 ID 已用于另一操作')
+          this.send(socket, { type: 'operation.ack', requestId, seq: prior.seq })
+          return
+        }
+        const target = this.occupiedSeats().find(item => item.session.seat === command.seat)
+        if (target) this.releaseSeat(target.socket, true)
+        const ack = { type: 'operation.ack' as const, requestId, seq: this.db.metaRow()!.seq }
+        this.db.transaction(() => this.db.saveReceipt(session.playerId, requestId, hash, ack.seq, { ack, event: null, duplicate: false }))
+        this.send(socket, ack)
+        return
+      }
       if (command.type === 'statusDef.save' || command.type === 'statusDef.delete' || command.type === 'room.setScene' || command.type === 'map.setSpotlight' || command.type === 'room.updateAutomation' || command.type === 'map.vfx.create' || command.type === 'map.vfx.delete') {
         await this.resolveBetaEnabled(session.inviteCode)
       }
@@ -387,11 +503,13 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
 
   async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
     try { socket.close(code, reason) } catch { /* already closed */ }
+    this.releaseSeat(socket)
     this.broadcastPresence(socket, socket)
     this.reportAdminHub(0, false, undefined, socket)
   }
   async webSocketError(socket: WebSocket): Promise<void> {
     try { socket.close(1011, 'Socket error') } catch { /* already closed */ }
+    this.releaseSeat(socket)
     this.broadcastPresence(socket, socket)
     this.reportAdminHub(0, false, undefined, socket)
   }

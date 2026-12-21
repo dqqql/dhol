@@ -1,4 +1,5 @@
 import { ROOM_V2_SESSION_AUDIENCE } from '@dhgc/shared/desktop'
+import type { RoomSeatId } from '@dhgc/shared/desktop'
 
 export interface RoomV2Session {
   aud: typeof ROOM_V2_SESSION_AUDIENCE
@@ -6,6 +7,8 @@ export interface RoomV2Session {
   inviteCode: string
   playerId: string
   nickname: string
+  seatProtocol?: 1
+  seat?: RoomSeatId
   exp: number
 }
 

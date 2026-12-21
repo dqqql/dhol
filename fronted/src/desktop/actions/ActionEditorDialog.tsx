@@ -804,7 +804,7 @@ export default function ActionEditorDialog({
         <div className="ae-header__actions">
           {readOnly && (
             <span className="ae-save-msg" role="status">
-              只读（仅房主或角色绑定者可保存）
+              只读（仅主持人或该角色席位玩家可保存）
             </span>
           )}
           {saveMessage && (

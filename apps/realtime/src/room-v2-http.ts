@@ -1,3 +1,4 @@
+import { parseRoomSeatId, type RoomSeatId } from '@dhgc/shared/desktop'
 import { corsFor } from './http-cors'
 import { LEGACY_ACTION_VFX_IDS, LEGACY_STATUS_VFX_IDS, normalizeRoomAutomation, normalizeRoomPermissions, parseRoomMap, resourcesFromSheet, validateActionPackJson, validateActorStatus, validateCharacterDelivery, validateRoomStatusDefs, type CharacterResources, type CharacterSheetJson, type DiceRollRecord, type RoomAutomationSettings, type RoomMap, type RoomPermissions, type RoomStatusDef, type RoomV2Model } from '@dhgc/shared/desktop'
 import { roomV2RateLimited } from './character-ingest'
@@ -19,15 +20,15 @@ function response(body: unknown, status = 200): Response { return Response.json(
 function stub(env: RoomV2Env, inviteCode: string): DurableObjectStub { return env.ROOMS_V2.getByName(inviteCode) }
 function internal(path: string, init?: RequestInit): Request { return new Request(`https://room-v2.internal${path}`, init) }
 function text(value: unknown, max: number): string { return typeof value === 'string' ? value.trim().slice(0, max) : '' }
-async function sessionResponse(request: Request, env: RoomV2Env, room: RoomV2Model, player: { id: string; nickname: string }, ownerKey?: string, warnings?: string[]): Promise<Response> {
+async function sessionResponse(request: Request, env: RoomV2Env, room: RoomV2Model, player: { id: string; nickname: string }, ownerKey?: string, warnings?: string[], seat?: RoomSeatId, seatProtocol?: 1): Promise<Response> {
   const token = await signRoomV2Session(env.SESSION_SECRET, {
-    roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname,
+    roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname, ...(seat ? { seat } : {}), ...(seatProtocol ? { seatProtocol } : {}),
   })
   const url = new URL(request.url)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   url.pathname = `/api/v2/rooms/${room.inviteCode}/ws`
   url.search = new URLSearchParams({ token }).toString()
-  return response({ session: { roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname, token, websocketUrl: url.toString() }, room, ...(ownerKey ? { ownerKey } : {}), ...(warnings?.length ? { warnings } : {}) })
+  return response({ session: { roomId: room.roomId, inviteCode: room.inviteCode, playerId: player.id, nickname: player.nickname, token, websocketUrl: url.toString(), ...(seat ? { seat } : {}) }, room, ...(ownerKey ? { ownerKey } : {}), ...(warnings?.length ? { warnings } : {}) })
 }
 
 class BackupNeedsConfirmationError extends Error {
@@ -115,7 +116,7 @@ async function create(request: Request, env: RoomV2Env): Promise<Response> {
     if (result.status === 409) continue
     if (!result.ok) return result
     const payload = await result.json() as { room: RoomV2Model; player: { id: string; nickname: string } }
-    return sessionResponse(request, env, payload.room, payload.player, ownerKey)
+    return sessionResponse(request, env, payload.room, payload.player, ownerKey, undefined, input.seatProtocol === 1 ? 'gm' : undefined, input.seatProtocol === 1 ? 1 : undefined)
   }
   return response({ code: 'INVITE_COLLISION' }, 503)
 }
@@ -127,11 +128,13 @@ async function join(request: Request, env: RoomV2Env): Promise<Response> {
   const inviteCode = text(input.invite_code ?? input.inviteCode, 6).toUpperCase()
   const nickname = text(input.nickname, 24)
   if (!/^[A-Z0-9]{6}$/.test(inviteCode) || !nickname) return response({ code: 'VALIDATION_ERROR' }, 400)
+  let seat: RoomSeatId | undefined
+  try { if (input.seat !== undefined) seat = parseRoomSeatId(input.seat) } catch { return response({ code: 'INVALID_SEAT', message: '请选择有效席位' }, 400) }
   const ownerKey = request.headers.get('X-Room-Owner-Key') ?? ''
-  const result = await stub(env, inviteCode).fetch(internal('/internal/v2/join', { method: 'POST', body: JSON.stringify({ playerId: crypto.randomUUID(), nickname, ...(/^[a-f0-9]{64}$/.test(ownerKey) ? { ownerKey } : {}) }) }))
+  const result = await stub(env, inviteCode).fetch(internal('/internal/v2/join', { method: 'POST', body: JSON.stringify({ playerId: crypto.randomUUID(), nickname, ...(input.seatProtocol === 1 || seat ? { seatProtocol: 1 } : {}), ...(seat ? { seat } : {}), ...(/^[a-f0-9]{64}$/.test(ownerKey) ? { ownerKey } : {}) }) }))
   if (!result.ok) return result
   const payload = await result.json() as { room: RoomV2Model; player: { id: string; nickname: string } }
-  return sessionResponse(request, env, payload.room, payload.player)
+  return sessionResponse(request, env, payload.room, payload.player, undefined, undefined, seat, input.seatProtocol === 1 || seat ? 1 : undefined)
 }
 
 function restoreState(value: unknown, options?: { skipInvalid?: boolean }): { name: string; fear: number; automation: RoomAutomationSettings; permissions: RoomPermissions; characterBindings: Record<string, string>; statuses: NonNullable<RoomV2Model['statuses']>; statusDefs: RoomStatusDef[]; sceneActive: boolean; spotlightTokenId: string | null; characterActions: NonNullable<RoomV2Model['characterActions']>; xCard: RoomV2Model['xCard']; dice: DiceRollRecord[]; clocks: RoomV2Model['clocks']; map: RoomMap; characters: Array<{ sheet: CharacterSheetJson; resources: CharacterResources; position: number }>; warnings: string[] } {
@@ -201,7 +204,7 @@ async function restore(request: Request, env: RoomV2Env): Promise<Response> {
   if (roomV2RateLimited(request)) return response({ code: 'RATE_LIMITED' }, 429)
   const body = await request.text()
   if (new TextEncoder().encode(body).byteLength > 8 * 1024 * 1024) return response({ code: 'INVALID_BACKUP' }, 413)
-  let input: { nickname?: unknown; backup?: unknown; skipInvalid?: unknown }; let state: ReturnType<typeof restoreState>
+  let input: { nickname?: unknown; backup?: unknown; skipInvalid?: unknown; seatProtocol?: unknown }; let state: ReturnType<typeof restoreState>
   try {
     input = JSON.parse(body) as typeof input
     state = restoreState(input.backup, { skipInvalid: input.skipInvalid === true })
@@ -219,7 +222,7 @@ async function restore(request: Request, env: RoomV2Env): Promise<Response> {
     if (result.status === 409) continue
     if (!result.ok) return result
     const payload = await result.json() as { room: RoomV2Model; player: { id: string; nickname: string } }
-    return sessionResponse(request, env, payload.room, payload.player, ownerKey, warnings)
+    return sessionResponse(request, env, payload.room, payload.player, ownerKey, warnings, input.seatProtocol === 1 ? 'gm' : undefined, input.seatProtocol === 1 ? 1 : undefined)
   }
   return response({ code: 'INVITE_COLLISION' }, 503)
 }
@@ -248,6 +251,7 @@ export async function routeRoomV2(request: Request, env: RoomV2Env): Promise<Res
       return stub(env, inviteCode).fetch(internal(`/internal/v2/ws?${url.searchParams.toString()}`, { headers: request.headers }))
     }
     if (tail === '' && request.method === 'DELETE') result = await stub(env, inviteCode).fetch(internal('/internal/v2/delete', { method: 'DELETE', headers }))
+    else if (tail === '/seats' && request.method === 'GET') result = await stub(env, inviteCode).fetch(internal('/internal/v2/seats'))
     else if (tail === '/snapshot' && request.method === 'GET') result = await stub(env, inviteCode).fetch(internal('/internal/v2/snapshot', { headers }))
     else if (tail === '/export' && request.method === 'GET') result = await stub(env, inviteCode).fetch(internal('/internal/v2/export', { headers }))
     else if (tail.startsWith('/characters/') && request.method === 'GET') result = await stub(env, inviteCode).fetch(internal(`/internal/v2${tail}?${url.searchParams.toString()}`, { headers }))

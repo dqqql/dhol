@@ -1,0 +1,14 @@
+.seat-picker { width: min(620px, calc(100% - 48px)); margin: 8vh auto; padding: 32px; border: 1px solid var(--theme-line); background: var(--theme-card); color: var(--theme-text); }
+.seat-picker__eyebrow { font-size: 11px; letter-spacing: .2em; opacity: .65; }
+.seat-picker h1 { font-size: 36px; margin: 20px 0 12px; }
+.seat-picker h2 { font-size: 18px; font-weight: 400; margin-bottom: 28px; }
+.seat-picker__code, .seat-picker__seat, .seat-picker footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.seat-picker__code { border-block: 1px solid var(--theme-line); padding: 12px 0; }
+.seat-picker__code strong { font-family: monospace; font-size: 22px; letter-spacing: .15em; margin-left: 12px; }
+.seat-picker__list { display: grid; gap: 8px; margin-block: 24px; }
+.seat-picker__seat { text-align: left; padding: 18px; background: transparent; color: inherit; border: 1px solid var(--theme-line); cursor: pointer; }
+.seat-picker__seat[aria-pressed=true] { outline: 2px solid currentColor; outline-offset: -2px; }
+.seat-picker__seat:disabled { opacity: .5; cursor: default; }
+.seat-picker__nickname { display: grid; gap: 8px; margin: 24px 0; }
+.seat-picker__nickname input { padding: 12px; border: 1px solid var(--theme-line); background: transparent; color: inherit; }
+.seat-picker footer { flex-wrap: wrap; justify-content: flex-start; }

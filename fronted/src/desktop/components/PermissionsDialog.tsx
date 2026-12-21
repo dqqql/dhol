@@ -4,7 +4,7 @@ import type { RoomPermissions, RoomPermissionsPatch } from '@dhgc/shared/desktop
 const PERMISSION_OPTIONS: Array<{ key: keyof RoomPermissions; title: string }> = [
   { key: 'playerCountdown', title: '允许玩家操控倒计时' },
   { key: 'playerFear', title: '允许玩家操控恐惧点' },
-  { key: 'playerUnboundCharacter', title: '允许玩家操控非绑定角色卡' },
+  { key: 'playerUnboundCharacter', title: '允许玩家操控其他席位的角色卡' },
   { key: 'playerStatusEditor', title: '允许玩家进入状态编辑器' },
   { key: 'playerActionEditor', title: '允许玩家进入行动编辑器' },
   { key: 'playerMapOverlay', title: '允许玩家覆盖地图' },
@@ -21,7 +21,7 @@ export default function PermissionsDialog({ permissions, ready, onChange, onClos
 
   return <dialog ref={dialog} className="automation-dialog" onCancel={onClose} aria-labelledby="permissions-title">
     <header className="automation-dialog__header">
-      <div><h2 id="permissions-title">权限设置</h2><p>控制玩家（PL）在房间内可见与可操作的功能入口。</p></div>
+      <div><h2 id="permissions-title">权限设置</h2><p>玩家入座后自动掌控所选角色；主持人可操作全部角色。以下设置控制玩家的额外权限。</p></div>
       <button type="button" className="automation-dialog__close" aria-label="关闭权限设置" onClick={onClose}>✕</button>
     </header>
     <div className="automation-dialog__body">

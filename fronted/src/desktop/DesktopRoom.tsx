@@ -1,3 +1,4 @@
+import SeatPickerView from './SeatPickerView'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MapPanel from './map/MapPanel'
 import { computeEffectiveCharacter, deduplicateLogSubject, findStatusDef, isDualRollSuccess, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resolveTopToast, validateStatusTargetCompatibility, type ActionBlock, type ActionInteractionPrompt, type ActionScript, type ActorKey, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type DiceModifierMode, type DiceRollRequest, type MapToken, type RoomAutomationPatch, type RoomEvent, type RoomNoticePayload, type RoomPermissionsPatch, type RoomStatusDef, type TrackResource } from '@dhgc/shared/desktop'
@@ -39,11 +40,11 @@ import {
 } from './combat/enemy-storage'
 import type { AttackRollAdvantage, CombatToastData, EnemyHandCard, EnemyTemplate, LightAbsorbFlight, TopToastData } from './combat/enemy-types'
 import { clearRoomBrowserState } from './room-browser-state'
-import { clearRoomOwnerKey, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomHistoryItem, saveRoomOwnerKey } from './room-history'
+import { clearRoomOwnerKey, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomHistoryItem } from './room-history'
 import './components/character-panel/character-panel.css'
 import './combat/combat.css'
 
-export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntryResult }: {
+function ConnectedRoom({ session, onLeave, onEntryResult }: {
   session: DesktopSession
   onLeave: () => void
   onSessionRefresh?: (next: DesktopSession) => void
@@ -59,7 +60,6 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
 
   const lifecycle = useRef(0)
   const dicePanelRef = useRef<HTMLElement>(null)
-  const ownerRecoveryAttempt = useRef<string | null>(null)
   const [diceTab, setDiceTab] = useState<DicePanelTab>('dual')
   const [reactionMode, setReactionMode] = useState(false)
   const [automationOpen, setAutomationOpen] = useState(false)
@@ -230,34 +230,7 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
   const currentGmId = room?.gmId ?? room?.members[0]?.id ?? null
   const isGm = Boolean(currentGmId && currentGmId === session.playerId)
   useEffect(() => { if (!isGm) setAutomationOpen(false) }, [isGm])
-  const recoveryRoomId = room?.roomId
-  const recoveryInviteCode = room?.inviteCode
-  const recoveryCreatorId = room?.members[0]?.id
-  useEffect(() => {
-    if (!recoveryRoomId || !recoveryInviteCode || !recoveryCreatorId || isGm || !ownerKey || !onSessionRefresh || (room?.gmId && room.gmId !== recoveryCreatorId)) return
-    const attempt = `${recoveryRoomId}:${session.playerId}`
-    if (ownerRecoveryAttempt.current === attempt) return
-    ownerRecoveryAttempt.current = attempt
-    let active = true
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/v2/rooms/join`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Room-Owner-Key': ownerKey },
-          body: JSON.stringify({ inviteCode: recoveryInviteCode, nickname: session.nickname }),
-        })
-        if (!response.ok) return
-        const data = await response.json() as { session: DesktopSession }
-        if (active && data.session?.playerId === recoveryCreatorId) {
-          saveRoomOwnerKey(recoveryRoomId, ownerKey, recoveryInviteCode)
-          onSessionRefresh(data.session)
-        }
-      } catch { /* keep the current session if recovery is unavailable */ }
-    })()
-    return () => { active = false }
-  }, [recoveryRoomId, recoveryInviteCode, recoveryCreatorId, room?.gmId, isGm, ownerKey, onSessionRefresh, session.playerId, session.nickname])
   const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
-  const memberNames = useMemo(() => Object.fromEntries((room?.members ?? []).map(member => [member.id, member.nickname])), [room?.members])
   useEffect(() => {
     if (!automation.enabled || !automation.reactionRollToggle) setReactionMode(false)
   }, [automation.enabled, automation.reactionRollToggle])
@@ -1262,7 +1235,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
         members={room?.members ?? []}
         currentPlayerId={session.playerId}
         gmId={currentGmId}
-        onSetGm={targetPlayerId => submit({ type: 'room.setGm', targetPlayerId })}
+        onEvictMember={playerId => {
+          const name = Object.entries(room?.characterBindings ?? {}).find(([, owner]) => owner === playerId)?.[0]
+          if (name) submit({ type: 'room.evictSeat', seat: `character:${name}` })
+        }}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
         automation={automation}
         onStatusEditor={room && room.betaFeaturesEnabled && canOpenStatusEditor ? () => setStatusEditorOpen(true) : undefined}
@@ -1361,13 +1337,10 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
             onAddIndicator={(character, name, value) => submit({ type: 'character.addIndicator', name: character.name, generation: character.generation, id: crypto.randomUUID(), indicatorName: name, value })}
             onAdjustIndicator={(character, id, delta) => submit({ type: 'character.adjustIndicator', name: character.name, generation: character.generation, id, delta })}
             onQuickRollStat={quickRollStat}
-            bindingEnabled={automation.mapEnabled && automation.enabled && (automation.mapCombatBinding || (automation.enemyEnabled && automation.damagePromptOnHit) || automation.actionEditor)}
             bindings={room.characterBindings}
             playerId={session.playerId}
             isGm={isGm}
             canOperateUnbound={canControlUnboundCharacter}
-            memberNames={memberNames}
-            onBindOwner={(character, playerId) => submit({ type: 'character.bindOwner', name: character.name, generation: character.generation, playerId })}
             actionEditorEnabled={automation.enabled && automation.actionEditor}
             statusAutomationEnabled={automation.statusAutomationEnabled}
             statusDefs={room.statusDefs}
@@ -1638,4 +1611,20 @@ export default function DesktopRoom({ session, onLeave, onSessionRefresh, onEntr
       </div>
     )}
   </main>
+}
+
+export default function DesktopRoom(props: Parameters<typeof ConnectedRoom>[0] & { onSeatPicker?: () => void }) {
+  const [active, setActive] = useState<DesktopSession | null>(() => props.session.seat ? props.session : null)
+  const [notice, setNotice] = useState('')
+  useEffect(() => { if (active?.seat) localStorage.setItem(`dhol:seat:${active.roomId}`, active.seat) }, [active])
+  const switchIdentity = (message = '') => { setNotice(message); setActive(null); props.onSeatPicker?.() }
+  if (!active) return <SeatPickerView session={props.session} notice={notice} onLeave={props.onLeave} onEnter={next => {
+    setActive(next)
+    props.onSessionRefresh?.(next)
+  }} />
+  return <ConnectedRoom {...props} session={active} onLeave={() => switchIdentity()} onEntryResult={message => {
+    if (message?.includes('SEAT_EVICTED')) switchIdentity('你已被 GM 移出该席位，请重新选择身份')
+    else if (message?.includes('SEAT_')) switchIdentity('席位已被占用或不存在，请刷新并重新选择身份')
+    else props.onEntryResult?.(message)
+  }} />
 }

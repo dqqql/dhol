@@ -22,6 +22,42 @@ function meta(inviteCode: string): StoredMeta {
   }
 }
 
+it('seat protocol admits one occupant, binds characters, evicts sockets and releases disconnects in workerd', async () => {
+  const { stub, room } = await createRoom('SEAT99')
+  const delivered = await stub.fetch(new Request('https://room/internal/v2/replace', { method: 'POST', body: JSON.stringify({ requestId: 'seat-delivery', sheet: { ...daggerheart, name: '席位角色' } }) }))
+  expect(delivered.ok).toBe(true)
+  await delivered.arrayBuffer()
+  const seats = async () => (await (await stub.fetch('https://room/internal/v2/seats')).json()) as { seats: Array<{ id: string; occupant: { playerId: string } | null }> }
+  async function connect(seat: 'gm' | `character:${string}`, playerId: string) {
+    const token = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId, nickname: playerId, seat, seatProtocol: 1 })
+    const response = await stub.fetch(new Request(`https://room/internal/v2/ws?token=${token}`, { headers: { Upgrade: 'websocket' } }))
+    const socket = response.webSocket!
+    socket.accept()
+    return socket
+  }
+  expect((await seats()).seats.map(item => item.id)).toEqual(['gm', 'character:席位角色'])
+  const gm = await connect('gm', 'seat-gm')
+  const pl = await connect('character:席位角色', 'seat-pl')
+  expect((await seats()).seats.map(item => item.occupant?.playerId)).toEqual(['seat-gm', 'seat-pl'])
+  const rejected = await connect('gm', 'seat-racer')
+  const rejection = await new Promise<CloseEvent>(resolve => rejected.addEventListener('close', resolve, { once: true }))
+  expect(rejection.code).toBe(4004)
+  expect(rejection.reason).toContain('SEAT_OCCUPIED')
+  const snapshot = nextMessage(gm, 'room.snapshot')
+  gm.send(JSON.stringify({ type: 'room.sync', protocolVersion: 2, afterSeq: 0, pendingRequestIds: [] }))
+  expect((await snapshot).room.characterBindings).toEqual({ 席位角色: 'seat-pl' })
+  const evicted = new Promise<CloseEvent>(resolve => pl.addEventListener('close', resolve, { once: true }))
+  gm.send(JSON.stringify({ type: 'room.evictSeat', protocolVersion: 2, requestId: 'seat-kick', seat: 'character:席位角色' }))
+  expect((await evicted).reason).toBe('SEAT_EVICTED')
+  expect((await seats()).seats[1].occupant).toBeNull()
+  const replacement = await connect('character:席位角色', 'seat-replacement')
+  const released = nextPresence(gm)
+  replacement.close(1000, 'leave')
+  await released
+  expect((await seats()).seats[1].occupant).toBeNull()
+  gm.close(1000, 'leave')
+})
+
 async function createRoom(inviteCode: string) {
   const stub = env.ROOMS_V2.getByName(inviteCode)
   const room = meta(inviteCode)

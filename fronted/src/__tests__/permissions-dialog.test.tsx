@@ -134,15 +134,14 @@ describe('PermissionsDialog and PL permission gating', () => {
         onAddIndicator={() => undefined}
         onAdjustIndicator={() => undefined}
         onQuickRollStat={() => undefined}
-        bindingEnabled
         bindings={{ 我方: 'pl-1' }}
         playerId="pl-1"
         isGm={false}
         canOperateUnbound={false}
-        onBindOwner={() => undefined}
         actionEditorEnabled
       />,
     )
+    expect(view.host.querySelector('.btn-character-bind')).toBeNull()
     expect(view.host.querySelectorAll('.btn-indicator-add')).toHaveLength(1)
     expect(view.host.querySelectorAll('.btn-remove-player')).toHaveLength(1)
     expect(view.host.querySelectorAll('.track-steppers')).toHaveLength(1)

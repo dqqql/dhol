@@ -1,4 +1,5 @@
 import type { DiceRollRecord, DiceRollRequest } from './dice-types'
+import { parseRoomSeatId, type RoomSeatId } from './room-seats'
 import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
@@ -38,6 +39,7 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
   | { type: 'character.adjustIndicator'; id: string; delta: 1 | -1 }
 )
 export type RoomCommand = MutationEnvelope & (
+  | { type: 'room.evictSeat'; seat: RoomSeatId }
   | { type: 'room.adjustFear'; delta: 1 | -1 }
   | { type: 'room.updateAutomation'; patch: RoomAutomationPatch }
   | { type: 'room.updatePermissions'; patch: RoomPermissionsPatch }
@@ -156,6 +158,8 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     try { command.name = characterNameKey(command.name) } catch { throw new Error('INVALID_COMMAND') }
   }
   switch (command.type) {
+    case 'room.evictSeat':
+      return { type: command.type, protocolVersion: 2, requestId: command.requestId, seat: parseRoomSeatId(command.seat) }
     case 'character.saveActions':
       if (typeof command.name === 'string' && Number.isSafeInteger(command.generation) && (command.generation as number) > 0) {
         try {

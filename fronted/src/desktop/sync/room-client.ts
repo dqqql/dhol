@@ -131,7 +131,16 @@ export class RoomClient {
       this.awaitingPong = false
       this.schedulePing(gen)
       if (event.data === 'pong') return
-      try { this.options.onMessage(JSON.parse(event.data) as RoomServerMessage) }
+      try {
+        const message = JSON.parse(event.data)
+        if (message.type === 'seat.evicted') {
+          this.clearHeartbeat(); this.clearRetry()
+          this.update('expired', 'SEAT_EVICTED')
+          socket.close(4003, 'SEAT_EVICTED')
+          return
+        }
+        this.options.onMessage(message as RoomServerMessage)
+      }
       catch { this.update('synchronizing', '服务器消息无效'); this.sync(true) }
     }
     socket.onclose = event => {
@@ -139,7 +148,7 @@ export class RoomClient {
       this.clearHeartbeat()
       this.syncInFlight = false
       this.socket = null
-      if (event.code === 1008 || /expired|retired/i.test(event.reason)) { this.update('expired', event.reason); return }
+      if (event.code === 4003 || event.code === 4004 || event.code === 1008 || /expired|retired/i.test(event.reason)) { this.update('expired', event.reason); return }
       this.update('reconnecting', event.reason || '连接中断')
       this.scheduleReconnect()
     }

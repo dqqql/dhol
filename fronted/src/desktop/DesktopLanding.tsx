@@ -99,7 +99,7 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
       const send = (ownerKey?: string) => fetch(`${apiBase()}${path}`, {
         method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...(ownerKey ? { 'X-Room-Owner-Key': ownerKey } : {}) },
-        body: JSON.stringify(body)
+        body: JSON.stringify({ ...body as object, seatProtocol: 1 })
       })
       const response = await send(savedCodeKey ?? undefined)
       let result = await response.json() as SessionResponse

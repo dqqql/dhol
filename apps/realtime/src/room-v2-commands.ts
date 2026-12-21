@@ -554,6 +554,7 @@ export class RoomV2Commands {
       const event: Extract<RoomEvent,{type:'character.resourcesChanged'}> = { type: 'character.resourcesChanged', requestId, seq, name: command.name, generation: command.generation, resources }
       return { event, write: () => { this.db.saveResources(command.name, resources); if (automation.statusAutomationEnabled && command.type === 'character.setMark' && command.resource === 'hp' && !command.marked) event.statuses = this.db.expireStatuses?.(`pc:${command.name}`,'on_hp_cleared') } }
     }
+    if (command.type === 'room.evictSeat') throw new CommandFailure('FORBIDDEN', '席位命令必须通过当前在线连接执行')
     if (command.type === 'room.setGm') {
       const online = this.options.onlineMembers?.()
       if (online && !online.has(command.targetPlayerId)) throw new CommandFailure('INVALID_COMMAND', '目标成员当前不在线')

@@ -9,7 +9,7 @@ import { saveSavedNickname } from '../desktop/room-history'
 let root: Root
 let socket: WebSocket
 const room = createRoomV2Fixture()
-const session = { roomId: room.roomId, playerId: 'player-a', nickname: '测试甲', inviteCode: 'ABC123', token: 'test' }
+const session = { seat: 'gm', roomId: room.roomId, playerId: 'player-a', nickname: '测试甲', inviteCode: 'ABC123', token: 'test' }
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
 const blade = () => document.getElementById('entry-blade')?.style.visibility
 

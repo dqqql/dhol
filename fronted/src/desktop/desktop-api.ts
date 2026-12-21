@@ -1,4 +1,5 @@
 export interface DesktopSession {
+  seat?: import('@dhgc/shared/desktop').RoomSeatId
   roomId: string
   inviteCode: string
   playerId: string

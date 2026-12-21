@@ -17,7 +17,7 @@ function restore(targetRoom: string | null): DesktopSession | null {
   try {
     const value = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as DesktopSession | null
     if (targetRoom && value?.inviteCode !== targetRoom) return null
-    return value && typeof value.roomId === 'string' && typeof value.inviteCode === 'string' && typeof value.playerId === 'string' && typeof value.token === 'string' ? normalize(value) : null
+    return value && typeof value.roomId === 'string' && typeof value.inviteCode === 'string' && typeof value.playerId === 'string' && typeof value.token === 'string' ? normalize({ ...value, seat: undefined }) : null
   } catch { return null }
 }
 
@@ -69,6 +69,7 @@ export default function DesktopApp() {
           setEntry('waiting')
         }}
         onEnter={next => {
+          if (!next.seat) setEntry(null)
           setCode(next.inviteCode)
           setSession(normalize(next))
         }}
@@ -76,6 +77,7 @@ export default function DesktopApp() {
     </div>}
     {session && <div hidden={!!entry && !covered} inert={!!entry}>
       <DesktopRoom key={`${session.roomId}:${session.playerId}`} session={session} onLeave={leave}
+        onSeatPicker={() => { setEntry(null); setCovered(false) }}
         onSessionRefresh={refresh}
         onEntryResult={connecting ? message => {
           if (message) return fail(message)

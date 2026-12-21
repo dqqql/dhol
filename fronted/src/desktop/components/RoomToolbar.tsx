@@ -11,7 +11,7 @@ export default function RoomToolbar({
   members = [],
   currentPlayerId,
   gmId,
-  onSetGm,
+  onEvictMember,
   xCardNode,
   automation = DEFAULT_ROOM_AUTOMATION,
   onStatusEditor,
@@ -28,7 +28,7 @@ export default function RoomToolbar({
   members?: RoomMember[]
   currentPlayerId?: string
   gmId?: string | null
-  onSetGm?: (targetPlayerId: string) => void
+  onEvictMember?: (playerId: string) => void
   xCardNode?: ReactNode
   automation?: RoomAutomationSettings
   onStatusEditor?: () => void
@@ -47,7 +47,6 @@ export default function RoomToolbar({
   const moreRef = useRef<HTMLDivElement>(null)
   const themeRef = useRef<ThemeControlHandle>(null)
   const isGm = Boolean(gmId && gmId === currentPlayerId)
-  const gmOnline = Boolean(gmId && members.some(member => member.id === gmId && member.online))
   useEffect(() => {
     if (!membersOpen) return
     const outside = (event: PointerEvent) => { if (!membersRef.current?.contains(event.target as Node)) setMembersOpen(false) }
@@ -101,10 +100,8 @@ export default function RoomToolbar({
             <span className="room-members-popover__dot" data-online={member.online} aria-label={member.online ? '在线' : '离线'} />
             <span className="room-members-popover__name">{member.nickname}{member.id === currentPlayerId && <small> (我)</small>}</span>
             {member.id === gmId && <span className="room-members-popover__gm">GM</span>}
-            {isGm && member.online && member.id !== currentPlayerId && onSetGm && <button type="button" className="room-members-popover__action" onClick={() => { onSetGm(member.id); setMembersOpen(false) }}>转交 GM</button>}
-            {!isGm && !gmOnline && member.id === currentPlayerId && onSetGm && <button type="button" className="room-members-popover__action room-members-popover__action--claim" onClick={() => { onSetGm(currentPlayerId); setMembersOpen(false) }}>认领 GM</button>}
+            {isGm && member.online && member.id !== currentPlayerId && onEvictMember && <button type="button" className="room-members-popover__action" onClick={() => { onEvictMember(member.id); setMembersOpen(false) }}>空出席位（踢出）</button>}
           </div>)}
-          {!isGm && !gmOnline && <p className="room-members-popover__hint">当前 GM 已离线，可认领 GM 权限</p>}
         </div>}
       </div>}
     </div>
@@ -118,7 +115,7 @@ export default function RoomToolbar({
           <button type="button" className="button button--ghost" onClick={() => setShareLink('')}>关闭分享链接</button>
         </div>}
       </div>
-      <button type="button" className="button button--ghost" onClick={onLeave}>退出房间</button>
+      <button type="button" className="button button--ghost" onClick={onLeave}>切换身份</button>
       <div className="room-more" ref={moreRef}>
         <button
           type="button"
