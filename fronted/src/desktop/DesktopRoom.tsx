@@ -1680,11 +1680,18 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   </main>
 }
 
-export default function DesktopRoom(props: Parameters<typeof ConnectedRoom>[0] & { onSeatPicker?: () => void }) {
+export default function DesktopRoom(props: Parameters<typeof ConnectedRoom>[0] & { onSeatPicker?: (notice?: string) => void }) {
   const [active, setActive] = useState<DesktopSession | null>(() => props.session.seat ? props.session : null)
   const [notice, setNotice] = useState('')
   useEffect(() => { if (active?.seat) localStorage.setItem(`dhol:seat:${active.roomId}`, active.seat) }, [active])
-  const switchIdentity = (message = '') => { setNotice(message); setActive(null); props.onSeatPicker?.() }
+  const switchIdentity = (message = '') => {
+    if (props.onSeatPicker) {
+      props.onSeatPicker(message)
+      return
+    }
+    setNotice(message)
+    setActive(null)
+  }
   if (!active) return <SeatPickerView session={props.session} notice={notice} onLeave={props.onLeave} onEnter={next => {
     setActive(next)
     props.onSessionRefresh?.(next)

@@ -48,15 +48,20 @@ describe('room link entry', () => {
     expect(html).not.toContain('Restored room:')
   })
 
-  it('restores a matching saved session and preserves normal homepage restoration', () => {
+  it('restores a matching saved session into the floating seat picker beside Landing', () => {
     for (const search of ['?room=abc123', '', '?room=invalid!']) {
-      expect(render(search, session)).toContain('Restored room: ABC123')
+      const html = render(search, session)
+      expect(html).toContain('class="landing-window"')
+      expect(html).toContain('class="seat-picker"')
+      expect(html).toContain('<strong>ABC123</strong>')
+      expect(html).not.toContain('Restored room:')
     }
   })
 
-  it('opens the requested room join form instead of restoring another room, keeping the previous session intact', () => {
+  it('opens the requested room floating seat picker instead of restoring another room, keeping the previous session intact', () => {
     const html = render('?room=DEF456', session)
     expect(html).toContain('value="DEF456"')
+    expect(html).toContain('<strong>DEF456</strong>')
     expect(html).not.toContain('Restored room:')
     expect(html).not.toContain('private-token')
   })

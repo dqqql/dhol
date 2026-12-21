@@ -2,7 +2,9 @@ import RoomEntryTransition from './components/RoomEntryTransition'
 import { useCallback, useEffect, useState } from 'react'
 import DesktopLanding from './DesktopLanding'
 import DesktopRoom from './DesktopRoom'
+import SeatPickerView, { type SeatPickerTarget } from './SeatPickerView'
 import { apiBase, resolveWebsocketUrl, type DesktopSession } from './desktop-api'
+import { getSavedNickname } from './room-history'
 import { roomCodeFromSearch } from './room-links'
 import './desktop.css'
 import './theme.css'
@@ -21,9 +23,17 @@ function restore(targetRoom: string | null): DesktopSession | null {
   } catch { return null }
 }
 
+function initialSeatPicker(targetRoom: string | null): { target: SeatPickerTarget; notice: string } | null {
+  const saved = restore(targetRoom)
+  if (saved) return { target: saved, notice: '' }
+  if (targetRoom) return { target: { inviteCode: targetRoom, nickname: getSavedNickname() }, notice: '' }
+  return null
+}
+
 export default function DesktopApp() {
   const [targetRoom, setTargetRoom] = useState(() => roomCodeFromSearch(window.location.search))
-  const [session, setSession] = useState<DesktopSession | null>(() => restore(targetRoom))
+  const [session, setSession] = useState<DesktopSession | null>(null)
+  const [seatPicker, setSeatPicker] = useState<{ target: SeatPickerTarget; notice: string } | null>(() => initialSeatPicker(targetRoom))
   const [entry, setEntry] = useState<'waiting' | 'ready' | 'failed' | null>(null)
   const [covered, setCovered] = useState(false)
   const [code, setCode] = useState<string>()
@@ -54,13 +64,65 @@ export default function DesktopApp() {
     setSession(normalized)
   }, [])
   const refresh = useCallback((next: DesktopSession) => enter(normalize(next)), [enter])
+
+  function closeSeatPicker() {
+    localStorage.removeItem(SESSION_KEY)
+    setSeatPicker(null)
+  }
+
   function leave() {
     localStorage.removeItem(SESSION_KEY)
     setSession(null)
+    setSeatPicker(null)
   }
+
+  function openSeatPickerFromRoom(notice = '') {
+    const current = session
+    localStorage.removeItem(SESSION_KEY)
+    setSession(null)
+    setEntry(null)
+    setCovered(false)
+    if (current) {
+      setTargetRoom(current.inviteCode)
+      setSeatPicker({
+        target: { roomId: current.roomId, inviteCode: current.inviteCode, nickname: current.nickname },
+        notice,
+      })
+    }
+  }
+
+  const seatPickerNode = seatPicker ? (
+    <SeatPickerView
+      key={`${seatPicker.target.inviteCode}:${seatPicker.notice}`}
+      session={seatPicker.target}
+      notice={seatPicker.notice}
+      onClose={closeSeatPicker}
+      onEnter={next => {
+        const normalized = normalize(next)
+        setError('')
+        setRetryCode(null)
+        setCode(normalized.inviteCode)
+        setCovered(false)
+        setEntry('waiting')
+        setSession(normalized)
+      }}
+    />
+  ) : undefined
+
   return <>
     {(!session || entry) && <div hidden={covered && !!session} inert={!!entry}>
-      <DesktopLanding initialInviteCode={targetRoom ?? ''} retryInviteCode={retryCode ?? undefined} connectionError={error}
+      <DesktopLanding
+        initialInviteCode={targetRoom ?? ''}
+        retryInviteCode={retryCode ?? undefined}
+        connectionError={error}
+        seatPicker={seatPickerNode}
+        onCloseSeatPicker={closeSeatPicker}
+        onOpenSeatPicker={target => {
+          setError('')
+          setRetryCode(null)
+          setTargetRoom(target.inviteCode)
+          setSeatPicker({ target, notice: '' })
+        }}
         onStart={invite => {
           setError('')
           setRetryCode(null)
@@ -69,25 +131,39 @@ export default function DesktopApp() {
           setEntry('waiting')
         }}
         onEnter={next => {
-          if (!next.seat) setEntry(null)
-          setCode(next.inviteCode)
-          setSession(normalize(next))
+          const normalized = normalize(next)
+          if (!normalized.seat) {
+            setEntry(null)
+            setCovered(false)
+            setTargetRoom(normalized.inviteCode)
+            setSeatPicker({ target: normalized, notice: '' })
+            return
+          }
+          setSeatPicker(null)
+          setCode(normalized.inviteCode)
+          setSession(normalized)
         }}
-        onFailure={fail} />
+        onFailure={fail}
+      />
     </div>}
     {session && <div hidden={!!entry && !covered} inert={!!entry}>
-      <DesktopRoom key={`${session.roomId}:${session.playerId}`} session={session} onLeave={leave}
-        onSeatPicker={() => { setEntry(null); setCovered(false) }}
+      <DesktopRoom
+        key={`${session.roomId}:${session.playerId}`}
+        session={session}
+        onLeave={leave}
+        onSeatPicker={openSeatPickerFromRoom}
         onSessionRefresh={refresh}
         onEntryResult={connecting ? message => {
           if (message) return fail(message)
           try {
+            setSeatPicker(null)
             enter(session)
             setEntry('ready')
           } catch {
             fail('无法保存房间会话，请重试。')
           }
-        } : undefined} />
+        } : undefined}
+      />
     </div>}
     {entry && <RoomEntryTransition status={entry} code={session?.inviteCode ?? code}
       onCovered={() => setCovered(true)} onFinish={() => setEntry(null)} />}

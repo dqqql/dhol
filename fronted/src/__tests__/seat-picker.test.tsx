@@ -2,13 +2,15 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import DesktopApp from '../desktop/DesktopApp'
 import SeatPickerView from '../desktop/SeatPickerView'
+import { saveSavedNickname } from '../desktop/room-history'
 import { RoomClient, type RoomSocket } from '../desktop/sync/room-client'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const session = { roomId: 'r', inviteCode: 'ABC123', playerId: 'p', nickname: '甲', token: 'token', websocketUrl: 'ws://localhost' }
 const room = { roomId: 'r', inviteCode: 'ABC123', name: '冒险者', seats: [{ id: 'gm', label: '主持人（GM）', occupant: null }, { id: 'character:阿风', label: '阿风', occupant: null }] }
-afterEach(() => { localStorage.clear(); vi.unstubAllGlobals() })
+afterEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); vi.unstubAllGlobals() })
 async function renderPicker(data: unknown = room, notice = '') {
   const fetcher = vi.fn(async () => Response.json(data))
   vi.stubGlobal('fetch', fetcher)
@@ -67,4 +69,70 @@ it('stops reconnecting when evicted so the UI can return to seat selection', () 
   expect(status).toHaveBeenLastCalledWith('expired', 'SEAT_EVICTED')
   expect(socket.close).toHaveBeenCalledWith(4003, 'SEAT_EVICTED')
   client.destroy()
+})
+
+it('opens seat picker as a floating panel beside Landing when joining and closes cleanly', async () => {
+  saveSavedNickname('甲')
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes('/seats')) return Response.json(room)
+    return Response.json({ items: [] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  try {
+    await act(async () => { root.render(<DesktopApp />) })
+    const inviteInput = container.querySelector<HTMLInputElement>('#invite-code')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(inviteInput, 'ABC123')
+      inviteInput.dispatchEvent(new Event('input', { bubbles: true }))
+      inviteInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const joinBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === '加入房间')!
+    await act(async () => {
+      joinBtn.click()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    expect(container.querySelector('.landing-window')).not.toBeNull()
+    expect(container.querySelector('.landing-seat-slot .seat-picker')).not.toBeNull()
+    expect(container.querySelector('.seat-picker')?.textContent).toContain('冒险者')
+
+    const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭选座浮窗"]')!
+    await act(async () => { closeBtn.click() })
+    expect(container.querySelector('.seat-picker')).toBeNull()
+    expect(container.querySelector('.landing-window')).not.toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
+})
+
+it('opens floating seat picker beside Landing on direct ?room= links and restores remembered seat', async () => {
+  localStorage.setItem('dhol:seat:r', 'character:阿风')
+  history.replaceState(null, '', '/?room=ABC123')
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes('/seats')) return Response.json(room)
+    return Response.json({ items: [] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  try {
+    await act(async () => {
+      root.render(<DesktopApp />)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    expect(container.querySelector('.landing-window')).not.toBeNull()
+    expect(container.querySelector('.landing-seat-slot .seat-picker')).not.toBeNull()
+    expect(container.querySelector('.seat-picker [aria-pressed="true"]')?.textContent).toContain('阿风')
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
 })

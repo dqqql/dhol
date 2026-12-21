@@ -1,7 +1,7 @@
 import LandingAnnouncements from './LandingAnnouncements'
 import SupportPopover from './components/SupportPopover'
 import ThemeControl from './components/ThemeControl'
-import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { apiBase, type DesktopSession } from './desktop-api'
 import { getSavedNickname, saveSavedNickname, getRoomHistory, removeRoomHistoryItem, saveRoomHistoryItem, getRoomOwnerKey, getRoomOwnerKeyByCode, saveRoomOwnerKey, type HistoryRoomItem } from './room-history'
 
@@ -13,7 +13,27 @@ const errors: Record<string, string> = {
   INVALID_BACKUP: '备份文件无效或不是新版房间备份。'
 }
 
-export default function DesktopLanding({ onEnter, onStart, onFailure, connectionError, initialInviteCode = '', retryInviteCode }: { onEnter: (session: DesktopSession) => void; onStart?: (code?: string) => void; onFailure?: () => void; connectionError?: string; initialInviteCode?: string; retryInviteCode?: string }) {
+export default function DesktopLanding({
+  onEnter,
+  onStart,
+  onFailure,
+  onOpenSeatPicker,
+  onCloseSeatPicker,
+  seatPicker,
+  connectionError,
+  initialInviteCode = '',
+  retryInviteCode,
+}: {
+  onEnter: (session: DesktopSession) => void
+  onStart?: (code?: string) => void
+  onFailure?: () => void
+  onOpenSeatPicker?: (target: { inviteCode: string; nickname: string }) => void
+  onCloseSeatPicker?: () => void
+  seatPicker?: ReactNode
+  connectionError?: string
+  initialInviteCode?: string
+  retryInviteCode?: string
+}) {
   const [nickname, setNickname] = useState(() => getSavedNickname())
   const [roomName, setRoomName] = useState('')
   const [inviteCode, setInviteCode] = useState(initialInviteCode)
@@ -145,6 +165,14 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
 
   function submit(event: FormEvent, action: 'create' | 'join') {
     event.preventDefault()
+    if (action === 'join' && onOpenSeatPicker) {
+      const trimmedNickname = nickname.trim()
+      const code = inviteCode.trim().toUpperCase()
+      saveSavedNickname(trimmedNickname)
+      setError('')
+      onOpenSeatPicker({ inviteCode: code, nickname: trimmedNickname })
+      return
+    }
     void request(
       `/api/v2/rooms${action === 'join' ? '/join' : ''}`,
       action === 'join'
@@ -156,6 +184,13 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
   function handleSelectHistoryRoom(room: HistoryRoomItem) {
     if (busy || !nickname.trim()) return
     setInviteCode(room.code)
+    if (onOpenSeatPicker) {
+      const trimmedNickname = nickname.trim()
+      saveSavedNickname(trimmedNickname)
+      setError('')
+      onOpenSeatPicker({ inviteCode: room.code, nickname: trimmedNickname })
+      return
+    }
     void request('/api/v2/rooms/join', { nickname: nickname.trim(), invite_code: room.code })
   }
 
@@ -199,8 +234,8 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
 
   return (
     <main className="desktop-landing">
-      <div className="landing-container">
-        <div className="landing-primary">
+      <div className={seatPicker ? 'landing-container has-seat-picker' : 'landing-container'}>
+        <div className={seatPicker ? 'landing-primary has-seat-picker' : 'landing-primary'}>
         <div className="landing-window">
           {/* 顶部标题栏 */}
           <header className="landing-window__head">
@@ -254,6 +289,13 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
                     style={{ marginLeft: '0.75rem' }}
                     onClick={() => {
                       setInviteCode(retryInviteCode)
+                      if (onOpenSeatPicker) {
+                        const trimmedNickname = nickname.trim()
+                        saveSavedNickname(trimmedNickname)
+                        setError('')
+                        onOpenSeatPicker({ inviteCode: retryInviteCode, nickname: trimmedNickname })
+                        return
+                      }
                       void request('/api/v2/rooms/join', { nickname: nickname.trim(), invite_code: retryInviteCode })
                     }}
                   >
@@ -369,9 +411,20 @@ export default function DesktopLanding({ onEnter, onStart, onFailure, connection
             </div>
           </div>
         </div>
-        <aside className="landing-announcements-slot" aria-label="港口公告">
-          <LandingAnnouncements />
-        </aside>
+        {seatPicker ? (
+          <div
+            className="landing-seat-slot"
+            onClick={event => {
+              if (event.target === event.currentTarget) onCloseSeatPicker?.()
+            }}
+          >
+            {seatPicker}
+          </div>
+        ) : (
+          <aside className="landing-announcements-slot" aria-label="港口公告">
+            <LandingAnnouncements />
+          </aside>
+        )}
         </div>
 
         {/* 历史房间区域（红框对应位置） */}
