@@ -52,8 +52,9 @@ describe('room link entry', () => {
     for (const search of ['?room=abc123', '', '?room=invalid!']) {
       const html = render(search, session)
       expect(html).toContain('class="landing-window"')
+      expect(html).toContain('class="landing-announcements-slot"')
       expect(html).toContain('class="seat-picker"')
-      expect(html).toContain('<strong>ABC123</strong>')
+      expect(html).toContain('data-invite-code="ABC123"')
       expect(html).not.toContain('Restored room:')
     }
   })
@@ -61,7 +62,7 @@ describe('room link entry', () => {
   it('opens the requested room floating seat picker instead of restoring another room, keeping the previous session intact', () => {
     const html = render('?room=DEF456', session)
     expect(html).toContain('value="DEF456"')
-    expect(html).toContain('<strong>DEF456</strong>')
+    expect(html).toContain('data-invite-code="DEF456"')
     expect(html).not.toContain('Restored room:')
     expect(html).not.toContain('private-token')
   })

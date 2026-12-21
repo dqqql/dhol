@@ -25,11 +25,12 @@ async function renderPicker(data: unknown = room, notice = '') {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
   return { node, fetcher, onEnter, unmount: () => act(() => root.unmount()) }
 }
-it('shows room code, seats and last selected identity without opening a socket', async () => {
+it('shows room name, seats and last selected identity without room code bar or opening a socket', async () => {
   localStorage.setItem('dhol:seat:r', 'character:阿风')
   const h = await renderPicker()
   expect(h.node.textContent).toContain('冒险者')
-  expect(h.node.textContent).toContain('ABC123')
+  expect(h.node.textContent).not.toContain('房间码 ABC123')
+  expect(h.node.querySelector('.seat-picker__code')).toBeNull()
   expect(h.node.querySelector('[aria-pressed=true]')?.textContent).toContain('阿风')
   expect([...h.node.querySelectorAll('button')].find(button => button.textContent === '进入')?.disabled).toBe(false)
   h.unmount()
@@ -98,7 +99,15 @@ it('opens seat picker as a floating panel beside Landing when joining and closes
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
     expect(container.querySelector('.landing-window')).not.toBeNull()
     expect(container.querySelector('.landing-seat-slot .seat-picker')).not.toBeNull()
+    expect(container.querySelector('.landing-announcements-slot')).not.toBeNull()
+    const primaryChildren = [...container.querySelector('.landing-primary')!.children]
+    expect(primaryChildren.map(child => child.className)).toEqual([
+      'landing-seat-slot',
+      'landing-window',
+      'landing-announcements-slot',
+    ])
     expect(container.querySelector('.seat-picker')?.textContent).toContain('冒险者')
+    expect(container.querySelector('.seat-picker__code')).toBeNull()
 
     const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭选座浮窗"]')!
     await act(async () => { closeBtn.click() })

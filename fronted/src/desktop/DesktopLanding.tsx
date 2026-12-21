@@ -236,6 +236,16 @@ export default function DesktopLanding({
     <main className="desktop-landing">
       <div className={seatPicker ? 'landing-container has-seat-picker' : 'landing-container'}>
         <div className={seatPicker ? 'landing-primary has-seat-picker' : 'landing-primary'}>
+        {seatPicker && (
+          <div
+            className="landing-seat-slot"
+            onClick={event => {
+              if (event.target === event.currentTarget) onCloseSeatPicker?.()
+            }}
+          >
+            {seatPicker}
+          </div>
+        )}
         <div className="landing-window">
           {/* 顶部标题栏 */}
           <header className="landing-window__head">
@@ -411,20 +421,9 @@ export default function DesktopLanding({
             </div>
           </div>
         </div>
-        {seatPicker ? (
-          <div
-            className="landing-seat-slot"
-            onClick={event => {
-              if (event.target === event.currentTarget) onCloseSeatPicker?.()
-            }}
-          >
-            {seatPicker}
-          </div>
-        ) : (
-          <aside className="landing-announcements-slot" aria-label="港口公告">
-            <LandingAnnouncements />
-          </aside>
-        )}
+        <aside className="landing-announcements-slot" aria-label="港口公告">
+          <LandingAnnouncements />
+        </aside>
         </div>
 
         {/* 历史房间区域（红框对应位置） */}

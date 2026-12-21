@@ -25,7 +25,6 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
   const [room, setRoom] = useState<RoomSeatsResponse | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   const refresh = useCallback(async () => {
     setBusy(true)
@@ -90,7 +89,13 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
   }
 
   return (
-    <section className="seat-picker" role="dialog" aria-modal="false" aria-labelledby="seat-picker-title">
+    <section
+      className="seat-picker"
+      data-invite-code={session.inviteCode}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="seat-picker-title"
+    >
       <header className="seat-picker__head">
         <div className="seat-picker__heading">
           <span className="seat-picker__eyebrow">选择身份</span>
@@ -111,21 +116,6 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
       </header>
 
       <div className="seat-picker__body">
-        <div className="seat-picker__code">
-          <span>房间码 <strong>{session.inviteCode}</strong></span>
-          <button
-            type="button"
-            className="seat-picker__copy"
-            onClick={() => {
-              void navigator.clipboard?.writeText(session.inviteCode)
-                .then(() => setCopied(true))
-                .catch(() => setError('复制失败，请手动复制房间码'))
-            }}
-          >
-            {copied ? '已复制' : '复制房间码'}
-          </button>
-        </div>
-
         {notice && <p className="seat-picker__alert" role="alert">{notice}</p>}
         {error && <p className="seat-picker__alert" role="alert">{error}</p>}
 

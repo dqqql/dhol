@@ -1,23 +1,38 @@
 .landing-container.has-seat-picker {
-  max-width: 1328px;
+  max-width: 1636px;
 }
 
 .landing-primary.has-seat-picker {
-  grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
-  align-items: start;
+  grid-template-columns: 360px minmax(0, 1fr) 360px;
+  align-items: stretch;
 }
 
+.landing-container.has-seat-picker > .landing-history {
+  width: calc(100% - 776px);
+  max-width: 860px;
+  margin-inline: auto;
+}
+
+/* Match .landing-announcements-slot so the left seat picker aligns top and bottom with the right announcements panel. */
 .landing-seat-slot {
   position: relative;
   z-index: 20;
   min-width: 0;
+  min-height: 0;
+}
+
+.landing-seat-slot > .seat-picker {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  max-height: none;
 }
 
 .seat-picker {
   width: 100%;
-  max-height: min(680px, calc(100dvh - 64px));
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   border: 2px solid var(--theme-line, var(--border));
   background: var(--theme-card, var(--surface));
   color: var(--theme-text, var(--ink));
@@ -41,7 +56,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 18px;
+  min-height: 46px;
+  padding: 10px 16px;
   background: var(--theme-panel, var(--surface-subtle));
   border-bottom: 2px solid var(--theme-line, var(--border));
   flex: 0 0 auto;
@@ -63,7 +79,7 @@
 
 .seat-picker__head h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 800;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -72,8 +88,8 @@
 
 .seat-picker__close {
   flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -83,7 +99,7 @@
 }
 
 .seat-picker__body {
-  padding: 16px 18px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -91,34 +107,10 @@
   flex: 1 1 auto;
 }
 
-.seat-picker__code {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--theme-line, var(--border));
-  background: var(--surface-warm, var(--theme-panel));
-  flex: 0 0 auto;
-}
-
-.seat-picker__code strong {
-  font-family: var(--font-mono, monospace);
-  font-size: 18px;
-  letter-spacing: 0.14em;
-  margin-left: 8px;
-}
-
-.seat-picker__copy {
-  padding: 5px 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .seat-picker__alert,
 .seat-picker__status-note {
   margin: 0;
-  padding: 10px 12px;
+  padding: 9px 11px;
   font-size: 13px;
   line-height: 1.45;
   border: 1px solid var(--theme-line, var(--border));
@@ -142,8 +134,8 @@
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
-  min-height: 88px;
-  max-height: 290px;
+  flex: 1 1 auto;
+  min-height: 0;
   padding-right: 2px;
 }
 
@@ -153,15 +145,16 @@
   justify-content: space-between;
   gap: 12px;
   text-align: left;
-  padding: 13px 14px;
+  padding: 12px 13px;
   background: var(--theme-card, var(--surface));
   color: inherit;
   border: 1px solid var(--theme-line, var(--border));
   cursor: pointer;
+  flex: 0 0 auto;
 }
 
 .seat-picker__seat strong {
-  font-size: 15px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -204,7 +197,7 @@
 
 .seat-picker__nickname input {
   width: 100%;
-  padding: 9px 12px;
+  padding: 8px 11px;
   border: 1px solid var(--theme-line, var(--border));
   background: var(--theme-card, var(--surface));
   color: inherit;
@@ -215,7 +208,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 18px;
+  padding: 12px 16px;
   border-top: 1px solid var(--theme-line, var(--border));
   background: var(--theme-panel, var(--surface-subtle));
   flex: 0 0 auto;
@@ -233,13 +226,18 @@
   color: var(--on-color, #ffffff);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1280px) {
   .landing-container.has-seat-picker {
-    max-width: 860px;
+    max-width: 1248px;
   }
 
   .landing-primary.has-seat-picker {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+
+  .landing-container.has-seat-picker > .landing-history {
+    width: calc(100% - 388px);
+    margin-inline: 0;
   }
 
   .landing-seat-slot {
@@ -252,9 +250,26 @@
     background: rgba(10, 10, 10, 0.42);
   }
 
-  .landing-seat-slot .seat-picker {
-    width: min(460px, calc(100vw - 32px));
+  .landing-seat-slot > .seat-picker {
+    position: static;
+    inset: auto;
+    height: auto;
+    width: min(440px, calc(100vw - 32px));
     max-height: calc(100dvh - 32px);
+  }
+}
+
+@media (max-width: 1100px) {
+  .landing-container.has-seat-picker {
+    max-width: 860px;
+  }
+
+  .landing-primary.has-seat-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .landing-container.has-seat-picker > .landing-history {
+    width: 100%;
   }
 }
 
