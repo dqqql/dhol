@@ -24,6 +24,7 @@
 - 先创建 dhol-release-assets 私有 R2 桶，部署实时 Worker；请求 /api/v2/releases/resolve，确认基线归档和旧客户端仍能正常使用，再部署新的 Pages 引导器。
 - 首次初始化沿用原门禁模式和所有白名单。发布指向表独立于房间数据表。
 - R2 中的归档不依赖 Pages 历史部署保留期限；不要删除当前正式版、内测版或仍在使用的旧客户端资源。
+- Worker 保留 global_fetch_strictly_public：经 Pages 服务绑定调用时，归档下载也必须走 Pages 的公共静态资源路由，不能绕到同区原站。
 - Pages 自动构建必须保留 CF_PAGES_COMMIT_SHA、CF_PAGES_URL，并执行 fronted 的完整 build 脚本；不要只运行 vite build。
 - 本地 vite 开发仍直接加载当前工作代码；云端构建才会根据房间选版。
 - 如需回滚此次基础设施改造，须同时回退 Pages 引导器和设置 RELEASE_ROUTING_ENABLED=false。仅关闭 Worker 开关而保留新引导器会导致页面无法加载。房间数据和白名单无需回退。

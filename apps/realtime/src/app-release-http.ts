@@ -16,7 +16,7 @@ async function archive(env: RoomV2Env, release: AppRelease) {
       if (await bucket.head(prefix + path)) return
       const result = await fetch(release.origin + path, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
       const type = result.headers.get('Content-Type') ?? 'application/octet-stream'
-      if (!result.ok || type.includes('text/html')) throw new Error(`Release asset unavailable: ${path}`)
+      if (!result.ok || type.includes('text/html')) throw new Error(`Release asset unavailable: ${path} (${result.status}, ${type})`)
       const bytes = await result.arrayBuffer()
       if (bytes.byteLength > 10 * 1024 * 1024) throw new Error('Release asset too large')
       await bucket.put(prefix + path, bytes, { httpMetadata: { contentType: type } })
