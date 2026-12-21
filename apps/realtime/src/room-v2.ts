@@ -13,6 +13,8 @@ export interface RoomV2Env {
   SESSION_SECRET: string
   ALLOWED_ORIGIN?: string
   CHARACTER_INGEST_ORIGINS?: string
+  RELEASE_ASSETS?: R2Bucket
+  RELEASE_ROUTING_ENABLED?: string
 }
 
 function json(body: unknown, status = 200): Response { return Response.json(body, { status }) }

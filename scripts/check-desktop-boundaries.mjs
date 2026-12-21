@@ -5,6 +5,7 @@ import ts from 'typescript'
 
 const root = process.cwd()
 const entries = [
+  path.join(root, 'fronted/src/release-loader.ts'),
   path.join(root, 'fronted/src/main.tsx'),
   path.join(root, 'fronted/src/desktop/DesktopApp.tsx'),
   path.join(root, 'apps/realtime/src/room-v2.ts'),
@@ -56,6 +57,8 @@ function dependencies(file, syntaxFailures) {
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteral(node.moduleReference.expression)) specs.push(node.moduleReference.expression.text)
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       if (node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0])) specs.push(node.arguments[0].text)
+      // One server-validated immutable app entry intentionally sits outside the local graph.
+      else if (normalized(file) === 'fronted/src/release-loader.ts' && node.arguments.length === 1 && node.arguments[0].getText(source) === 'prefix + initial.release.entry') { /* release asset gateway */ }
       else syntaxFailures.push(`非字面量动态依赖：${normalized(file)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`)
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {

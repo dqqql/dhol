@@ -159,7 +159,7 @@ export function mergeRoomPermissions(previous: RoomPermissions, patch: RoomPermi
 }
 export type BetaGateMode = 'whitelist' | 'all'
 export interface BetaGateRoomEntry { inviteCode: string; note?: string; createdAt: string }
-export interface BetaGateConfig { mode: BetaGateMode; rooms: BetaGateRoomEntry[] }
+export interface BetaGateConfig { mode: BetaGateMode; rooms: BetaGateRoomEntry[]; releases?: import('./app-release').ReleaseChannels }
 
 export interface RoomV2Model {
   statuses?: ActorStatus[]

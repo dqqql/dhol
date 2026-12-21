@@ -2,6 +2,7 @@ import { corsFor } from './http-cors'
 import { utf8Bytes } from '@dhgc/shared/desktop'
 import { secretMatches, signSessionClaims, verifySessionClaims } from './room-v2-session'
 import type { RoomV2Env } from './room-v2'
+import { syncAppRelease } from './app-release-http'
 
 const json = (value: unknown, status = 200) => Response.json(value, { status })
 const ADMIN_SESSION_SECONDS = 12 * 3600
@@ -63,7 +64,10 @@ export async function routeAdminHub(request: Request, env: RoomV2Env): Promise<R
     if (body && utf8Bytes(body) > 4000) return cors(json({ code: 'VALIDATION_ERROR' }, 413))
     return cors(await hub.fetch(new Request(`https://admin.internal/internal/admin-hub/feedback/${feedbackMatch[1]}${feedbackMatch[2] ?? ''}`, { method: request.method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body })))
   }
-  if (admin && path === '/api/v2/admin/beta-gate' && request.method === 'GET') return cors(await hub.fetch('https://admin.internal/internal/admin-hub/beta-gate'))
+  if (admin && path === '/api/v2/admin/beta-gate' && request.method === 'GET') {
+    try { await syncAppRelease(env) } catch { /* existing release metadata remains usable */ }
+    return cors(await hub.fetch('https://admin.internal/internal/admin-hub/beta-gate'))
+  }
   if (admin && (path === '/api/v2/admin/beta-gate/mode' || path === '/api/v2/admin/beta-gate/rooms') && request.method === 'POST') {
     const body = await request.text()
     if (utf8Bytes(body) > 2000) return cors(json({ code: 'VALIDATION_ERROR' }, 413))

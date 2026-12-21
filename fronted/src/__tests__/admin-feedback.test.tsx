@@ -23,6 +23,33 @@ describe('feedback and admin screens', () => {
   })
   afterEach(() => { act(() => root.unmount()); container.remove(); sessionStorage.clear(); vi.unstubAllGlobals() })
 
+  it('promotes the displayed beta as a whole, hides the button when equal, and keeps whitelist controls', async () => {
+    sessionStorage.setItem('adminToken', 'token')
+    let promoted = false
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/beta-gate/mode')) { promoted = true; return Response.json({ ok: true }) }
+      if (url.endsWith('/beta-gate')) return Response.json({ mode: promoted ? 'all' : 'whitelist', rooms: [{ inviteCode: 'BETA01', createdAt: '2026-01-01' }],
+        releases: { stable: { id: promoted ? 'beta-new' : 'stable-old' }, beta: { id: 'beta-new' }, hasPending: !promoted } })
+      if (url.endsWith('/rooms')) return Response.json({ rooms: [] })
+      if (url.endsWith('/feedback')) return Response.json({ items: [] })
+      void init
+      return Response.json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await act(async () => root.render(<AdminDashboard />))
+    await act(async () => (Array.from(container.querySelectorAll('.admin-tabs button')).find(b => b.textContent === '内测门禁') as HTMLButtonElement).click())
+    expect(container.textContent).toContain('有待发布更新')
+    await act(async () => (Array.from(container.querySelectorAll('button')).find(b => b.textContent === '全量开放') as HTMLButtonElement).click())
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/beta-gate/mode'), expect.objectContaining({ body: JSON.stringify({ mode: 'all', releaseId: 'beta-new' }) }))
+    expect(container.textContent).toContain('正式版与内测版一致')
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === '全量开放')).toBe(false)
+    expect(container.querySelector('[aria-label="内测房间码"]')).toBeTruthy()
+    expect(container.textContent).toContain('BETA01')
+    expect(container.textContent).toContain('关闭内测资格')
+    confirm.mockRestore()
+  })
+
   it('shows public feedback and administrator replies, with a submit form', async () => {
     const fetchMock = vi.fn(async () => Response.json({ items: [{ id: 'one', category: 'bug', title: '地图问题', content: '按钮未响应', authorName: '小明', status: 'pending', createdAt: '2026-01-01T00:00:00Z', replies: [{ id: 'reply', authorLabel: '管理员', content: '已经修复', createdAt: '2026-01-02T00:00:00Z' }] }] }))
     vi.stubGlobal('fetch', fetchMock)

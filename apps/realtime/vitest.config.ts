@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   test: {
-    exclude: [...configDefaults.exclude, 'src/__tests__/room-v2-workerd.test.ts'],
+    exclude: [...configDefaults.exclude, 'src/__tests__/room-v2-workerd.test.ts', 'src/__tests__/app-releases.workerd.test.ts'],
   },
   resolve: {
     alias: {

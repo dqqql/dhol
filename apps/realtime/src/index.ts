@@ -1,6 +1,7 @@
 import { routeCharacterIngest } from './character-ingest'
 import { routeRoomV2 } from './room-v2-http'
 import { routeAdminHub } from './admin-hub-http'
+import { routeAppRelease } from './app-release-http'
 import type { RoomV2Env } from './room-v2'
 
 export { RoomV2DurableObject } from './room-v2'
@@ -17,7 +18,9 @@ function legacyRoomsRetired(): Response {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
+    const release = await routeAppRelease(request, env, context)
+    if (release) return release
     const admin = await routeAdminHub(request, env)
     if (admin) return admin
     const ingestion = await routeCharacterIngest(request, env)

@@ -1,5 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { RoomV2Env } from './room-v2'
+import { validAppRelease } from '@dhgc/shared/desktop'
+import { AppReleaseStore } from './app-release-store'
 
 export type FeedbackCategory = 'bug' | 'feature' | 'ux'
 export type FeedbackStatus = 'pending' | 'in_progress' | 'done' | 'rejected'
@@ -13,6 +15,7 @@ const json = (value: unknown, status = 200) => Response.json(value, { status })
 const validText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= max && value.length <= max
 
 export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
+  private releases?: AppReleaseStore
   constructor(ctx: DurableObjectState, env: RoomV2Env) {
     super(ctx, env)
     ctx.storage.sql.exec(`
@@ -50,6 +53,15 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
     return row?.mode === 'all' ? 'all' : 'whitelist'
   }
 
+  private releaseStore(): AppReleaseStore | undefined {
+    if (!this.env.RELEASE_ASSETS || this.env.RELEASE_ROUTING_ENABLED !== 'true') return undefined
+    if (!this.releases) {
+      this.releases = new AppReleaseStore(this.ctx.storage.sql)
+      this.releases.initialize(this.betaMode())
+    }
+    return this.releases
+  }
+
   private betaRooms() {
     return this.ctx.storage.sql.exec<{ invite_code: string; note: string; created_at: string }>(
       'SELECT invite_code, note, created_at FROM beta_gate_rooms ORDER BY created_at DESC, invite_code ASC',
@@ -59,6 +71,23 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const path = url.pathname
+    const store = this.releaseStore()
+    if (store && path === '/internal/admin-hub/releases/register' && request.method === 'POST') {
+      const release: unknown = await request.json()
+      if (!validAppRelease(release) || release.artifactId || !release.featuresEnabled) return json({ code: 'INVALID_RELEASE' }, 400)
+      store.register(release)
+      return json(store.channels())
+    }
+    if (store && path === '/internal/admin-hub/releases/resolve' && request.method === 'GET') {
+      const channels = store.channels()
+      const code = url.searchParams.get('room')?.trim().toUpperCase() ?? ''
+      const beta = url.searchParams.get('admin') === '1' || /^[A-Z0-9]{6}$/.test(code) && this.betaRooms().some(room => room.inviteCode === code)
+      return json({ release: beta ? channels.beta : channels.stable, channel: beta && channels.hasPending ? 'beta' : 'stable', hasPending: channels.hasPending })
+    }
+    if (store && path.startsWith('/internal/admin-hub/releases/asset/') && request.method === 'GET') {
+      const release = store.get(path.slice('/internal/admin-hub/releases/asset/'.length))
+      return release ? json(release) : json({ code: 'NOT_FOUND' }, 404)
+    }
     if (path === '/internal/admin-hub/report' && request.method === 'POST') {
       const report = await request.json() as RoomReport
       if (!/^[A-Z0-9]{6}$/.test(report.inviteCode) || !report.roomId || !report.name) return json({ code: 'INVALID_REPORT' }, 400)
@@ -137,9 +166,15 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
       }
     }
     if (path === '/internal/admin-hub/beta-gate' && request.method === 'GET') {
-      return json({ mode: this.betaMode(), rooms: this.betaRooms() })
+      return json({ mode: store ? store.channels().hasPending ? 'whitelist' : 'all' : this.betaMode(), rooms: this.betaRooms(), ...(store ? { releases: store.channels() } : {}) })
     }
     if (path === '/internal/admin-hub/beta-gate/check' && request.method === 'GET') {
+      if (store) {
+        const channels = store.channels()
+        const code = url.searchParams.get('code')?.trim().toUpperCase()
+        const beta = this.betaRooms().some(room => room.inviteCode === code)
+        return json({ enabled: (beta ? channels.beta : channels.stable).featuresEnabled })
+      }
       const mode = this.betaMode()
       if (mode === 'all') return json({ enabled: true, mode })
       const rawCode = (url.searchParams.get('code') ?? '').trim().toUpperCase()
@@ -150,6 +185,11 @@ export class AdminHubDurableObject extends DurableObject<RoomV2Env> {
     if (path === '/internal/admin-hub/beta-gate/mode' && request.method === 'POST') {
       let input: Record<string, unknown>
       try { input = await request.json() as Record<string, unknown> } catch { return json({ code: 'VALIDATION_ERROR' }, 400) }
+      if (store) {
+        if (input.mode !== 'all' || typeof input.releaseId !== 'string') return json({ code: 'RELEASE_ID_REQUIRED' }, 400)
+        if (!store.promote(input.releaseId)) return json({ code: 'RELEASE_CHANGED', message: '内测版已更新，请刷新后确认要发布的版本' }, 409)
+        return json({ mode: 'all', releases: store.channels() })
+      }
       if (input.mode !== 'whitelist' && input.mode !== 'all') return json({ code: 'VALIDATION_ERROR' }, 400)
       const now = new Date().toISOString()
       this.ctx.storage.sql.exec('INSERT INTO beta_gate_settings (id, mode, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at', input.mode, now)

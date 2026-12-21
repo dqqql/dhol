@@ -1,4 +1,5 @@
 export * from './dice-types'
+export * from './app-release'
 export * from './dice'
 export * from './room-v2-model'
 export * from './character-panel'

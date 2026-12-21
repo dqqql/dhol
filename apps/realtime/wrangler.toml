@@ -27,8 +27,13 @@ tag = "v4-admin-hub"
 new_sqlite_classes = ["AdminHubDurableObject"]
 
 [vars]
+RELEASE_ROUTING_ENABLED = "true"
 ALLOWED_ORIGIN = "https://screenol.pages.dev"
 CHARACTER_INGEST_ORIGINS = "https://dhsheet.top,https://daggerheart.cn"
+
+[[r2_buckets]]
+binding = "RELEASE_ASSETS"
+bucket_name = "dhol-release-assets"
 
 # Bind this after creating the D1 database:
 # [[d1_databases]]
