@@ -42,6 +42,21 @@ describe('ActionEditorDialog', () => {
     localStorage.clear()
   })
 
+  it.each([true, false])('shows weapon feature options only in beta rooms (%s) and persists mixed damage', async beta => {
+    const room = { ...createRoomV2Fixture(), betaFeaturesEnabled: beta }
+    const action: ActionScript = { schemaVersion: 1, id: 'weapon-options', name: '混合伤害', scope: 'character', equipped: false,
+      trigger: { kind: 'on_manual_cast' }, body: [{ kind: 'deal_damage', id: 'damage', formula: '2d8+1d10', damageType: 'physical' }] }
+    const onSave = vi.fn()
+    await act(async () => root.render(<ActionEditorDialog character={room.characters[0]} initialActions={[action]} room={room} ready onSave={onSave} onClose={() => {}} />))
+    const checks = Array.from(container.querySelectorAll<HTMLLabelElement>('.ae-check')).filter(label => ['锯齿', '残暴'].includes(label.textContent?.trim() ?? ''))
+    expect(checks).toHaveLength(beta ? 2 : 0)
+    if (beta) {
+      for (const check of checks) await act(async () => check.querySelector('input')!.click())
+      await act(async () => (container.querySelector('[aria-label="保存并关闭行动编辑器"]') as HTMLButtonElement).click())
+      expect(onSave.mock.calls[0][0][0].body[0]).toMatchObject({ formula: '2d8+1d10', serrated: true, brutal: true })
+    }
+  })
+
   it('offers conditional damage, range movement, optional choice and a dynamic number toggle', async () => {
     const room=createRoomV2Fixture()
     const action:ActionScript={schemaVersion:1,id:'new-fields',name:'新字段',scope:'character',equipped:false,trigger:{kind:'on_manual_cast'},body:[
@@ -180,7 +195,7 @@ describe('ActionEditorDialog', () => {
       setter.call(weaponSelect, 'primary')
       weaponSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    const formulaInput = Array.from(container.querySelectorAll('input')).find(i => i.placeholder === '如 1d8+2') as HTMLInputElement
+    const formulaInput = Array.from(container.querySelectorAll('input')).find(i => i.getAttribute('aria-label') === '伤害公式') as HTMLInputElement
     expect(formulaInput.value).toBe(character.primaryWeaponDamage)
 
     // Move from Drafts to Equipped via inline card button

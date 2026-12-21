@@ -64,7 +64,7 @@ export type ActionBlock =
   | { kind: 'select_targets'; id: string; mode: 'self' | 'single' | 'multi' | 'area_around_self' | 'area_around_target'; faction: 'enemy' | 'ally' | 'any'; range: ActionRange; aoeRadius?: ActionRange; maxCount?: DynamicInt }
   | { kind: 'roll_action_check'; id: string; trait: 'primary_weapon' | 'secondary_weapon' | 'spellcast' | CharacterAttribute; modifier?: DynamicInt; advantage: 'auto' | 'normal' | 'advantage' | 'disadvantage'; difficulty?: number | 'target_defense' }
   | { kind: 'request_reaction_roll'; id: string; trait: CharacterAttribute; difficulty: number | 'last_roll_total' }
-  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; dropLowest?: boolean; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
+  | { kind: 'deal_damage'; id: string; formula: string; useWeapon?: 'primary' | 'secondary' | null; scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null; damageType: 'physical' | 'magic'; bypassArmor?: boolean; halfDamage?: boolean; dropLowest?: boolean; serrated?: boolean; brutal?: boolean; mode?: 'normal_threshold' | 'direct_hp_marks'; conditionalBonuses?: DamageConditionalBonus[] }
   | { kind: 'modify_resource'; id: string; target: 'self' | 'targets'; resource: 'hp' | 'stress' | 'armor' | 'hope' | 'fear' | 'indicator'; indicatorName?: string; mode: 'heal' | 'mark' | 'add' | 'subtract'; amount: DynamicInt }
   | { kind: 'apply_status'; id: string; target: 'self' | 'targets'; statusId: string; label: string; polarity: StatusPolarity; stacks?: DynamicInt; visibility?: 'public' | 'gm_only'; expiresOn: StatusExpiry; effects?: StatusEffect[] }
   | { kind: 'remove_status'; id: string; target: 'self' | 'targets'; statusId?: string; clearPolarity?: StatusPolarity; stacks?: number }
@@ -91,7 +91,18 @@ export function effectiveDamageScaleStat(block: { scaleByProficiency?: boolean; 
   return block.scaleByProficiency ? 'proficiency' : null
 }
 const dynamicIntValid = (value: unknown, min: number, max: number): boolean => int(value, min, max) || record(value) && value.kind === 'stat' && enums(value.stat, dynamicStats) && (value.offset === undefined || int(value.offset, -20, 20)) && (value.min === undefined || int(value.min, -99, 99)) && (value.max === undefined || int(value.max, -99, 99)) && (value.min === undefined || value.max === undefined || (value.min as number) <= (value.max as number))
-export const diceFormulaValid = (formula: unknown): formula is string => str(formula, 80) && /^(?:\d{1,2}d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\s*[+-]\s*\d{1,3})?$/.test(formula) && (!formula.includes('d') || Number(formula.split('d')[0]) <= 20)
+export function diceFormulaValid(formula: unknown): formula is string {
+  if (!str(formula, 80)) return false
+  const compact = formula.replace(/\s+/g, '').toLowerCase()
+  if (!/^(?:\d{1,2}d(?:4|6|8|10|12|20|100)|\d{1,4})(?:\+\d{1,2}d(?:4|6|8|10|12|20|100)|[+-]\d{1,3})*$/.test(compact)) return false
+  const counts = new Map<string, number>()
+  for (const match of compact.matchAll(/(\d+)d(\d+)/g)) {
+    const count = (counts.get(match[2]) ?? 0) + Number(match[1])
+    if (count > 20) return false
+    counts.set(match[2], count)
+  }
+  return true
+}
 const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as const
 const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
@@ -137,7 +148,7 @@ export function validateStatusTriggerBlock(input: unknown): StatusTriggerBlock {
         (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat, dynamicStats)) &&
         (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') &&
         (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') &&
-        (b.dropLowest === undefined || typeof b.dropLowest === 'boolean') &&
+        (b.dropLowest === undefined || typeof b.dropLowest === 'boolean') && (b.serrated === undefined || typeof b.serrated === 'boolean') && (b.brutal === undefined || typeof b.brutal === 'boolean') &&
         (b.mode === undefined || enums(b.mode, ['normal_threshold', 'direct_hp_marks'])) &&
         (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id, 128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat, dynamicStats)) && (bonus.label === undefined || str(bonus.label, 32))))
       break
@@ -180,7 +191,7 @@ export function validateActionScript(input: unknown): ActionScript {
         case 'select_targets': valid = enums(b.mode,['self','single','multi','area_around_self','area_around_target']) && enums(b.faction,['enemy','ally','any']) && enums(b.range,ranges) && (b.aoeRadius === undefined || enums(b.aoeRadius,aoeRanges)) && (b.maxCount === undefined || dynamicIntValid(b.maxCount,1,12)); break
         case 'roll_action_check': valid = enums(b.trait,['primary_weapon','secondary_weapon','spellcast',...traits]) && enums(b.advantage,['auto','normal','advantage','disadvantage']) && (b.modifier === undefined || dynamicIntValid(b.modifier,-99,99)) && (b.difficulty === undefined || b.difficulty === 'target_defense' || int(b.difficulty,0,99)); break
         case 'request_reaction_roll': valid = enums(b.trait,traits) && (b.difficulty === 'last_roll_total' || int(b.difficulty,0,99)); break
-        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.dropLowest === undefined || typeof b.dropLowest === 'boolean') && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
+        case 'deal_damage': valid = diceFormulaValid(b.formula) && enums(b.damageType,['physical','magic']) && (b.useWeapon === undefined || b.useWeapon === null || enums(b.useWeapon,['primary','secondary'])) && (b.scaleByProficiency === undefined || typeof b.scaleByProficiency === 'boolean') && (b.scaleByStat === undefined || b.scaleByStat === null || enums(b.scaleByStat,dynamicStats)) && (b.bypassArmor === undefined || typeof b.bypassArmor === 'boolean') && (b.halfDamage === undefined || typeof b.halfDamage === 'boolean') && (b.dropLowest === undefined || typeof b.dropLowest === 'boolean') && (b.serrated === undefined || typeof b.serrated === 'boolean') && (b.brutal === undefined || typeof b.brutal === 'boolean') && (b.mode === undefined || enums(b.mode,['normal_threshold','direct_hp_marks'])) && (b.conditionalBonuses === undefined || Array.isArray(b.conditionalBonuses) && b.conditionalBonuses.length <= 4 && b.conditionalBonuses.every(bonus => record(bonus) && str(bonus.id,128) && identifier.test(bonus.id) && diceFormulaValid(bonus.formula) && (bonus.condition === undefined || conditionValid(bonus.condition)) && (bonus.scaleByProficiency === undefined || typeof bonus.scaleByProficiency === 'boolean') && (bonus.scaleByStat === undefined || bonus.scaleByStat === null || enums(bonus.scaleByStat,dynamicStats)) && (bonus.label === undefined || str(bonus.label,32)))); break
         case 'modify_resource': valid = enums(b.target,['self','targets']) && enums(b.resource,['hp','stress','armor','hope','fear','indicator']) && enums(b.mode,['heal','mark','add','subtract']) && dynamicIntValid(b.amount,1,99) && (b.resource !== 'indicator' || str(b.indicatorName,32)); break
         case 'apply_status': valid = enums(b.target,['self','targets']) && str(b.statusId,64) && str(b.label,64) && enums(b.polarity,polarity) && enums(b.expiresOn,expiry) && (b.stacks === undefined || dynamicIntValid(b.stacks,1,99)) && (b.visibility === undefined || enums(b.visibility,['public','gm_only'])) && effectsValid(b.effects); break
         case 'remove_status': valid = enums(b.target,['self','targets']) && (b.statusId !== undefined || b.clearPolarity !== undefined) && (b.statusId === undefined || str(b.statusId,64)) && (b.clearPolarity === undefined || enums(b.clearPolarity,polarity)) && (b.stacks === undefined || int(b.stacks,1,99)); break
@@ -271,6 +282,8 @@ export function renderActionSummaryZh(script: ActionScript): string[] {
           b.bypassArmor ? '无视护甲' : '',
           b.halfDamage ? '减半' : '',
           b.dropLowest ? '额外掷1弃最小' : '',
+          b.serrated ? '锯齿' : '',
+          b.brutal ? '残暴' : '',
           b.mode === 'direct_hp_marks' ? '直接标记生命' : '',
         ].filter(Boolean)
         const modLabel = mods.length ? `（${mods.join('、')}）` : ''

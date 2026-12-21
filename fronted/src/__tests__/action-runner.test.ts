@@ -5,11 +5,103 @@ import { actionCostBadge } from '../desktop/actions/action-editor-helpers'
 import { ActionInterruptedError, formatActionConciseSummary, formatActionNoticeSteps, formatActionRoomSummary, resolveDynamicInt, resolveEnemyUndoPatches, runActionScript } from '../desktop/actions/action-runner'
 import { runCommittedTriggers, runStatusTriggers } from '../desktop/status/status-triggers'
 import { applyRoomEvent } from '../desktop/state/room-store'
+import type { ActionBlock, DicePoolEntry } from '@dhgc/shared/desktop'
 
 const character: CharacterSummary = {name:'Hero',ruleSetId:'daggerheart',generation:1,position:0,resources:{hope:3,hopeMax:6,hp:[false,false,false],stress:[false,false],armor:[false]},level:'1',profession:'Blade',evasion:'10',armorValue:'0',minorThreshold:'5',majorThreshold:'10',attributes:{agility:'2',strength:'1',finesse:'1',instinct:'0',presence:'0',knowledge:'0'},primaryWeaponName:'Sword',primaryWeaponTrait:'agility',primaryWeaponRange:'melee',primaryWeaponDamage:'1d8',secondaryWeaponName:null,secondaryWeaponTrait:null,secondaryWeaponRange:null,secondaryWeaponDamage:null,proficiency:1,spellcastTrait:'knowledge'}
 const room = (): RoomV2Model => ({protocolVersion:2,roomId:'room',name:'Room',inviteCode:'CODE',expiresAt:'',seq:1,members:[],characters:[structuredClone(character)],fear:{value:0,max:12},clocks:[],dice:[],xCard:{active:false,updatedAt:null},characterBindings:{Hero:'player'}})
 const target = {name:'Hero',defense:10,thresholdMajor:5,thresholdSevere:10}
 describe('action runner', () => {
+  const damageScript = (patch: Partial<Extract<ActionBlock, { kind: 'deal_damage' }>>) => ({
+    ...PLAYER_ACTION_PRESETS[5], body: [{ kind: 'deal_damage' as const, id: 'weapon', formula: '1d8', damageType: 'physical' as const, ...patch }],
+  })
+  const damageOptions = () => ({ mode: 'dry_run' as const, actor: { kind: 'character' as const, name: 'Hero' }, room: room(), mockTarget: { name: '木桩', defense: 10, thresholdMajor: 5, thresholdSevere: 10 } })
+  it('combines mixed damage dice into a single damage step and keeps unscaled bonus dice separate from proficiency', async () => {
+    const roll = vi.fn((sides: number) => sides)
+    const mixed = await runActionScript({ ...damageOptions(), script: damageScript({ formula: '2d8+1d10+2' }), roll })
+    expect(mixed.trace).toHaveLength(1)
+    expect(mixed.trace[0].total).toBe(28)
+    const state = room(); state.characters[0].proficiency = 3
+    const bonus = await runActionScript({ ...damageOptions(), room: state, script: damageScript({ scaleByStat: 'proficiency', conditionalBonuses: [{ id: 'dread', formula: '1d10' }] }), roll })
+    expect(bonus.trace).toHaveLength(1)
+    expect(bonus.trace[0].total).toBe(34)
+  })
+  it('applies serrated before dropping a die and does not treat its replacement 8 as a natural maximum', async () => {
+    const rolls = [1, 3, 6]
+    const roll = vi.fn(() => rolls.shift()!)
+    const res = await runActionScript({ ...damageOptions(), script: damageScript({ formula: '2d8', serrated: true, brutal: true, dropLowest: true }), roll })
+    expect(res.trace[0].total).toBe(14)
+    expect(res.trace[0].detail).toContain('1→8')
+    expect(roll).toHaveBeenCalledTimes(3)
+  })
+  it('chains brutal extra dice of the correct sizes and applies serrated to extra dice', async () => {
+    const rolls = [8, 10, 8, 1, 3]
+    const roll = vi.fn<(sides: number) => number>(() => rolls.shift()!)
+    const res = await runActionScript({ ...damageOptions(), script: damageScript({ formula: '1d8+1d10+2', brutal: true, serrated: true }), roll })
+    expect(res.trace[0].total).toBe(39)
+    expect(roll.mock.calls.map(call => call[0])).toEqual([8, 10, 8, 10, 8])
+    expect(res.trace[0].detail).toContain('残暴追加')
+  })
+  it('leaves flat damage unchanged by weapon features and disables beta effects in ordinary rooms', async () => {
+    const flat = await runActionScript({ ...damageOptions(), script: damageScript({ formula: '6', brutal: true, serrated: true }), roll: () => 1 })
+    expect(flat.trace[0].total).toBe(6)
+    const state = room(); state.betaFeaturesEnabled = false
+    const normal = await runActionScript({ ...damageOptions(), room: state, script: damageScript({ serrated: true }), roll: () => 1 })
+    expect(normal.trace[0].total).toBe(1)
+  })
+  it('bounds brutal chains instead of hanging on an endless sequence of maximum rolls', async () => {
+    await expect(runActionScript({ ...damageOptions(), script: damageScript({ brutal: true }), roll: () => 8 })).rejects.toThrow('超过 100 枚')
+  })
+  it('shares the brutal extra-dice budget between base damage and bonus damage', async () => {
+    let baseRolls = 0
+    const roll = vi.fn((sides: number) => sides === 8 ? (++baseRolls <= 60 ? 8 : 2) : sides)
+    await expect(runActionScript({ ...damageOptions(), script: damageScript({ brutal: true,
+      conditionalBonuses: [{ id: 'dread', formula: '1d10' }],
+    }), roll })).rejects.toThrow('超过 100 枚')
+    expect(roll).toHaveBeenCalledTimes(102)
+  })
+  it('applies weapon effects to always-on bonus dice, then sends only one damage prompt for the combined amount', async () => {
+    const rolls = [2, 10, 1]
+    const submit = vi.fn<(command: { type: string }) => string>(() => 'request')
+    const res = await runActionScript({ ...damageOptions(), mode: 'live', targets: [target],
+      script: damageScript({ serrated: true, brutal: true, conditionalBonuses: [{ id: 'dread', formula: '1d10' }] }),
+      sync: { submit }, roll: () => rolls.shift()!,
+    })
+    expect(res.trace[0].total).toBe(20)
+    expect(submit.mock.calls.map(call => call[0]).filter((command: { type: string }) => command.type === 'combat.sendDamagePrompt')).toHaveLength(1)
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ type: 'combat.sendDamagePrompt', prompt: expect.objectContaining({ damageTotal: 20 }) }))
+  })
+  it('adds the maximum of all original dice on critical hits without exploding the virtual maximum', async () => {
+    const script = damageScript({ formula: '2d8+1d10', brutal: true })
+    const roll = vi.fn((sides: number) => sides === 12 ? 12 : sides / 2)
+    const res = await runActionScript({ ...damageOptions(), script: { ...script, body: [
+      { kind: 'roll_action_check', id: 'crit', trait: 'strength', advantage: 'normal', difficulty: 10 }, ...script.body,
+    ] }, roll })
+    expect(res.trace[1].total).toBe(39)
+    expect(roll).toHaveBeenCalledTimes(5)
+  })
+  it('uses server dice for brutal extra rolls without applying modifiers again or falling back locally on failure', async () => {
+    const requests: Array<{ type: string; payload?: { dice: DicePoolEntry[]; modifier: number }; requestId: string }> = []
+    const faces = [[8, 10], [2, 1]]
+    const local = vi.fn(() => 1)
+    const submit = vi.fn(command => { const requestId = `r${requests.length}`; requests.push({ ...command, requestId }); return requestId })
+    const waitForEvent = vi.fn(async () => {
+      const request = requests.at(-1)!
+      const values = faces.shift()!
+      let index = 0
+      const terms = request.payload!.dice.map(({ count, sides }) => {
+        const rolls = Array.from({ length: count }, () => values[index++])
+        return { count, sides, rolls, notation: `${count}d${sides}`, subtotal: rolls.reduce((a, b) => a + b, 0) }
+      })
+      return { type: 'dice.rolled', requestId: request.requestId, roll: { results: [{ terms }] } } as RoomEvent
+    })
+    const res = await runActionScript({ ...damageOptions(), mode: 'live', targets: [target], script: damageScript({ formula: '1d8+1d10+3', brutal: true, serrated: true }), sync: { submit, waitForEvent: waitForEvent as never }, roll: local })
+    expect(res.trace[0].total).toBe(31)
+    expect(requests.filter(req => req.type === 'dice.roll').map(req => req.payload?.modifier)).toEqual([3, 0])
+    expect(local).not.toHaveBeenCalled()
+    const failed = vi.fn().mockResolvedValueOnce({ type: 'dice.rolled', roll: { results: [{ terms: [{ sides: 8, count: 1, rolls: [8], notation: '1d8', subtotal: 8 }] }] } }).mockRejectedValue(new Error('timeout'))
+    await expect(runActionScript({ ...damageOptions(), mode: 'live', targets: [target], script: damageScript({ brutal: true }), sync: { submit, waitForEvent: failed as never }, roll: local })).rejects.toThrow('timeout')
+    expect(local).not.toHaveBeenCalled()
+  })
   it('broadcasts a branch VFX only in live enabled rooms and keeps dry runs local', async () => {
     const state = room()
     state.automation = normalizeRoomAutomation({ mapVfxEnabled: true })

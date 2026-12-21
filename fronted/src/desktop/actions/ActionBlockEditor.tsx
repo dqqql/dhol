@@ -658,7 +658,7 @@ function BlockFields({
             </label>
             <label className="ae-field">
               <span>伤害公式</span>
-              <input value={block.formula} maxLength={80} placeholder="如 1d8+2" onChange={e => onChange({ ...block, formula: e.target.value })} />
+              <input aria-label="伤害公式" value={block.formula} maxLength={80} placeholder="如 2d8+1d10+2（合并为一次伤害）" onChange={e => onChange({ ...block, formula: e.target.value })} />
             </label>
             <label className="ae-field">
               <span>伤害类型</span>
@@ -700,13 +700,21 @@ function BlockFields({
               <input type="checkbox" checked={Boolean(block.halfDamage)} onChange={e => onChange({ ...block, halfDamage: e.target.checked })} />
               <span>半伤</span>
             </label>
-            <label className="ae-check" title="多掷 1 枚伤害骰并去掉最小的一枚，例如 2d8 改为掷 3d8 去最小">
+            <label className="ae-check" title="多掷 1 枚伤害骰并去掉最小的一枚，例如 2d8 改为掷 3d8 去最小；混合骰按每种骰型分别应用">
               <input type="checkbox" checked={Boolean(block.dropLowest)} onChange={e => onChange({ ...block, dropLowest: e.target.checked || undefined })} />
               <span>额外掷1弃最小</span>
             </label>
+            {betaEnabled && <><label className="ae-check" title="伤害骰自然掷出 1 时，该骰按 8 点伤害计算">
+              <input type="checkbox" checked={Boolean(block.serrated)} onChange={e => onChange({ ...block, serrated: e.target.checked || undefined })} />
+              <span>锯齿</span>
+            </label>
+            <label className="ae-check" title="伤害骰自然掷出最大值时，额外掷一枚同面数伤害骰；追加骰仍可触发">
+              <input type="checkbox" checked={Boolean(block.brutal)} onChange={e => onChange({ ...block, brutal: e.target.checked || undefined })} />
+              <span>残暴</span>
+            </label></>}
           </div>
           {(block.conditionalBonuses?.length ?? 0) > 0 && <div className="ae-bonus-list">
-            <strong>条件增伤（按每个目标单独判定）</strong>
+            <strong>条件增伤（合并为同一次伤害，按每个目标单独判定）</strong>
             {block.conditionalBonuses!.map((bonus,index)=>{
               const condition=bonus.condition
               const mode=condition?.kind==='hp_check' ? condition.op==='not_full'?'not_full':'full' : condition?.kind==='has_status' ? condition.target==='self'?'self':condition.negated?'not_has_status':'has_status' : 'always'

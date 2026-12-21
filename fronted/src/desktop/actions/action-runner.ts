@@ -35,6 +35,8 @@ import {
   type DynamicInt,
   type DynamicStatRef,
   type DiceRollResult,
+  type DicePoolEntry,
+  type DiceTermRoll,
   type CharacterSummary,
   type ActorRef,
   type ActorStatus,
@@ -827,7 +829,9 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
         case 'deal_damage': {
           const effectiveActor = getEffectiveActor()
           const actorMods = getActorMods()
-          const rollDamage = async (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }, dropLowest = false, rollLabel?: string) => {
+          let brutalExtraCount = 0
+          const weaponEffects = room.betaFeaturesEnabled === false ? {} : block
+          const rollDamage = async (formula: ParsedDamageFormula, scale: { scaleByProficiency?: boolean; scaleByStat?: DynamicStatRef | null }, dropLowest = false, rollLabel?: string, effects: { serrated?: boolean; brutal?: boolean } = {}) => {
             if (formula.kind === 'error') throw new Error('INVALID_DICE_FORMULA')
             if (formula.kind === 'flat') return { total: formula.value, detail: '', dropNote: '', breakdown: `固定 ${formula.value}` }
             const stat = formula.dice.some(({ count }) => count > 0) ? effectiveDamageScaleStat(scale) : null
@@ -835,96 +839,66 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             const scaledDice = formula.dice
               .map(({ count, sides }) => ({ sides, count: multiplier ? Math.min(20, count * multiplier.value) : count }))
               .filter(entry => entry.count > 0)
-            const critBonus = lastRoll.critical ? scaledDice.reduce((sum, entry) => sum + entry.sides, 0) : 0
+            const critBonus = lastRoll.critical ? scaledDice.reduce((sum, entry) => sum + entry.count * entry.sides, 0) : 0
             const modSuffix = formula.modifier !== 0 ? ` ${formula.modifier > 0 ? '+' : '−'} ${Math.abs(formula.modifier)}` : ''
             const critSuffix = critBonus > 0 ? ` + 暴击${critBonus}` : ''
-
-            if (options.mode === 'live' && options.sync?.waitForEvent && scaledDice.length > 0) {
-              const requestDice = dropLowest
-                ? scaledDice.map(entry => ({ sides: entry.sides, count: entry.count + 1 }))
-                : scaledDice
-              const reqId = submit({
-                type: 'dice.roll',
-                silentLog: true,
-                payload: {
-                  mode: 'standard',
-                  label: (rollLabel ?? `${script.name} · 伤害`).slice(0, 48),
-                  modifier_mode: 'normal',
-                  repeat: 1,
-                  modifier: formula.modifier,
-                  dice: requestDice,
-                },
-              })
-              if (reqId) {
-                try {
-                  const rolledEvent = await options.sync.waitForEvent(
-                    (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === reqId,
-                    { requestId: reqId, timeoutMs: 10_000 },
-                  )
-                  const first = rolledEvent.roll.results[0]
-                  if (first) {
-                    let total = formula.modifier + critBonus
-                    const dropNotes: string[] = []
-                    const termTexts: string[] = []
-                    for (const term of first.terms) {
-                      if (dropLowest && term.rolls.length > 1) {
-                        const minVal = Math.min(...term.rolls)
-                        const minIdx = term.rolls.indexOf(minVal)
-                        for (let i = 0; i < term.rolls.length; i++) {
-                          if (i !== minIdx) total += term.rolls[i]
-                        }
-                        const note = `掷 ${term.count}d${term.sides}[${term.rolls.join(',')}] 弃最小 ${minVal}`
-                        dropNotes.push(note)
-                        termTexts.push(note)
-                      } else {
-                        total += term.subtotal
-                        termTexts.push(`${term.notation}[${term.rolls.join(',')}]`)
-                      }
-                    }
-                    return {
-                      total,
-                      detail: multiplier?.detail ?? '',
-                      dropNote: dropNotes.join('，'),
-                      breakdown: `${termTexts.join(' + ')}${modSuffix}${critSuffix} = ${total}`,
-                    }
-                  }
-                } catch { /* fall back to local dice on timeout */ }
+            const label = rollLabel ?? `${script.name} · 伤害`
+            const draw = async (dice: DicePoolEntry[], extra = false): Promise<DiceTermRoll[]> => {
+              if (!dice.length) return []
+              if (options.mode === 'live' && options.sync?.waitForEvent) {
+                const reqId = submit({ type: 'dice.roll', silentLog: true, payload: {
+                  mode: 'standard', label: (extra ? `${label} · 残暴追加` : label).slice(0, 48),
+                  modifier_mode: 'normal', repeat: 1, modifier: extra ? 0 : formula.modifier, dice,
+                } })
+                if (!reqId) throw new Error('伤害掷骰提交失败')
+                // Once a live roll is submitted, never replace it with a second local roll on timeout.
+                const event = await options.sync.waitForEvent(
+                  (event): event is Extract<RoomEvent, { type: 'dice.rolled' }> => event.type === 'dice.rolled' && event.requestId === reqId,
+                  { requestId: reqId, timeoutMs: 10_000 },
+                )
+                const result = event.roll.results[0]
+                if (!result) throw new Error('伤害掷骰结果缺失')
+                return result.terms
               }
+              return dice.map(({ count, sides }) => {
+                const rolls = Array.from({ length: count }, () => roll(sides))
+                return { count, sides, rolls, notation: `${count}d${sides}`, subtotal: rolls.reduce((sum, value) => sum + value, 0) }
+              })
             }
-
+            let terms = await draw(dropLowest ? scaledDice.map(entry => ({ ...entry, count: entry.count + 1 })) : scaledDice)
             let total = formula.modifier + critBonus
+            let extra = false
             const dropNotes: string[] = []
             const termTexts: string[] = []
-            for (const { count: scaledCount, sides } of scaledDice) {
-              if (dropLowest && scaledCount > 0) {
-                const rolled: number[] = []
-                for (let i = 0; i < scaledCount + 1; i++) rolled.push(roll(sides))
-                const minVal = Math.min(...rolled)
-                const minIdx = rolled.indexOf(minVal)
-                for (let i = 0; i < rolled.length; i++) {
-                  if (i !== minIdx) total += rolled[i]
+            while (terms.length) {
+              const nextDice: DicePoolEntry[] = []
+              for (const term of terms) {
+                const values = term.rolls.map(face => effects.serrated && face === 1 ? 8 : face)
+                const dropped = !extra && dropLowest && values.length > 1 ? values.indexOf(Math.min(...values)) : -1
+                const kept = term.rolls.filter((_, index) => index !== dropped)
+                total += values.reduce((sum, value, index) => sum + (index === dropped ? 0 : value), 0)
+                let text = `${extra ? '残暴追加 ' : ''}${term.notation}[${term.rolls.join(',')}]`
+                if (effects.serrated && term.rolls.includes(1)) text += ` 锯齿[${values.join(',')}]（1→8）`
+                if (dropped >= 0) {
+                  text = `掷 ${text} 弃最小 ${values[dropped]}`
+                  dropNotes.push(text)
                 }
-                const note = `掷 ${scaledCount + 1}d${sides}[${rolled.join(',')}] 弃最小 ${minVal}`
-                dropNotes.push(note)
-                termTexts.push(note)
-              } else {
-                const rolled: number[] = []
-                for (let i = 0; i < scaledCount; i++) {
-                  const face = roll(sides)
-                  rolled.push(face)
-                  total += face
-                }
-                termTexts.push(`${scaledCount}d${sides}[${rolled.join(',')}]`)
+                termTexts.push(text)
+                const count = effects.brutal ? kept.filter(face => face === term.sides).length : 0
+                if (count) nextDice.push({ sides: term.sides, count })
               }
+              if (!nextDice.length) break
+              brutalExtraCount += nextDice.reduce((sum, entry) => sum + entry.count, 0)
+              if (brutalExtraCount > 100) throw new Error('残暴追加掷骰超过 100 枚，请检查伤害配置后重试')
+              terms = await draw(nextDice, true)
+              extra = true
             }
-            const breakdown = termTexts.length
-              ? `${termTexts.join(' + ')}${modSuffix}${critSuffix} = ${total}`
-              : `${total}`
-            return { total, detail: multiplier?.detail ?? '', dropNote: dropNotes.join('，'), breakdown }
+            return { total, detail: multiplier?.detail ?? '', dropNote: dropNotes.join('，'),
+              breakdown: `${termTexts.join(' + ') || '0'}${modSuffix}${critSuffix} = ${total}` }
           }
           const weaponDamage = block.useWeapon === 'primary' ? actor?.primaryWeaponDamage : block.useWeapon === 'secondary' ? actor?.secondaryWeaponDamage : null
           const weapon = weaponDamage ? parseWeaponFormula(weaponDamage) : null
-          const base = await rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block, Boolean(block.dropLowest))
+          const base = await rollDamage(weapon && weapon.kind !== 'error' ? weapon : parseDamageFormula(block.formula, 0), block, Boolean(block.dropLowest), undefined, weaponEffects)
           const statusDamageBonus = triggerDepth === 0 ? actorMods.numeric.damageBonus.total : 0
           const baseTotal = Math.max(0, base.total + statusDamageBonus)
           const bonusRolls = new Map<string, { total: number; detail: string; breakdown: string }>()
@@ -941,7 +915,7 @@ export async function runActionScript(options: ActionRunOptions): Promise<Action
             for (const bonus of block.conditionalBonuses ?? []) {
               if (bonus.condition && !condition(bonus.condition,target)) continue
               if (!bonusRolls.has(bonus.id)) {
-                bonusRolls.set(bonus.id, await rollDamage(parseDamageFormula(bonus.formula, 0), bonus, false, `${script.name} · ${bonus.label ?? '附加伤害'}`))
+                bonusRolls.set(bonus.id, await rollDamage(parseDamageFormula(bonus.formula, 0), bonus, false, `${script.name} · ${bonus.label ?? '附加伤害'}`, weaponEffects))
               }
               const extra = bonusRolls.get(bonus.id)!
               total += extra.total

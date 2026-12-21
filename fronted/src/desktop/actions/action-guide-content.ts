@@ -334,8 +334,8 @@ export const GUIDE_AI_PROMPT = `你是 Daggerheart（匕首之心）桌面跑团
 
 【伤害与资源】
 4. deal_damage（造成伤害）:
-   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, dropLowest?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
-   （说明：conditionalBonuses 最多 4 条，按每个命中目标分别判定；按熟练度缩放请填写 scaleByStat: "proficiency"）
+   { kind: "deal_damage", id, formula: "<骰子公式>", useWeapon?: "primary" | "secondary" | null, scaleByStat?: "agility"|"strength"|"finesse"|"instinct"|"presence"|"knowledge"|"proficiency"|"spellcast"|null, damageType: "physical" | "magic", bypassArmor?: boolean, halfDamage?: boolean, dropLowest?: boolean, serrated?: boolean, brutal?: boolean, mode?: "normal_threshold" | "direct_hp_marks", conditionalBonuses?: [{ id, condition?: ActionCondition, formula: "<骰子公式>", scaleByStat?: DynamicStatRef|null, label?: "<1~32字>" }] }
+   （说明：公式支持 2d8+1d10+2，合并为一次伤害。serrated 为锯齿（自然1按8计），brutal 为残暴（自然最大值追加同面数骰，可连锁）；作用于本积木的基础与条件增伤骰。conditionalBonuses 最多4条，合并结算；不填 condition 即总是增伤。不随基础骰数缩放的额外1d10可放在该处；按熟练度缩放填写 scaleByStat: "proficiency"）
 5. modify_resource（增减/恢复资源）:
    { kind: "modify_resource", id, target: "self" | "targets", resource: "hp" | "stress" | "armor" | "hope" | "fear" | "indicator", indicatorName?: "仅indicator必填 1~32字", mode: "heal" | "mark" | "add" | "subtract", amount: DynamicInt(1..99) }
    （说明：resource 为 "indicator" 且 mode 为 "add" 或 "heal" 时，若角色卡尚无同名指示物会自动新建）

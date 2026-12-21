@@ -1,9 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { BUILTIN_STATUS_PRESETS, effectiveDamageScaleStat, MAX_ACTION_PACK_BYTES, MAX_ACTIONS_PER_CHARACTER, PLAYER_ACTION_PRESETS, renderActionSummaryZh, renderDynamicIntZh, validateActionPackJson, validateActionScript, type ActionScript } from '../action-dsl'
 import { parseMutationCommand } from '../room-v2-protocol'
+import { diceFormulaValid, validateStatusTriggerBlock } from '../action-dsl'
 import { summaryFromSheet, resourcesFromSheet, type CharacterSheetJson } from '../character-panel'
 
 describe('player action contract', () => {
+  it('accepts mixed damage dice and validates both weapon features in actions and status triggers', () => {
+    for (const formula of ['2d10', '2d8+1d10+2', '1D8 + 2d10 - 3', '1d8+1d8', '0d8+1d10', '8']) expect(diceFormulaValid(formula), formula).toBe(true)
+    for (const formula of ['1d8-1d10', '1d7', '20d8+1d8', '21d10', '1d8++1d10', '1d8+9999', '1d8junk']) expect(diceFormulaValid(formula), formula).toBe(false)
+    const damage = { kind: 'deal_damage', id: 'mixed', formula: '2d8+1d10', damageType: 'physical', serrated: true, brutal: true }
+    const script = validateActionScript({ ...PLAYER_ACTION_PRESETS[0], body: [damage] })
+    expect(renderActionSummaryZh(script)[0]).toContain('锯齿')
+    expect(renderActionSummaryZh(script)[0]).toContain('残暴')
+    expect(validateStatusTriggerBlock(damage)).toMatchObject(damage)
+    for (const bad of [{ serrated: 'yes' }, { brutal: 1 }]) {
+      expect(() => validateActionScript({ ...script, body: [{ ...damage, ...bad }] })).toThrow()
+      expect(() => validateStatusTriggerBlock({ ...damage, ...bad })).toThrow()
+    }
+  })
   it('validates action VFX blocks (including 3 line effects) and renders their Chinese summary', () => {
     const base = PLAYER_ACTION_PRESETS[0]
     const block = { kind: 'play_vfx', id: 'fx', fxId: 'fireball', anchor: 'selected_target', color: '#ff4400', scale: 1.5, speed: 2 }
