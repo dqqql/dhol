@@ -1,4 +1,5 @@
 import { routeCharacterIngest } from './character-ingest'
+import { routeEnemyIngest } from './enemy-ingest'
 import { routeRoomV2 } from './room-v2-http'
 import { routeAdminHub } from './admin-hub-http'
 import { routeAppRelease } from './app-release-http'
@@ -25,6 +26,8 @@ export default {
     if (admin) return admin
     const ingestion = await routeCharacterIngest(request, env)
     if (ingestion) return ingestion
+    const enemyIngestion = await routeEnemyIngest(request, env)
+    if (enemyIngestion) return enemyIngestion
     const v2 = await routeRoomV2(request, env)
     if (v2) return v2
     const pathname = new URL(request.url).pathname

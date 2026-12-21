@@ -1,4 +1,4 @@
-import { findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
+import { findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_ENEMIES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type NormalizedEnemyDelivery, type RoomEnemyTemplate, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { buildRoomActionLog } from './room-v2-log'
@@ -11,7 +11,7 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'setSceneActive' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'enemies' | 'enemy' | 'findEnemyBySourceOrName' | 'saveEnemy' | 'deleteEnemy' | 'setSceneActive' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'mapHasVfx' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'> & Partial<Pick<RoomV2Storage, 'deleteTokenLineVfxForToken'>>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') && command.type !== 'map.setSpotlight' }
@@ -163,6 +163,45 @@ export class RoomV2Commands {
         return { event, write: () => this.db.saveCharacter(name, seq, position, sheet, summary, resources), action: previous ? 'updated' as const : 'created' as const }
       })
     })
+  }
+
+  async deliverEnemy(actor: string, requestId: string, draft: NormalizedEnemyDelivery): Promise<CommitResult & { enemy: RoomEnemyTemplate; updated: boolean }> {
+    let resolvedEnemy: RoomEnemyTemplate | null = null
+    const result = await this.enqueue(async () => {
+      const hash = await this.hash({ type: 'enemy.deliver', enemy: draft })
+      return this.commit(actor, requestId, hash, seq => {
+        const existing = this.db.findEnemyBySourceOrName?.(draft.sourceId, draft.name) ?? null
+        if (!existing && (this.db.enemies?.().length ?? 0) >= MAX_ROOM_ENEMIES) {
+          throw new CommandFailure('INVALID_COMMAND', `房间敌人库已达上限（最多 ${MAX_ROOM_ENEMIES} 条）`)
+        }
+        const enemy: RoomEnemyTemplate = {
+          ...draft,
+          id: existing?.id ?? crypto.randomUUID(),
+          createdAt: existing?.createdAt ?? Date.now(),
+        }
+        resolvedEnemy = enemy
+        const event: RoomEvent = { type: 'enemy.upserted', requestId, seq, enemy }
+        return {
+          event,
+          write: () => this.db.saveEnemy?.(enemy),
+          action: existing ? 'updated' as const : 'created' as const,
+        }
+      })
+    })
+    if (!resolvedEnemy) {
+      const receipt = this.db.receipt(actor, requestId)
+      const stored = receipt ? JSON.parse(receipt.result_json) as CommitResult : null
+      if (stored?.event?.type === 'enemy.upserted') {
+        resolvedEnemy = stored.event.enemy
+      } else {
+        resolvedEnemy = this.db.findEnemyBySourceOrName?.(draft.sourceId, draft.name) ?? { ...draft, id: requestId, createdAt: Date.now() }
+      }
+    }
+    return {
+      ...result,
+      enemy: resolvedEnemy,
+      updated: result.action === 'updated',
+    }
   }
 
   private commit(actor: string, requestId: string, hash: string, build: (seq: number, metaRow: MetaRow) => { event: RoomEvent | null; write: () => void; action?: 'created' | 'updated' }, timing?: CommitTimingHooks): CommitResult {
@@ -448,6 +487,19 @@ export class RoomV2Commands {
       const next = previous.filter(item => item.id !== command.id)
       return { event: { type: 'statusDef.changed', requestId, seq, statusDefs: next }, write: () => this.db.deleteStatusDef?.(command.id) }
     }
+    if (command.type === 'enemy.upsert') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可编辑房间敌人库')
+      const existing = this.db.enemy?.(command.enemy.id)
+      if (!existing && (this.db.enemies?.().length ?? 0) >= MAX_ROOM_ENEMIES) {
+        throw new CommandFailure('INVALID_COMMAND', `房间敌人库已达上限（最多 ${MAX_ROOM_ENEMIES} 条）`)
+      }
+      return { event: { type: 'enemy.upserted', requestId, seq, enemy: command.enemy }, write: () => this.db.saveEnemy?.(command.enemy) }
+    }
+    if (command.type === 'enemy.delete') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可删除房间敌人')
+      if (!this.db.enemy?.(command.id)) return { event: null, write: () => undefined }
+      return { event: { type: 'enemy.deleted', requestId, seq, id: command.id }, write: () => this.db.deleteEnemy?.(command.id) }
+    }
     if (command.type === 'room.setScene') {
       if (this.options.betaFeaturesEnabled && !this.options.betaFeaturesEnabled()) throw new CommandFailure('FORBIDDEN', '当前房间未开启内测资格，无法切换地图场景')
       if (actor !== gmId) throw new CommandFailure('INVALID_COMMAND', '仅 GM 可切换场景状态')
@@ -563,7 +615,7 @@ export class RoomV2Commands {
       if (command.targetPlayerId === gmId) return { event: null, write: () => undefined }
       if (!this.db.updateMeta) throw new CommandFailure('PERSISTENCE_FAILED', 'GM 设置无法保存')
       const nextMeta = { ...roomMeta, gmId: command.targetPlayerId, gmNickname: online?.get(command.targetPlayerId) ?? (command.targetPlayerId === actor ? nickname : roomMeta.gmNickname) }
-      return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId, statuses: this.db.statuses?.() ?? [] }, write: () => {
+      return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId, statuses: this.db.statuses?.() ?? [], enemies: this.db.enemies?.() ?? [] }, write: () => {
         this.db.updateMeta!(nextMeta)
         context.roomMeta = nextMeta
         context.gmId = command.targetPlayerId

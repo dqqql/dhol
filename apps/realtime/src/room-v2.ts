@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import { CommandFailure, RoomV2Commands } from './room-v2-commands'
 import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -19,10 +19,24 @@ export interface RoomV2Env {
 
 function json(body: unknown, status = 200): Response { return Response.json(body, { status }) }
 
+function isGmOnlyEvent(event: RoomEvent): boolean {
+  return event.type === 'enemy.upserted' || event.type === 'enemy.deleted'
+}
+
 function eventForPlayers(event: RoomEvent): RoomEvent {
   if (event.type === 'room.batched') {
-    const events = event.events.map(eventForPlayers)
-    return events.some((item, index) => item !== event.events[index]) ? { ...event, events } : event
+    const filtered = event.events.filter(inner => !isGmOnlyEvent(inner)).map(eventForPlayers)
+    return filtered.length !== event.events.length || filtered.some((item, index) => item !== event.events[index])
+      ? { ...event, events: filtered }
+      : event
+  }
+  if (event.type === 'room.gmChanged' && event.enemies !== undefined) {
+    const rest = { ...event }
+    delete rest.enemies
+    if ('statuses' in rest && rest.statuses?.some(status => status.visibility === 'gm_only')) {
+      return { ...rest, statuses: rest.statuses.filter(status => status.visibility !== 'gm_only') }
+    }
+    return rest
   }
   if ('statuses' in event &&
     event.statuses?.some(status => status.visibility === 'gm_only')) {
@@ -172,7 +186,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       if (!this.db.restore(input.meta, input.state)) return json({ code: 'INVITE_COLLISION' }, 409)
       this.reportAdminHub()
       const betaFeaturesEnabled = await this.resolveBetaEnabled(input.meta.inviteCode, true)
-      return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player: input.meta.players[0] })
+      return json({ room: { ...this.snapshot(input.meta.players[0]?.id ?? '', [])!.room, betaFeaturesEnabled }, player: input.meta.players[0] })
     }
     if (url.pathname === '/internal/v2/join' && request.method === 'POST') {
       const input = await request.json() as { playerId: string; nickname: string; ownerKey?: string }
@@ -188,7 +202,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       }
       this.reportAdminHub(isOwner ? 0 : 1)
       const betaFeaturesEnabled = await this.resolveBetaEnabled(meta.inviteCode, true)
-      return json({ room: { ...this.snapshot('', [])!.room, betaFeaturesEnabled }, player })
+      return json({ room: { ...this.snapshot(isOwner ? player.id : '', [])!.room, betaFeaturesEnabled }, player })
     }
     if (url.pathname === '/internal/v2/admin-delete' && request.method === 'DELETE') {
       if (!this.env.ADMIN_SECRET || !await secretMatches(request.headers.get('X-Admin-Secret') ?? '', this.env.ADMIN_SECRET)) return json({ code: 'UNAUTHORIZED' }, 401)
@@ -207,6 +221,27 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         if (error instanceof CommandFailure && error.code === 'ROOM_EXPIRED') return json({ code: 'ROOM_EXPIRED' }, 410)
         if (error instanceof CommandFailure && error.code === 'REQUEST_ID_REUSED') return json({ code: 'INVALID_CHARACTER' }, 409)
         return json({ code: 'PERSISTENCE_FAILED' }, 503)
+      }
+    }
+    if (url.pathname === '/internal/v2/enemies/deliver' && request.method === 'POST') {
+      const meta = this.db.meta()
+      if (!meta) return json({ error: '房间不存在', code: 'ROOM_NOT_FOUND' }, 404)
+      const input = await request.json() as { requestId: string; enemy: NormalizedEnemyDelivery }
+      try {
+        const result = await this.commands.deliverEnemy('delivery', input.requestId, input.enemy)
+        return json({
+          ok: true,
+          id: result.enemy.id,
+          name: result.enemy.name,
+          updated: result.updated,
+          roomId: meta.roomId,
+          inviteCode: meta.inviteCode,
+        })
+      } catch (error) {
+        if (error instanceof CommandFailure && error.code === 'ROOM_EXPIRED') return json({ error: error.message, code: 'ROOM_EXPIRED' }, 410)
+        if (error instanceof CommandFailure && error.code === 'REQUEST_ID_REUSED') return json({ error: error.message, code: 'REQUEST_ID_REUSED' }, 409)
+        if (error instanceof CommandFailure && error.code === 'INVALID_COMMAND') return json({ error: error.message, code: 'INVALID_ENEMY' }, 400)
+        return json({ error: '保存敌人失败，请重试', code: 'PERSISTENCE_FAILED' }, 503)
       }
     }
     const session = await this.session(request)
@@ -263,14 +298,15 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
 
   private broadcast(event: RoomEvent, actorId?: string): void {
     const sockets = this.ctx.getWebSockets()
-    const publicEvent = sockets.length ? eventForPlayers(event) : event
+    const gmOnlyBroadcast = isGmOnlyEvent(event) || (event.type === 'room.batched' && event.events.length > 0 && event.events.every(isGmOnlyEvent))
+    const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event) : event
     // Delegate committed manual operations once, even when the GM has multiple tabs.
     // Action batches and rolls already execute visible effects in their initiating runner.
     const manual = event.type === 'character.resourcesChanged' || event.type === 'combat.damageResolved' ||
       event.type === 'map.spotlightChanged' || event.type === 'map.token.deleted' ||
       event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'status.changed'
     const action = event.type === 'room.batched' || event.type === 'dice.rolled' && event.statusActor
-    const meta = publicEvent !== event || manual || action ? this.db.meta() : null
+    const meta = gmOnlyBroadcast || publicEvent !== event || manual || action ? this.db.meta() : null
     const gmId = meta && effectiveGmId(meta)
     const initiator = actorId ?? event.log?.actorId
     const socketFor = (id?: string | null) => id && sockets.find(socket => {
@@ -284,6 +320,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     for (const socket of sockets) {
       try {
         const session = gmId ? socket.deserializeAttachment() as RoomV2Session | null : null
+        if (gmOnlyBroadcast && session?.playerId !== gmId) continue
         if (socket === executor) {
           const view = session?.playerId === gmId ? event : publicEvent
           socket.send(JSON.stringify({ ...view, statusExecutor: manual ? 'all' : 'hidden' }))

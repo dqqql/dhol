@@ -8,12 +8,13 @@ export type ContextMenuTarget = { tokenId: string; x: number; y: number } & (
   | { kind: 'token'; tokenName: string }
 )
 
-export default function MapContextMenu({ menu, actions, isSpotlighted = false, onToggleSpotlight, onAttack, onAction, onEdit, onDismiss }: {
+export default function MapContextMenu({ menu, actions, isSpotlighted = false, onToggleSpotlight, onAttack, onInspectEnemyFeatures, onAction, onEdit, onDismiss }: {
   menu: ContextMenuTarget & { closing: boolean }
   actions?: ActionScript[]
   isSpotlighted?: boolean
   onToggleSpotlight?: () => void
   onAttack: () => void
+  onInspectEnemyFeatures?: () => void
   onAction: (action: ActionScript) => void
   onEdit?: () => void
   onDismiss: () => void
@@ -37,7 +38,12 @@ export default function MapContextMenu({ menu, actions, isSpotlighted = false, o
       style={{ left: menu.x, top: menu.y }}
     >
       {menu.kind === 'enemy' ? (
-        <button type="button" onClick={onAttack}>攻击</button>
+        <>
+          <button type="button" onClick={onAttack}>攻击</button>
+          {onInspectEnemyFeatures && (
+            <button type="button" onClick={onInspectEnemyFeatures}>查看特性</button>
+          )}
+        </>
       ) : menu.kind === 'character' ? (
         <>
           <div className="room-map-context-menu__head">{menu.characterName} · 装配区行动</div>

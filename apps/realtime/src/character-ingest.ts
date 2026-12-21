@@ -24,7 +24,11 @@ function json(body: unknown, status = 200): Response {
   return Response.json(body, { status })
 }
 
-async function boundedText(request: Request): Promise<string> {
+export async function readBoundedRequestText(
+  request: Request,
+  maxBytes: number,
+  onLimitExceeded: () => never,
+): Promise<string> {
   const reader = request.body?.getReader()
   if (!reader) return ''
   const chunks: Uint8Array[] = []
@@ -33,9 +37,9 @@ async function boundedText(request: Request): Promise<string> {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > MAX_CHARACTER_REQUEST_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel()
-      throw new CharacterValidationError('PAYLOAD_TOO_LARGE', '请求超过 544 KiB')
+      onLimitExceeded()
     }
     chunks.push(value)
   }
@@ -46,6 +50,12 @@ async function boundedText(request: Request): Promise<string> {
     offset += chunk.byteLength
   }
   return new TextDecoder().decode(combined)
+}
+
+async function boundedText(request: Request): Promise<string> {
+  return readBoundedRequestText(request, MAX_CHARACTER_REQUEST_BYTES, () => {
+    throw new CharacterValidationError('PAYLOAD_TOO_LARGE', '请求超过 544 KiB')
+  })
 }
 
 export async function routeCharacterIngest(request: Request, env: RoomV2Env): Promise<Response | null> {

@@ -295,6 +295,7 @@ export default function MapPanel({
   onToggleScene,
   onSetSpotlight,
   onMapAttack,
+  onInspectEnemy,
   onExecuteAction,
   tokenMoveModes = {},
   onOpenActionEditor,
@@ -322,6 +323,7 @@ export default function MapPanel({
   onToggleScene?: () => void
   onSetSpotlight?: (tokenId: string | null) => void
   onMapAttack: (enemy: EnemyHandCard, target: CharacterSummary, advantage: DiceModifierMode) => Promise<void>
+  onInspectEnemy?: (enemyId: string) => void
   onExecuteAction?: (character: CharacterSummary, sourceToken: MapToken, action: ActionScript, targetTokens: MapToken[], selectTargets: (block: Extract<ActionBlock, { kind: 'select_targets' }>) => Promise<MapToken[] | null>, getImprovised: () => { advantageCount: number; experienceBonus: number; experienceCount: number }) => Promise<void>
   tokenMoveModes?: Record<string, 'knockback' | 'pull'>
   onOpenActionEditor?: (character: CharacterSummary) => void
@@ -1476,6 +1478,16 @@ export default function MapPanel({
             if (token?.binding?.kind === 'enemy') setAiming({ sourceId: token.id, enemyId: token.binding.enemyId, targetId: null, advantage: 'normal' })
             dismissContextMenu()
           }}
+          onInspectEnemyFeatures={(() => {
+            if (contextMenu.kind !== 'enemy' || !onInspectEnemy) return undefined
+            const token = projected.tokens.get(contextMenu.tokenId)
+            if (token?.binding?.kind !== 'enemy') return undefined
+            const enemyId = token.binding.enemyId
+            return () => {
+              dismissContextMenu()
+              onInspectEnemy(enemyId)
+            }
+          })()}
           onAction={startPlayerAction}
           onEdit={contextCharacter && onOpenActionEditor ? () => {
             dismissContextMenu()

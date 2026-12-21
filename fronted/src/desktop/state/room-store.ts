@@ -35,12 +35,24 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'room.batched': return event.events.filter(inner => inner.type !== 'room.logAppended').reduce((state, inner) => applyRoomEvent(state, { ...inner, seq: event.seq }), base)
     case 'action.interactionPrompted':
     case 'action.interactionResolved': return base
+    case 'enemy.upserted': {
+      const current = room.enemies ?? []
+      const exists = current.some(item => item.id === event.enemy.id)
+      return {
+        ...base,
+        enemies: exists
+          ? current.map(item => (item.id === event.enemy.id ? event.enemy : item))
+          : [...current, event.enemy],
+      }
+    }
+    case 'enemy.deleted':
+      return { ...base, enemies: (room.enemies ?? []).filter(item => item.id !== event.id) }
     case 'character.ownerChanged': return { ...base, characterBindings: event.bindings }
     case 'combat.damageResolved': return event.resources ? { ...base, characters: room.characters.map(character => character.name === event.characterName && character.generation === event.generation ? { ...character, resources: event.resources! } : character) } : base
     case 'room.fearChanged': return { ...base, fear: event.fear }
     case 'room.automationChanged': return { ...base, automation: event.automation }
     case 'room.permissionsChanged': return { ...base, permissions: event.permissions }
-    case 'room.gmChanged': return { ...base, gmId: event.gmId, statuses: event.statuses ?? room.statuses?.filter(status => status.visibility !== 'gm_only') }
+    case 'room.gmChanged': return { ...base, gmId: event.gmId, statuses: event.statuses ?? room.statuses?.filter(status => status.visibility !== 'gm_only'), enemies: event.enemies }
     case 'dice.rolled': return { ...base, dice: [...room.dice, event.roll].slice(-50),
       ...(event.fear ? { fear: event.fear } : {}),
       ...(event.characterResources ? { characters: room.characters.map(character => character.name === event.characterResources?.name && character.generation === event.characterResources.generation ? { ...character, resources: event.characterResources.resources } : character) } : {}), ...(event.statuses ? { statuses: event.statuses } : {}) }
