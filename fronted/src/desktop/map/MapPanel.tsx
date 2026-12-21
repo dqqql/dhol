@@ -13,7 +13,6 @@ import MapTokenEditor from './MapTokenEditor'
 import MapContextMenu, { type ContextMenuTarget } from './MapContextMenu'
 import MiniMap from './MiniMap'
 import TokenStatusBars from './TokenStatusBars'
-import TokenResourceEditor from './TokenResourceEditor'
 import TokenStatusBadges from './TokenStatusBadges'
 import { animateMapWindow } from './map-window-animation'
 import MapVfxLayer from './MapVfxLayer'
@@ -371,13 +370,6 @@ export default function MapPanel({
   const [color, setColor] = useState('#111111')
   const [width, setWidth] = useState(WIDTHS[1])
   const [selectedId, setSelectedId] = useState('')
-  const [resourceTokenId, setResourceTokenId] = useState('')
-  const tokenHold = useRef<{ timer: number; x: number; y: number } | null>(null)
-  function clearTokenHold() {
-    if (tokenHold.current) window.clearTimeout(tokenHold.current.timer)
-    tokenHold.current = null
-  }
-  useEffect(() => clearTokenHold, [])
   const [rangeIndex, setRangeIndex] = useState(0)
   const [draft, setDraft] = useState<MapStroke | null>(null)
   const [dragged, setDragged] = useState<{ id: string; position: MapPoint; anchor: MapPoint } | null>(null)
@@ -474,7 +466,6 @@ export default function MapPanel({
   const aimingCharacter = actionAiming ? characters.find(c => c.name === actionAiming.characterName) : undefined
   const startPlayerAction = (action: ActionScript) => {
     dismissContextMenu()
-    setResourceTokenId('')
     const sourceToken = contextMenu && projected.tokens.get(contextMenu.tokenId)
     if (!contextCharacter || !sourceToken) return
     resetImprovised()
@@ -493,8 +484,6 @@ export default function MapPanel({
   const failures = [...sync.mapFailures().values()].filter(item => !projected.erased.has(item.stroke.id))
   const pendingCount = pending.filter(item => item.command.type.startsWith('map.')).length
   const selected = projected.tokens.get(selectedId)
-  const resourceToken = !minimized && betaEnabled && selected?.id === resourceTokenId
-    && (isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName) ? selected : undefined
   const targetCharacter = (token: MapToken | undefined): CharacterSummary | undefined => {
     const binding = token?.binding
     return binding?.kind === 'character' ? characters.find(character => character.name === binding.characterName) : undefined
@@ -613,7 +602,6 @@ export default function MapPanel({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (resourceTokenId) { e.preventDefault(); setResourceTokenId(''); return }
         if (vfxPickerOpen) { e.preventDefault(); setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         if (tool === 'vfx_ground' || tool === 'eraser') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
@@ -653,7 +641,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection, resourceTokenId])
+  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection])
 
   useEffect(() => {
     if (minimized) return
@@ -714,8 +702,6 @@ export default function MapPanel({
 
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if (gesture.current) return
-    clearTokenHold()
-    setResourceTokenId('')
     if (aiming && event.button === 0) {
       event.preventDefault()
       const id = (event.target as Element).closest('[data-token-id]')?.getAttribute('data-token-id')
@@ -799,17 +785,8 @@ export default function MapPanel({
       const token = projected.tokens.get(id)
       setSelectedId(id)
       if (token) {
-        if (betaEnabled && (isGm || token.binding?.kind === 'character' && token.binding.characterName === myBoundCharacterName)) {
-          tokenHold.current = { x: event.clientX, y: event.clientY, timer: window.setTimeout(() => {
-            tokenHold.current = null
-            gesture.current = null
-            setDragged(null)
-            setResourceTokenId(id)
-          }, 500) }
-        }
         const key = tokenActorKey(token)
         if (automation.statusAutomationEnabled && key && resolveActorStatusModifiers(key, statuses, true, statusDefs).flags.preventMovement) {
-          if (tokenHold.current) event.currentTarget.setPointerCapture(event.pointerId)
           sync.ui.setNotice(`「${token.name}」处于禁止移动状态，无法拖动`)
           return
         }
@@ -849,7 +826,6 @@ export default function MapPanel({
   }
 
   function pointerMove(event: ReactPointerEvent<SVGSVGElement>) {
-    if (tokenHold.current && Math.hypot(event.clientX - tokenHold.current.x, event.clientY - tokenHold.current.y) >= 4) clearTokenHold()
     const point = pointAt(event)
     if (aiming) setAimPoint(point)
 
@@ -895,7 +871,6 @@ export default function MapPanel({
   }
 
   function pointerEnd(event: ReactPointerEvent<SVGSVGElement>, cancelled = false) {
-    clearTokenHold()
     setIsPanning(false)
     const active = gesture.current
     if (!active || active.pointer !== event.pointerId) return
@@ -1174,7 +1149,7 @@ export default function MapPanel({
                     )}
 
                     <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
-                    {!minimized && resourceToken?.id !== token.id && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
+                    {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
                     {!minimized && tokenStatuses.length > 0 && (
                       <TokenStatusBadges token={token} statuses={tokenStatuses} />
                     )}
@@ -1215,18 +1190,6 @@ export default function MapPanel({
               })
             )}
           </g>
-          {resourceToken && (() => {
-            const footprint = mapTokenSize(resourceToken)
-            const group = groups.get(`${resourceToken.x},${resourceToken.y},${footprint}`)!
-            const index = group.findIndex(token => token.id === resourceToken.id)
-            const clustered = group.length > 1
-            const x = resourceToken.x + (clustered ? (index % 2 ? 1 : -1) * 0.19 : 0)
-            const y = resourceToken.y + (clustered ? (index % 4 < 2 ? -1 : 1) * 0.17 : 0)
-            return <g transform={`translate(${x} ${y})`}>
-              <TokenResourceEditor token={resourceToken} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand}
-                sync={sync} connected={connected} geometry={{ centerX: footprint / 2, centerY: footprint / 2, size: clustered ? footprint * 0.65 : footprint - 0.12, labelY: footprint - 0.24 }} />
-            </g>
-          })()}
           {aimingStart && aimingTip && <line x1={aimingStart[0]} y1={aimingStart[1]} x2={aimingTip[0]} y2={aimingTip[1]} stroke="var(--semantic-enemy)" strokeWidth="0.065" strokeLinecap="round" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
         </svg>
   )
@@ -1242,7 +1205,6 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
-        if (resourceTokenId) { setResourceTokenId(''); return }
         if (vfxPickerOpen) { setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         if (tool === 'vfx_ground' || tool === 'eraser') { setTool('select'); setHoverGroundVfxId(null); return }
@@ -1604,8 +1566,6 @@ export default function MapPanel({
             isGm={isGm}
             canUnbind={isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName}
             enemyHand={enemyHand}
-            betaEnabled={betaEnabled}
-            characters={characters}
             tokenStatuses={(() => {
               const key = tokenActorKey(selected)
               return key ? statuses.filter(s => s.actorKey === key) : []

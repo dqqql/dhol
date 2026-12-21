@@ -69,31 +69,9 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
   })
 }
 
-export default function TokenStatusBars(props: { token: MapToken; automation: RoomAutomationSettings; isGm: boolean; characters: CharacterSummary[]; enemyHand: EnemyHandCard[]; geometry?: TokenStatusGeometry; expanded?: boolean; disabled?: boolean; onSetValue?: (resource: Resource, value: number) => void }) {
-  const labels = { hp: '生命', stress: '压力', armor: '护甲', hope: '希望' }
-  return <g className="room-map-token-status-bars" pointerEvents={props.expanded ? 'auto' : 'none'}>
-    {tokenStatusBars(props.token, props.automation, props.isGm, props.characters, props.enemyHand, props.geometry).map(bar => {
-      const coords = props.expanded ? bar.polygons.flatMap(points => points.split(' ').map(pair => pair.split(',').map(Number))) : [[0, 0]]
-      const cx = (Math.min(...coords.map(p => p[0])) + Math.max(...coords.map(p => p[0]))) / 2
-      const cy = (Math.min(...coords.map(p => p[1])) + Math.max(...coords.map(p => p[1]))) / 2
-      const dx = bar.side === 'left' ? -0.28 : bar.side === 'right' ? 0.28 : 0
-      const dy = bar.side === 'top' ? -0.28 : bar.side === 'bottom' ? 0.28 : 0
-      return <g key={bar.resource} className={props.expanded ? 'room-map-resource-expanded' : undefined}
-        style={props.expanded ? { transformOrigin: `${cx}px ${cy}px`, transform: `translate(${dx}px, ${dy}px) scale(1.25)` } : undefined}>
-        {props.expanded && <>
-          <title>点击格子设置{labels[bar.resource]}，再次点击最后一个亮格可减一</title>
-          <text x={cx + (bar.side === 'left' ? -0.16 : bar.side === 'right' ? 0.16 : 0)} y={cy + (bar.side === 'top' ? -0.20 : bar.side === 'bottom' ? 0.30 : 0.05)} textAnchor={bar.side === 'left' ? 'end' : bar.side === 'right' ? 'start' : 'middle'} fontSize="0.14" fontWeight="800" fill="var(--ink)" stroke="var(--surface)" strokeWidth="0.04" paintOrder="stroke" pointerEvents="none">{labels[bar.resource]} {bar.filled}/{bar.total}</text>
-        </>}
-        {bar.polygons.map((points, index) => {
-          const value = index + 1 === bar.filled ? index : index + 1
-          const setValue = () => { if (!props.disabled) props.onSetValue?.(bar.resource, value) }
-          return <polygon key={index} points={points} fill={index < bar.filled ? COLORS[bar.resource].fill : COLORS[bar.resource].empty} stroke="var(--theme-line)" strokeWidth={props.expanded ? '0.025' : '0.015'}
-            role={props.expanded ? 'button' : undefined} tabIndex={props.expanded && !props.disabled ? 0 : undefined}
-            aria-label={props.expanded ? `${labels[bar.resource]}设为 ${value} / ${bar.total}` : undefined} aria-disabled={props.expanded ? props.disabled : undefined}
-            onClick={props.expanded ? event => { event.stopPropagation(); setValue() } : undefined}
-            onKeyDown={props.expanded ? event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setValue() } } : undefined} />
-        })}
-      </g>
-    })}
+export default function TokenStatusBars(props: { token: MapToken; automation: RoomAutomationSettings; isGm: boolean; characters: CharacterSummary[]; enemyHand: EnemyHandCard[]; geometry?: TokenStatusGeometry }) {
+  return <g className="room-map-token-status-bars" pointerEvents="none">
+    {tokenStatusBars(props.token, props.automation, props.isGm, props.characters, props.enemyHand, props.geometry).flatMap(bar => bar.polygons.map((points, index) =>
+      <polygon key={`${bar.resource}-${index}`} points={points} fill={index < bar.filled ? COLORS[bar.resource].fill : COLORS[bar.resource].empty} stroke="var(--theme-line)" strokeWidth="0.015" />))}
   </g>
 }
