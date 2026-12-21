@@ -5,6 +5,7 @@ import daggerheart from '../../../../packages/shared/src/__tests__/fixtures/dagg
 import { signRoomV2Session } from '../room-v2-session'
 import { roomOwnerKeyHash } from '../room-owner-key'
 import { routeRoomV2 } from '../room-v2-http'
+import { routeEnemyIngest } from '../enemy-ingest'
 import { routeAdminHub } from '../admin-hub-http'
 import { RoomV2Commands } from '../room-v2-commands'
 import { RoomV2Storage, type StoredMeta } from '../room-v2-storage'
@@ -1236,5 +1237,124 @@ describe('Room V2 workerd integration', () => {
     expect(restoredPayload.room.spotlightTokenId).toBeNull()
 
     gmSocket.close()
+  })
+
+  it('persists room enemies via HTTP delivery and WS commands with strict gm_only isolation across snapshots, broadcasts, export, and GM transfer', async () => {
+    const { stub, room } = await createRoom('ENM777')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+    const playerSocket = await socketFor(stub, room, { id: 'player-b', nickname: '乙' })
+
+    const playerMessages: string[] = []
+    playerSocket.addEventListener('message', event => {
+      if (typeof event.data === 'string') playerMessages.push(event.data)
+    })
+
+    const gmDeliveredPromise = nextMessage(gmSocket, 'enemy.upserted')
+    const deliverRes = await routeEnemyIngest(new Request('https://rooms.example/api/v2/rooms/ENM777/enemies', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://daggerheart.cn',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'enm-deliver-1',
+      },
+      body: JSON.stringify({
+        id: 'pbdh-wolf-1',
+        名称: '暗影座狼',
+        位阶: '1',
+        类型: '斗士',
+        难度: '13',
+        重度伤害阈值: '7',
+        严重伤害阈值: '14',
+        生命点: '6',
+        压力点: '3',
+        攻击命中: '+2',
+        攻击伤害: '1d8+2',
+        特性: [{ 特性名称: '暗影扑击', 特性类型: '动作', 特性描述: '目标需标记 1 点压力。' }],
+      }),
+    }), env)
+    expect(deliverRes?.status).toBe(200)
+    const deliverJson = await deliverRes!.json() as { ok: boolean; id: string; name: string; updated: boolean; roomId: string; inviteCode: string }
+    expect(deliverJson).toEqual({
+      ok: true,
+      id: expect.any(String),
+      name: '暗影座狼',
+      updated: false,
+      roomId: room.roomId,
+      inviteCode: 'ENM777',
+    })
+
+    const gmDelivered = await gmDeliveredPromise as { enemy: { id: string; name: string } }
+    expect(gmDelivered.enemy.id).toBe(deliverJson.id)
+    expect(gmDelivered.enemy.name).toBe('暗影座狼')
+
+    // Hot update via same sourceId
+    const gmUpdatedPromise = nextMessage(gmSocket, 'enemy.upserted')
+    const hotRes = await routeEnemyIngest(new Request('https://rooms.example/api/v2/rooms/ENM777/enemies', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://daggerheart.cn',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'enm-deliver-2',
+      },
+      body: JSON.stringify({
+        id: 'pbdh-wolf-1',
+        名称: '暗影座狼（精英）',
+        难度: '14',
+        攻击命中: '+3',
+      }),
+    }), env)
+    expect(hotRes?.status).toBe(200)
+    const hotJson = await hotRes!.json() as { ok: boolean; id: string; name: string; updated: boolean }
+    expect(hotJson).toMatchObject({ ok: true, id: deliverJson.id, name: '暗影座狼（精英）', updated: true })
+    await gmUpdatedPromise
+
+    // Trigger a public fear mutation so we also flush player WS messages and confirm zero enemy leakage
+    const playerFearPromise = nextMessage(playerSocket, 'room.fearChanged')
+    const gmFearAck = nextMessage(gmSocket, 'operation.ack', 'fear-flush')
+    gmSocket.send(JSON.stringify({ type: 'room.adjustFear', delta: 1, protocolVersion: 2, requestId: 'fear-flush' }))
+    await gmFearAck
+    await playerFearPromise
+
+    expect(playerMessages.some(raw => raw.includes('暗影座狼') || raw.includes('enemy.upserted'))).toBe(false)
+
+    // Snapshot & export isolation: GM gets enemies; non-GM player gets NO enemies
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const playerToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-b', nickname: '乙' })
+
+    const gmSnap = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { enemies?: Array<{ id: string; name: string }> } }
+    expect(gmSnap.room.enemies?.map(e => e.name)).toEqual(['暗影座狼（精英）'])
+
+    const playerSnap = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${playerToken}` } }))).json() as { room: { enemies?: unknown } }
+    expect(playerSnap.room.enemies).toBeUndefined()
+
+    const playerExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${playerToken}` } }))).json() as { room: { enemies?: unknown } }
+    expect(playerExport.room.enemies).toBeUndefined()
+
+    const gmExport = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/export', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as { room: { enemies?: Array<{ id: string; name: string }> } }
+    expect(gmExport.room.enemies?.map(e => e.name)).toEqual(['暗影座狼（精英）'])
+
+    // Backup restore preserves enemies for the restoring GM
+    const restoredResponse = await routeRoomV2(new Request('https://rooms.example/api/v2/rooms/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': 'enemy-backup-restore' },
+      body: JSON.stringify({ nickname: '甲', backup: gmExport }),
+    }), env)
+    expect(restoredResponse?.status).toBe(200)
+    const restoredPayload = await restoredResponse!.json() as { room: { enemies?: Array<{ name: string }> } }
+    expect(restoredPayload.room.enemies?.map(e => e.name)).toEqual(['暗影座狼（精英）'])
+
+    // Non-GM cannot execute enemy.upsert or enemy.delete
+    const nonGmErr = nextMessage(playerSocket, 'operation.error', 'pl-enemy-deny')
+    playerSocket.send(JSON.stringify({ type: 'enemy.delete', id: deliverJson.id, protocolVersion: 2, requestId: 'pl-enemy-deny' }))
+    await expect(nonGmErr).resolves.toMatchObject({ code: 'FORBIDDEN' })
+
+    // GM transfer sends enemies to new GM and omits them from old GM
+    const newGmTransfer = nextMessage(playerSocket, 'room.gmChanged')
+    const oldGmTransfer = nextMessage(gmSocket, 'room.gmChanged')
+    gmSocket.send(JSON.stringify({ type: 'room.setGm', targetPlayerId: 'player-b', protocolVersion: 2, requestId: 'gm-xfer-enm' }))
+    expect((await newGmTransfer as { enemies?: Array<{ name: string }> }).enemies?.map(e => e.name)).toEqual(['暗影座狼（精英）'])
+    expect((await oldGmTransfer as { enemies?: unknown }).enemies).toBeUndefined()
+
+    gmSocket.close()
+    playerSocket.close()
   })
 })

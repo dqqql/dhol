@@ -100,4 +100,30 @@ describe('v2 protocol', () => {
       { ...base, type: 'clock.reset', id: '../bad' },
     ]) expect(() => parseMutationCommand(command)).toThrow('INVALID_COMMAND')
   })
+
+  it('validates enemy.upsert and enemy.delete commands', () => {
+    const enemy = {
+      id: 'enemy-1',
+      name: '深渊猎犬',
+      hpMax: 6,
+      stressMax: 3,
+      majorThreshold: 7,
+      severeThreshold: 14,
+      difficulty: 13,
+      attackModifier: 2,
+      damageFormula: '1d8+2',
+      createdAt: 1000,
+      features: [{ name: '影袭', kind: '动作', description: '造成额外伤害' }],
+    }
+    expect(parseMutationCommand({ type: 'enemy.upsert', protocolVersion: 2, requestId: 'e-1', enemy })).toMatchObject({
+      type: 'enemy.upsert',
+      enemy: { id: 'enemy-1', name: '深渊猎犬', features: [{ name: '影袭', kind: '动作', description: '造成额外伤害' }] },
+    })
+    expect(parseMutationCommand({ type: 'enemy.delete', protocolVersion: 2, requestId: 'e-2', id: 'enemy-1' })).toMatchObject({
+      type: 'enemy.delete',
+      id: 'enemy-1',
+    })
+    expect(() => parseMutationCommand({ type: 'enemy.upsert', protocolVersion: 2, requestId: 'e-bad', enemy: { ...enemy, name: ' ' } })).toThrow('INVALID_COMMAND')
+    expect(() => parseMutationCommand({ type: 'enemy.delete', protocolVersion: 2, requestId: 'e-bad-del', id: 'bad id' })).toThrow('INVALID_COMMAND')
+  })
 })

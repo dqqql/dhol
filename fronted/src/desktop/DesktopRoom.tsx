@@ -18,6 +18,8 @@ import AutomationDialog from './components/AutomationDialog'
 import PermissionsDialog from './components/PermissionsDialog'
 import EnemyLibraryDialog from './combat/EnemyLibraryDialog'
 import EnemyHandDock from './combat/EnemyHandDock'
+import EnemyFeatureModal from './combat/EnemyFeatureModal'
+import type { EnemyCardDisplayData } from './combat/EnemyFeatureCard'
 import AimingArrowOverlay, { type Point2D } from './combat/AimingArrowOverlay'
 import { applyCriticalDamage, formatSignedModifier, parseDamageFormula, parseEvasionValue } from './combat/damage-formula'
 import { damageSeverity } from './combat/damage-severity'
@@ -32,8 +34,10 @@ import { runCommittedTriggers, runStatusTriggers } from './status/status-trigger
 import { ActionInterruptedError, formatActionConciseSummary, formatActionNoticeSteps, formatActionRoomSummary, resolveEnemyUndoPatches, runActionScript, tokenToActionTarget, type ResourceUndoEntry } from './actions/action-runner'
 import {
   createHandCardFromTemplate,
+  hasMigratedEnemyLibrary,
   loadEnemyHand,
   loadEnemyLibrary,
+  markMigratedEnemyLibrary,
   nextNumberedName,
   saveEnemyHand,
   saveEnemyLibrary,
@@ -78,8 +82,9 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   const cardRectsRef = useRef(new Map<string, DOMRect>())
   const [combatDialogOpen, setCombatDialogOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
-  const [enemyLibrary, setEnemyLibrary] = useState<EnemyTemplate[]>(() => loadEnemyLibrary(localStorage))
+  const [localEnemyLibrary, setLocalEnemyLibrary] = useState<EnemyTemplate[]>(() => loadEnemyLibrary(localStorage))
   const [enemyHand, setEnemyHand] = useState<EnemyHandCard[]>(() => loadEnemyHand(localStorage, session.roomId))
+  const [inspectingEnemyId, setInspectingEnemyId] = useState<string | null>(null)
   const lastEnemyTokenStatus = useRef(new Map<string, MapToken['enemyStatus'] | null>())
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null)
   const [selectedTargetKey, setSelectedTargetKey] = useState<string | null>(null)
@@ -182,8 +187,8 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   }, [session.roomId, sync])
 
   useEffect(() => {
-    saveEnemyLibrary(localStorage, enemyLibrary)
-  }, [enemyLibrary])
+    saveEnemyLibrary(localStorage, localEnemyLibrary)
+  }, [localEnemyLibrary])
 
   useEffect(() => {
     saveEnemyHand(localStorage, session.roomId, enemyHand)
@@ -229,6 +234,23 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   const automation = useMemo(() => normalizeRoomAutomation(room?.automation), [room?.automation])
   const currentGmId = room?.gmId ?? room?.members[0]?.id ?? null
   const isGm = Boolean(currentGmId && currentGmId === session.playerId)
+  const enemyLibrary = useMemo(
+    () => (isGm ? (room?.enemies ?? []) : localEnemyLibrary),
+    [isGm, room?.enemies, localEnemyLibrary],
+  )
+  useEffect(() => {
+    if (!ready || !isGm || !room) return
+    if (hasMigratedEnemyLibrary(localStorage, room.roomId)) return
+    markMigratedEnemyLibrary(localStorage, room.roomId)
+    const legacy = loadEnemyLibrary(localStorage)
+    if (legacy.length === 0) return
+    const existingIds = new Set((room.enemies ?? []).map(item => item.id))
+    const existingNames = new Set((room.enemies ?? []).map(item => item.name.trim()))
+    for (const item of legacy) {
+      if (existingIds.has(item.id) || existingNames.has(item.name.trim())) continue
+      try { sync.submit({ type: 'enemy.upsert', enemy: item }) } catch { /* sync reports failures */ }
+    }
+  }, [ready, isGm, room, sync])
   useEffect(() => { if (!isGm) setAutomationOpen(false) }, [isGm])
   const myBoundCharacterName = Object.entries(room?.characterBindings ?? {}).find(([, playerId]) => playerId === session.playerId)?.[0]
   useEffect(() => {
@@ -242,6 +264,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
       setCombatDialogOpen(false)
       setSelectedEnemyId(null)
       setSelectedTargetKey(null)
+      setInspectingEnemyId(null)
     }
   }, [automation.enemyEnabled])
   useEffect(() => {
@@ -582,14 +605,16 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
         id: editingId,
         createdAt: enemyLibrary.find(item => item.id === editingId)?.createdAt ?? Date.now(),
       }
-      setEnemyLibrary(prev => prev.map(item => (item.id === editingId ? savedTemplate : item)))
+      if (isGm) submit({ type: 'enemy.upsert', enemy: savedTemplate })
+      else setLocalEnemyLibrary(prev => prev.map(item => (item.id === editingId ? savedTemplate : item)))
     } else {
       savedTemplate = {
         ...draft,
         id: crypto.randomUUID(),
         createdAt: Date.now(),
       }
-      setEnemyLibrary(prev => [savedTemplate, ...prev])
+      if (isGm) submit({ type: 'enemy.upsert', enemy: savedTemplate })
+      else setLocalEnemyLibrary(prev => [savedTemplate, ...prev])
     }
     if (alsoAddToHand) {
       handleAddTemplateToHand(savedTemplate)
@@ -597,15 +622,20 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   }
 
   function handleDuplicateEnemyTemplate(id: string) {
-    setEnemyLibrary(prev => {
-      const target = prev.find(item => item.id === id)
-      if (!target) return prev
-      const copy: EnemyTemplate = {
-        ...target,
-        id: crypto.randomUUID(),
-        name: nextNumberedName(target.name, prev.map(item => item.name), true),
-        createdAt: Date.now(),
-      }
+    const target = enemyLibrary.find(item => item.id === id)
+    if (!target) return
+    const copy: EnemyTemplate = {
+      ...target,
+      id: crypto.randomUUID(),
+      name: nextNumberedName(target.name, enemyLibrary.map(item => item.name), true),
+      createdAt: Date.now(),
+    }
+    delete copy.sourceId
+    if (isGm) {
+      submit({ type: 'enemy.upsert', enemy: copy })
+      return
+    }
+    setLocalEnemyLibrary(prev => {
       const idx = prev.findIndex(item => item.id === id)
       const next = [...prev]
       next.splice(idx + 1, 0, copy)
@@ -614,8 +644,34 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   }
 
   function handleDeleteEnemyTemplate(id: string) {
-    setEnemyLibrary(prev => prev.filter(item => item.id !== id))
+    if (isGm) {
+      submit({ type: 'enemy.delete', id })
+      return
+    }
+    setLocalEnemyLibrary(prev => prev.filter(item => item.id !== id))
   }
+
+  const inspectingEnemy: EnemyCardDisplayData | null = useMemo(() => {
+    if (!inspectingEnemyId) return null
+    const card = enemyHand.find(item => item.instanceId === inspectingEnemyId)
+    if (!card) return null
+    const tpl = enemyLibrary.find(item => item.id === card.templateId)
+    return {
+      ...tpl,
+      ...card,
+      subtitle: tpl?.subtitle ?? card.subtitle,
+      tier: tpl?.tier ?? card.tier,
+      enemyType: tpl?.enemyType ?? card.enemyType,
+      description: tpl?.description ?? card.description,
+      motives: tpl?.motives ?? card.motives,
+      attackWeapon: tpl?.attackWeapon ?? card.attackWeapon,
+      attackRange: tpl?.attackRange ?? card.attackRange,
+      attackDamageType: tpl?.attackDamageType ?? card.attackDamageType,
+      experiences: tpl?.experiences ?? card.experiences,
+      features: tpl?.features ?? card.features,
+      source: tpl?.source ?? card.source,
+    }
+  }, [inspectingEnemyId, enemyHand, enemyLibrary])
 
   function handleAddTemplateToHand(template: EnemyTemplate) {
     setEnemyHand(prev => [...prev, createHandCardFromTemplate(template, prev.map(item => item.name))])
@@ -1389,6 +1445,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
           onChangeAdvantage={setAttackAdvantage}
           onUpdateMark={handleUpdateEnemyMark}
           onRemoveCard={handleRemoveHandCard}
+          onInspectFeatures={card => setInspectingEnemyId(card.instanceId)}
           onConfirmAttack={() => void handleConfirmEnemyAttack()}
           onCancel={() => {
             setSelectedEnemyId(null)
@@ -1437,6 +1494,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
       onToggleScene={isGm && room.betaFeaturesEnabled ? handleToggleScene : undefined}
       onSetSpotlight={room.betaFeaturesEnabled ? handleSetSpotlight : undefined}
       onMapAttack={(enemy, target, advantage) => handleConfirmEnemyAttack(enemy, target, advantage)}
+      onInspectEnemy={enemyId => setInspectingEnemyId(enemyId)}
       onExecuteAction={handleExecutePlayerAction}
       tokenMoveModes={tokenMoveModes}
       onOpenActionEditor={canOpenActionEditor ? character => setActionEditorName(character.name) : undefined}
@@ -1564,7 +1622,16 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
           setEnemyHand([])
           setSelectedEnemyId(null)
           setSelectedTargetKey(null)
+          setInspectingEnemyId(null)
         }}
+      />
+    )}
+
+    {inspectingEnemy && (
+      <EnemyFeatureModal
+        enemy={inspectingEnemy}
+        mapOpen={mapOpen}
+        onClose={() => setInspectingEnemyId(null)}
       />
     )}
 

@@ -1,18 +1,7 @@
-import type { DiceModifierMode, RoomNoticeTone } from '@dhgc/shared/desktop'
+import type { DiceModifierMode, EnemyFeature, RoomEnemyTemplate, RoomNoticeTone } from '@dhgc/shared/desktop'
 import type { ResourceUndoEntry } from '../actions/action-runner'
 
-export interface EnemyTemplate {
-  id: string
-  name: string
-  hpMax: number
-  stressMax: number
-  majorThreshold: number
-  severeThreshold: number
-  difficulty: number
-  attackModifier: number
-  damageFormula: string
-  createdAt: number
-}
+export type EnemyTemplate = RoomEnemyTemplate
 
 export interface EnemyHandCard {
   instanceId: string
@@ -27,6 +16,18 @@ export interface EnemyHandCard {
   difficulty: number
   attackModifier: number
   damageFormula: string
+  subtitle?: string
+  tier?: string | number
+  enemyType?: string
+  description?: string
+  motives?: string
+  attackWeapon?: string
+  attackRange?: string
+  attackDamageType?: string
+  experiences?: string
+  features?: EnemyFeature[]
+  source?: 'manual' | 'pbdh'
+  sourceId?: string
 }
 
 export type AttackRollAdvantage = DiceModifierMode

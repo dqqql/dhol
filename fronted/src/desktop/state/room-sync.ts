@@ -45,6 +45,17 @@ function project(room: RoomV2Model, pending: PendingOperation[], actorId: string
       view = { ...view, sceneActive: command.active }
     } else if (command.type === 'map.setSpotlight') {
       view = { ...view, spotlightTokenId: command.tokenId }
+    } else if (command.type === 'enemy.upsert') {
+      const current = view.enemies ?? []
+      const exists = current.some(item => item.id === command.enemy.id)
+      view = {
+        ...view,
+        enemies: exists
+          ? current.map(item => (item.id === command.enemy.id ? command.enemy : item))
+          : [...current, command.enemy],
+      }
+    } else if (command.type === 'enemy.delete') {
+      view = { ...view, enemies: (view.enemies ?? []).filter(item => item.id !== command.id) }
     } else if ('name' in command && 'generation' in command) {
       if (command.type === 'character.delete') continue
       const character = view.characters.find(item => item.name === command.name && item.generation === command.generation)

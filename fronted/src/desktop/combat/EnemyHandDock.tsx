@@ -56,6 +56,7 @@ export default function EnemyHandDock({
   onChangeAdvantage,
   onUpdateMark,
   onRemoveCard,
+  onInspectFeatures,
   onConfirmAttack,
   onCancel,
   onSelectedAnchorChange,
@@ -72,6 +73,7 @@ export default function EnemyHandDock({
   onChangeAdvantage: (mode: AttackRollAdvantage) => void
   onUpdateMark: (instanceId: string, resource: 'hp' | 'stress', nextMarked: number) => void
   onRemoveCard: (instanceId: string) => void
+  onInspectFeatures?: (card: EnemyHandCard) => void
   onConfirmAttack: () => void
   onCancel: () => void
   onSelectedAnchorChange: (point: Point2D | null) => void
@@ -404,6 +406,16 @@ export default function EnemyHandDock({
                   )}
 
                   <div className="enemy-card-footer">
+                    {onInspectFeatures && (
+                      <button
+                        type="button"
+                        className="enemy-card-features-btn"
+                        disabled={isDefeating}
+                        onClick={() => onInspectFeatures(card)}
+                      >
+                        查看特性
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="enemy-card-remove"

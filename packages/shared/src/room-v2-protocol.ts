@@ -9,6 +9,7 @@ import { DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, 
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusClearOn, type StatusPolarity } from './action-dsl'
 import { BUILTIN_STATUS_ID_SET, STATUS_CLEAR_ON_VALUES, validateRoomStatusDef, type RoomStatusDef } from './status-dsl'
 import { formatNoticeFallbackText, validateRoomNoticePayload, type RoomNoticePayload } from './room-notice-registry'
+import { validateRoomEnemyTemplate, type RoomEnemyTemplate } from './enemy'
 
 export const ROOM_V2_PROTOCOL_VERSION = 2 as const
 export const ROOM_V2_SESSION_AUDIENCE = 'dhol-room-v2' as const
@@ -67,6 +68,8 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'map.setSpotlight'; tokenId: string | null }
   | { type: 'action.sendInteraction'; interaction: Omit<ActionInteractionPrompt, 'createdAt'> }
   | { type: 'action.resolveInteraction'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
+  | { type: 'enemy.upsert'; enemy: RoomEnemyTemplate }
+  | { type: 'enemy.delete'; id: string }
 )
 type StripEnvelope<T> = T extends MutationEnvelope ? Omit<T, 'requestId' | 'protocolVersion'> : never
 export type BatchSubCommand = StripEnvelope<Exclude<ResourceCommand | RoomCommand | (MutationEnvelope & MapOperation), { type: 'dice.roll' }>>
@@ -90,7 +93,7 @@ export type RoomEvent = EventBase & (
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
   | { type: 'room.permissionsChanged'; permissions: RoomPermissions }
-  | { type: 'room.gmChanged'; gmId: string; statuses?: ActorStatus[] }
+  | { type: 'room.gmChanged'; gmId: string; statuses?: ActorStatus[]; enemies?: RoomEnemyTemplate[] }
   | { type: 'dice.rolled'; statusActor?: ActorKey; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources }; statuses?: ActorStatus[] }
   | { type: 'dice.historyCleared' }
   | { type: 'room.logAppended'; entry: RoomLogEntry }
@@ -106,6 +109,8 @@ export type RoomEvent = EventBase & (
   | { type: 'room.batched'; events: RoomEvent[] }
   | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }
   | { type: 'action.interactionResolved'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
+  | { type: 'enemy.upserted'; enemy: RoomEnemyTemplate }
+  | { type: 'enemy.deleted'; id: string }
   | (MapChange & { statuses?: ActorStatus[] })
 )
 export interface RoomSnapshot { type: 'room.snapshot'; protocolVersion: 2; room: RoomV2Model; receipts: MutationAck[] }
@@ -226,6 +231,15 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     }
     case 'action.resolveInteraction':
       if (typeof command.interactionId === 'string' && /^[\w-]{1,128}$/.test(command.interactionId) && ['success','fail','ignore'].includes(String(command.outcome)) && (command.rollTotal === undefined || Number.isSafeInteger(command.rollTotal) && (command.rollTotal as number) >= 0 && (command.rollTotal as number) <= 999)) return command as unknown as MutationCommand
+      break
+    case 'enemy.upsert':
+      try {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, enemy: validateRoomEnemyTemplate(command.enemy) }
+      } catch { break }
+    case 'enemy.delete':
+      if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id)) {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id }
+      }
       break
     case 'room.appendLog': {
       let notice: RoomNoticePayload | undefined

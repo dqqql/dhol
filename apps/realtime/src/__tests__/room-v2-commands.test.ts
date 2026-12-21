@@ -533,4 +533,107 @@ describe('authoritative status transitions', () => {
     })
     expect(okApply.event).toMatchObject({ type: 'status.changed' })
   })
+
+  it('enforces GM-only enemy.upsert / enemy.delete and supports hot-update delivery without public room log', async () => {
+    const room = fixture()
+    const enemies: Array<import('@dhgc/shared/desktop').RoomEnemyTemplate> = []
+    room.db.enemies = () => [...enemies]
+    room.db.enemy = id => enemies.find(item => item.id === id) ?? null
+    room.db.findEnemyBySourceOrName = (sourceId, name) =>
+      (sourceId ? enemies.find(item => item.sourceId === sourceId) : undefined) ??
+      (name ? enemies.find(item => item.name.trim() === name.trim()) : undefined) ??
+      null
+    room.db.saveEnemy = enemy => {
+      const idx = enemies.findIndex(item => item.id === enemy.id)
+      if (idx >= 0) enemies[idx] = enemy
+      else enemies.push(enemy)
+    }
+    room.db.deleteEnemy = id => {
+      const idx = enemies.findIndex(item => item.id === id)
+      if (idx >= 0) enemies.splice(idx, 1)
+    }
+
+    const manualEnemy: import('@dhgc/shared/desktop').RoomEnemyTemplate = {
+      id: 'man-1',
+      name: '野狼',
+      hpMax: 4,
+      stressMax: 2,
+      majorThreshold: 5,
+      severeThreshold: 10,
+      difficulty: 11,
+      attackModifier: 1,
+      damageFormula: '1d6+1',
+      createdAt: 100,
+      features: [{ name: '集群狩猎', kind: '被动', description: '靠近盟友时命中 +1' }],
+    }
+
+    await expect(room.commands.mutate('player-a', '甲', {
+      type: 'enemy.upsert',
+      protocolVersion: 2,
+      requestId: 'pl-upsert',
+      enemy: manualEnemy,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    const upserted = await room.commands.mutate('gm', 'GM', {
+      type: 'enemy.upsert',
+      protocolVersion: 2,
+      requestId: 'gm-upsert',
+      enemy: manualEnemy,
+    })
+    expect(upserted.event).toMatchObject({ type: 'enemy.upserted', enemy: manualEnemy })
+    expect(upserted.event?.log).toBeUndefined()
+    expect(enemies).toHaveLength(1)
+
+    const delivered = await room.commands.deliverEnemy('delivery', 'deliv-1', {
+      name: '骸骨弓手',
+      hpMax: 5,
+      stressMax: 2,
+      majorThreshold: 6,
+      severeThreshold: 12,
+      difficulty: 12,
+      attackModifier: 3,
+      damageFormula: '1d8+2',
+      source: 'pbdh',
+      sourceId: 'pbdh-skel-1',
+      features: [{ name: '远程狙击', kind: '动作', description: '远距离精准射击' }],
+    })
+    expect(delivered.updated).toBe(false)
+    expect(delivered.event?.log).toBeUndefined()
+    expect(enemies).toHaveLength(2)
+
+    // Hot-update by matching sourceId preserves ID and sets updated: true
+    const hotUpdated = await room.commands.deliverEnemy('delivery', 'deliv-2', {
+      name: '骸骨神射手',
+      hpMax: 6,
+      stressMax: 3,
+      majorThreshold: 7,
+      severeThreshold: 14,
+      difficulty: 13,
+      attackModifier: 4,
+      damageFormula: '1d10+3',
+      source: 'pbdh',
+      sourceId: 'pbdh-skel-1',
+      features: [{ name: '穿透箭', kind: '动作', description: '无视 1 点护甲' }],
+    })
+    expect(hotUpdated.updated).toBe(true)
+    expect(hotUpdated.enemy.id).toBe(delivered.enemy.id)
+    expect(hotUpdated.enemy.name).toBe('骸骨神射手')
+    expect(enemies).toHaveLength(2)
+
+    await expect(room.commands.mutate('player-a', '甲', {
+      type: 'enemy.delete',
+      protocolVersion: 2,
+      requestId: 'pl-del',
+      id: manualEnemy.id,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    const deleted = await room.commands.mutate('gm', 'GM', {
+      type: 'enemy.delete',
+      protocolVersion: 2,
+      requestId: 'gm-del',
+      id: manualEnemy.id,
+    })
+    expect(deleted.event).toMatchObject({ type: 'enemy.deleted', id: manualEnemy.id })
+    expect(enemies.map(e => e.id)).toEqual([delivered.enemy.id])
+  })
 })

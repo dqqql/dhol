@@ -345,4 +345,37 @@ describe('mutation confirmation', () => {
     expect(sync.getConfirmed()?.map?.tokens[0].binding).toBeUndefined()
     sync.destroy()
   })
+
+  it('projects enemy.upsert / enemy.delete and applies confirmed enemy events and GM transfer', () => {
+    const { sync } = harness()
+    const enemy = {
+      id: 'en-1',
+      name: '深渊巨蟹',
+      hpMax: 8,
+      stressMax: 3,
+      majorThreshold: 8,
+      severeThreshold: 16,
+      difficulty: 13,
+      attackModifier: 3,
+      damageFormula: '2d6+2',
+      createdAt: 100,
+      features: [{ name: '铁甲反震', kind: '被动', description: '反弹 1 点伤害。' }],
+    }
+    const upsertId = sync.submit({ type: 'enemy.upsert', enemy })
+    expect(sync.getState().room?.enemies).toEqual([enemy])
+    sync.receive({ type: 'enemy.upserted', seq: 1, requestId: upsertId, enemy })
+    expect(sync.getConfirmed()?.enemies).toEqual([enemy])
+    expect(sync.pending()).toHaveLength(0)
+
+    const delId = sync.submit({ type: 'enemy.delete', id: enemy.id })
+    expect(sync.getState().room?.enemies).toEqual([])
+    sync.receive({ type: 'enemy.deleted', seq: 2, requestId: delId, id: enemy.id })
+    expect(sync.getConfirmed()?.enemies).toEqual([])
+
+    sync.receive({ type: 'room.gmChanged', seq: 3, requestId: 'gm-up', gmId: 'player-a', enemies: [enemy] })
+    expect(sync.getConfirmed()?.enemies).toEqual([enemy])
+    sync.receive({ type: 'room.gmChanged', seq: 4, requestId: 'gm-down', gmId: 'player-b' })
+    expect(sync.getConfirmed()?.enemies).toBeUndefined()
+    sync.destroy()
+  })
 })

@@ -4,6 +4,7 @@ import type { ActionScript, ActorStatus } from './action-dsl'
 import type { RoomStatusDef } from './status-dsl'
 import type { CharacterAttribute } from './character-panel'
 import type { RoomNoticePayload } from './room-notice-registry'
+import type { RoomEnemyTemplate } from './enemy'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
 export type TrackResource = 'hp' | 'stress' | 'armor' | 'gold'
@@ -186,4 +187,5 @@ export interface RoomV2Model {
   roomLog?: RoomLogEntry[]
   xCard: { active: boolean; updatedAt: string | null }
   map?: RoomMap
+  enemies?: RoomEnemyTemplate[]
 }
