@@ -32,6 +32,7 @@ function initialSeatPicker(targetRoom: string | null): { target: SeatPickerTarge
 
 export default function DesktopApp() {
   const [targetRoom, setTargetRoom] = useState(() => roomCodeFromSearch(window.location.search))
+  const [landingNickname, setLandingNickname] = useState(() => getSavedNickname())
   const [session, setSession] = useState<DesktopSession | null>(null)
   const [seatPicker, setSeatPicker] = useState<{ target: SeatPickerTarget; notice: string } | null>(() => initialSeatPicker(targetRoom))
   const [entry, setEntry] = useState<'waiting' | 'ready' | 'failed' | null>(null)
@@ -95,6 +96,7 @@ export default function DesktopApp() {
     <SeatPickerView
       key={`${seatPicker.target.inviteCode}:${seatPicker.notice}`}
       session={seatPicker.target}
+      nickname={landingNickname.trim() || seatPicker.target.nickname || ''}
       notice={seatPicker.notice}
       onClose={closeSeatPicker}
       onEnter={next => {
@@ -116,10 +118,12 @@ export default function DesktopApp() {
         retryInviteCode={retryCode ?? undefined}
         connectionError={error}
         seatPicker={seatPickerNode}
+        onNicknameChange={setLandingNickname}
         onCloseSeatPicker={closeSeatPicker}
         onOpenSeatPicker={target => {
           setError('')
           setRetryCode(null)
+          setLandingNickname(target.nickname)
           setTargetRoom(target.inviteCode)
           setSeatPicker({ target, notice: '' })
         }}

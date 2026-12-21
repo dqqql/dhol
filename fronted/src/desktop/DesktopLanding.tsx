@@ -19,6 +19,7 @@ export default function DesktopLanding({
   onFailure,
   onOpenSeatPicker,
   onCloseSeatPicker,
+  onNicknameChange,
   seatPicker,
   connectionError,
   initialInviteCode = '',
@@ -29,6 +30,7 @@ export default function DesktopLanding({
   onFailure?: () => void
   onOpenSeatPicker?: (target: { inviteCode: string; nickname: string }) => void
   onCloseSeatPicker?: () => void
+  onNicknameChange?: (nickname: string) => void
   seatPicker?: ReactNode
   connectionError?: string
   initialInviteCode?: string
@@ -267,7 +269,11 @@ export default function DesktopLanding({
                   maxLength={24}
                   autoComplete="nickname"
                   placeholder="请输入称呼（必填）"
-                  onChange={event => setNickname(event.target.value)}
+                  onChange={event => {
+                    const value = event.target.value
+                    setNickname(value)
+                    onNicknameChange?.(value)
+                  }}
                   onBlur={handleNicknameBlur}
                   onKeyDown={handleNicknameKeyDown}
                   required

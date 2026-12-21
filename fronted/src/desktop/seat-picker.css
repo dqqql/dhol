@@ -63,24 +63,11 @@
   flex: 0 0 auto;
 }
 
-.seat-picker__heading {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.seat-picker__eyebrow {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: var(--theme-muted, var(--ink-secondary));
-}
-
 .seat-picker__head h2 {
   margin: 0;
   font-size: 16px;
   font-weight: 800;
+  letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -181,26 +168,6 @@
 .seat-picker__seat:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.seat-picker__nickname {
-  display: grid;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-.seat-picker__nickname span {
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--theme-muted, var(--ink-secondary));
-}
-
-.seat-picker__nickname input {
-  width: 100%;
-  padding: 8px 11px;
-  border: 1px solid var(--theme-line, var(--border));
-  background: var(--theme-card, var(--surface));
-  color: inherit;
 }
 
 .seat-picker__footer {

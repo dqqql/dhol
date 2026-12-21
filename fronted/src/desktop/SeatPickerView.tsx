@@ -10,8 +10,9 @@ export interface SeatPickerTarget {
   nickname?: string
 }
 
-export default function SeatPickerView({ session, notice = '', onEnter, onLeave, onClose }: {
+export default function SeatPickerView({ session, nickname: nicknameProp, notice = '', onEnter, onLeave, onClose }: {
   session: DesktopSession | SeatPickerTarget
+  nickname?: string
   notice?: string
   onEnter: (session: DesktopSession) => void
   onLeave?: () => void
@@ -21,10 +22,11 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
   const [selected, setSelected] = useState<RoomSeatId | null>(() => (
     session.roomId ? (localStorage.getItem(`dhol:seat:${session.roomId}`) as RoomSeatId | null) : null
   ))
-  const [nickname, setNickname] = useState(() => session.nickname?.trim() || getSavedNickname())
   const [room, setRoom] = useState<RoomSeatsResponse | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const effectiveNickname = (nicknameProp ?? session.nickname ?? getSavedNickname()).trim()
 
   const refresh = useCallback(async () => {
     setBusy(true)
@@ -58,7 +60,7 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
   const full = Boolean(room && room.seats.every(item => item.occupant))
 
   async function enter() {
-    if (!seat || seat.occupant || !nickname.trim()) return
+    if (!seat || seat.occupant || !effectiveNickname) return
     setBusy(true)
     setError('')
     try {
@@ -69,18 +71,17 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
       const latest = await seatsResponse.json() as RoomSeatsResponse
       setRoom(latest)
       if (!latest.seats.some(item => item.id === selected && !item.occupant)) throw new Error('席位已被占用或不存在，请另选身份')
-      const trimmedNickname = nickname.trim()
       const response = await fetch(`${apiBase()}/api/v2/rooms/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inviteCode: session.inviteCode, nickname: trimmedNickname, seat: selected, seatProtocol: 1 }),
+        body: JSON.stringify({ inviteCode: session.inviteCode, nickname: effectiveNickname, seat: selected, seatProtocol: 1 }),
       })
       const data = await response.json() as { session: DesktopSession; message?: string }
       if (!response.ok) throw new Error(data.message || '无法进入房间，请重试')
       const roomId = data.session.roomId || latest.roomId || session.roomId
       if (roomId && selected) localStorage.setItem(`dhol:seat:${roomId}`, selected)
-      saveSavedNickname(trimmedNickname)
-      saveRoomHistoryItem(trimmedNickname, data.session.inviteCode, latest.name || '未命名房间')
+      saveSavedNickname(effectiveNickname)
+      saveRoomHistoryItem(effectiveNickname, data.session.inviteCode, latest.name || '未命名房间')
       onEnter(data.session)
     } catch (cause) {
       setError((cause as Error).message)
@@ -97,10 +98,7 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
       aria-labelledby="seat-picker-title"
     >
       <header className="seat-picker__head">
-        <div className="seat-picker__heading">
-          <span className="seat-picker__eyebrow">选择身份</span>
-          <h2 id="seat-picker-title">{room?.name || '正在读取房间…'}</h2>
-        </div>
+        <h2 id="seat-picker-title">选择身份</h2>
         {dismiss && (
           <button
             type="button"
@@ -145,17 +143,11 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
             当前没有可用席位，请先在车卡器使用房间码投递角色卡，再刷新并选择对应角色进入
           </p>
         )}
-
-        <label className="seat-picker__nickname">
-          <span>玩家昵称</span>
-          <input
-            maxLength={24}
-            value={nickname}
-            placeholder="请输入称呼"
-            disabled={busy}
-            onChange={event => setNickname(event.target.value)}
-          />
-        </label>
+        {!effectiveNickname && (
+          <p className="seat-picker__status-note" role="status">
+            请先在主页填写「你的称呼」后再进入。
+          </p>
+        )}
       </div>
 
       <footer className="seat-picker__footer">
@@ -165,7 +157,7 @@ export default function SeatPickerView({ session, notice = '', onEnter, onLeave,
         <button
           type="button"
           className="seat-picker__enter"
-          disabled={busy || !seat || Boolean(seat.occupant) || !nickname.trim()}
+          disabled={busy || !seat || Boolean(seat.occupant) || !effectiveNickname}
           onClick={() => void enter()}
         >
           进入
