@@ -5,7 +5,7 @@ import { characterNameKey } from './character-panel'
 import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
 import { MAP_SIZE, type MapPoint } from './room-map'
 import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
-import { DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomPermissions, type RoomPermissionsPatch, type RoomV2Model, type TrackResource } from './room-v2-model'
+import { CHARACTER_REST_ACTIONS, DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterRestAction, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomPermissions, type RoomPermissionsPatch, type RoomRestMode, type RoomV2Model, type TrackResource } from './room-v2-model'
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusClearOn, type StatusPolarity } from './action-dsl'
 import { BUILTIN_STATUS_ID_SET, STATUS_CLEAR_ON_VALUES, validateRoomStatusDef, type RoomStatusDef } from './status-dsl'
 import { formatNoticeFallbackText, validateRoomNoticePayload, type RoomNoticePayload } from './room-notice-registry'
@@ -65,6 +65,8 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'statusDef.save'; def: RoomStatusDef }
   | { type: 'statusDef.delete'; id: string }
   | { type: 'room.setScene'; active: boolean }
+  | { type: 'room.setRest'; rest: RoomRestMode | null }
+  | { type: 'character.restAction'; name: string; generation: number; action: CharacterRestAction }
   | { type: 'map.setSpotlight'; tokenId: string | null }
   | { type: 'action.sendInteraction'; interaction: Omit<ActionInteractionPrompt, 'createdAt'> }
   | { type: 'action.resolveInteraction'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
@@ -105,6 +107,8 @@ export type RoomEvent = EventBase & (
   | { type: 'status.changed'; statuses: ActorStatus[] }
   | { type: 'statusDef.changed'; statusDefs: RoomStatusDef[] }
   | { type: 'room.sceneChanged'; sceneActive: boolean; statuses?: ActorStatus[] }
+  | { type: 'room.restChanged'; activeRest: RoomRestMode | null; fear?: { value: number; max: number }; roll?: DiceRollRecord; statuses?: ActorStatus[] }
+  | { type: 'character.restActionResolved'; name: string; generation: number; rest: RoomRestMode; action: CharacterRestAction; resources: CharacterResources; roll?: DiceRollRecord; cleared?: number; hopeDelta?: number }
   | { type: 'map.spotlightChanged'; spotlightTokenId: string | null; statuses?: ActorStatus[] }
   | { type: 'room.batched'; events: RoomEvent[] }
   | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }
@@ -202,6 +206,25 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'room.setScene':
       if (typeof command.active === 'boolean') {
         return { type: command.type, protocolVersion: 2, requestId: command.requestId, active: command.active }
+      }
+      break
+    case 'room.setRest':
+      if (command.rest === null || command.rest === 'short' || command.rest === 'long') {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, rest: command.rest }
+      }
+      break
+    case 'character.restAction':
+      if (typeof command.name === 'string' && Number.isSafeInteger(command.generation) && (command.generation as number) > 0 && CHARACTER_REST_ACTIONS.includes(command.action as CharacterRestAction)) {
+        try {
+          return {
+            type: command.type,
+            protocolVersion: 2,
+            requestId: command.requestId,
+            name: characterNameKey(command.name),
+            generation: command.generation as number,
+            action: command.action as CharacterRestAction,
+          }
+        } catch { break }
       }
       break
     case 'map.setSpotlight':

@@ -43,6 +43,8 @@ function project(room: RoomV2Model, pending: PendingOperation[], actorId: string
       view = { ...view, statusDefs: (view.statusDefs ?? []).filter(item => item.id !== command.id) }
     } else if (command.type === 'room.setScene') {
       view = { ...view, sceneActive: command.active }
+    } else if (command.type === 'room.setRest') {
+      view = { ...view, activeRest: command.rest }
     } else if (command.type === 'map.setSpotlight') {
       view = { ...view, spotlightTokenId: command.tokenId }
     } else if (command.type === 'enemy.upsert') {

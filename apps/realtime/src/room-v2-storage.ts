@@ -1,4 +1,4 @@
-import { displayedResourceMax, effectiveStatusClearOn, normalizeRoomAutomation, normalizeRoomPermissions, resourcesFromSheet, summaryFromSheet, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomAutomationSettings, type RoomEnemyTemplate, type RoomLogEntry, type RoomPermissions, type RoomStatusDef, type RoomV2Model, type StatusClearOn } from '@dhgc/shared/desktop'
+import { displayedResourceMax, effectiveStatusClearOn, normalizeRoomAutomation, normalizeRoomPermissions, resourcesFromSheet, summaryFromSheet, type ActionInteractionPrompt, type ActionScript, type ActorStatus, type CharacterResources, type CharacterSheetJson, type CharacterSummary, type CombatDamagePrompt, type CountdownClock, type DiceRollRecord, type MutationAck, type RoomAutomationSettings, type RoomEnemyTemplate, type RoomLogEntry, type RoomPermissions, type RoomRestMode, type RoomStatusDef, type RoomV2Model, type StatusClearOn } from '@dhgc/shared/desktop'
 import { MAP_DATA_BYTES, MAP_STROKE_LIMIT, MAP_TOKEN_LIMIT, MAP_VFX_LIMIT, utf8Bytes, type MapGroundVfx, type MapStroke, type MapToken, type RoomMap } from '@dhgc/shared/desktop'
 
 export interface StoredMeta {
@@ -16,7 +16,7 @@ export interface StoredMeta {
 
 export function effectiveGmId(meta: StoredMeta): string | null { return meta.gmId ?? meta.players[0]?.id ?? null }
 
-type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null; automation_json?: string | null; permissions_json?: string | null; character_bindings_json?: string | null; scene_active?: number | null; spotlight_token_id?: string | null }
+type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null; automation_json?: string | null; permissions_json?: string | null; character_bindings_json?: string | null; scene_active?: number | null; active_rest?: string | null; spotlight_token_id?: string | null }
 type CharacterHeader = { name: string; generation: number; position: number }
 type ResourceRow = { resources_json: string }
 type TtlRecord = 'damage_prompts' | 'action_interactions'
@@ -73,6 +73,7 @@ export class RoomV2Storage {
     if (!metaColumns.some(column => column.name === 'permissions_json')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN permissions_json TEXT')
     if (!metaColumns.some(column => column.name === 'character_bindings_json')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN character_bindings_json TEXT')
     if (!metaColumns.some(column => column.name === 'scene_active')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN scene_active INTEGER NOT NULL DEFAULT 0')
+    if (!metaColumns.some(column => column.name === 'active_rest')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN active_rest TEXT')
     if (!metaColumns.some(column => column.name === 'spotlight_token_id')) this.storage.sql.exec('ALTER TABLE panel_v2_meta ADD COLUMN spotlight_token_id TEXT')
     const promptColumns = this.storage.sql.exec<{ name: string }>('PRAGMA table_info(panel_v2_damage_prompts)').toArray()
     if (!promptColumns.some(column => column.name === 'created_at_ms')) this.storage.sql.exec('ALTER TABLE panel_v2_damage_prompts ADD COLUMN created_at_ms INTEGER NOT NULL DEFAULT 0')
@@ -85,7 +86,7 @@ export class RoomV2Storage {
 
   metaRow(): MetaRow | null {
     if (this.deleted) return null
-    return this.storage.sql.exec<MetaRow>('SELECT room_json, seq, fear, xcard_json, automation_json, permissions_json, character_bindings_json, scene_active, spotlight_token_id FROM panel_v2_meta WHERE id = 1').toArray()[0] ?? null
+    return this.storage.sql.exec<MetaRow>('SELECT room_json, seq, fear, xcard_json, automation_json, permissions_json, character_bindings_json, scene_active, active_rest, spotlight_token_id FROM panel_v2_meta WHERE id = 1').toArray()[0] ?? null
   }
 
   resetAfterDelete(): void { this.deleted = true }
@@ -162,6 +163,17 @@ export class RoomV2Storage {
     return this.storage.sql.exec<CharacterHeader>('SELECT name, generation, position FROM panel_v2_characters WHERE name = ?', name).toArray()[0] ?? null
   }
 
+  characterCount(): number {
+    return this.storage.sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM panel_v2_characters').one().count
+  }
+
+  characterLevel(name: string): string | null {
+    const row = this.storage.sql.exec<{ summary_json: string }>('SELECT summary_json FROM panel_v2_characters WHERE name = ?', name).toArray()[0]
+    if (!row) return null
+    const summary = JSON.parse(row.summary_json) as { level?: string | null }
+    return summary.level ?? null
+  }
+
   resources(name: string): CharacterResources | null {
     const row = this.storage.sql.exec<ResourceRow & { source_json: string }>('SELECT r.resources_json, c.source_json FROM panel_v2_resources r JOIN panel_v2_characters c ON c.name = r.name WHERE r.name = ?', name).toArray()[0]
     return row ? readResources(JSON.parse(row.source_json) as CharacterSheetJson, row.resources_json) : null
@@ -224,12 +236,13 @@ export class RoomV2Storage {
     const deleted = this.storage.sql.exec("DELETE FROM panel_v2_statuses WHERE actor_key = ? AND json_extract(status_json, '$.expiresOn') = ?", actorKey, expiry)
     return deleted.rowsWritten > 0 ? this.statuses() : undefined
   }
-  tickStatuses(clearOn: Exclude<StatusClearOn, 'manual'>, actorKey?: string): ActorStatus[] | undefined {
+  tickStatuses(clearOn: Exclude<StatusClearOn, 'manual'> | readonly Exclude<StatusClearOn, 'manual'>[], actorKey?: string): ActorStatus[] | undefined {
+    const targets = Array.isArray(clearOn) ? clearOn : [clearOn]
     const all = this.statuses()
     let changed = false
     const next: ActorStatus[] = []
     for (const status of all) {
-      if ((actorKey !== undefined && status.actorKey !== actorKey) || effectiveStatusClearOn(status) !== clearOn) {
+      if ((actorKey !== undefined && status.actorKey !== actorKey) || !targets.includes(effectiveStatusClearOn(status) as Exclude<StatusClearOn, 'manual'>)) {
         next.push(status)
         continue
       }
@@ -283,6 +296,9 @@ export class RoomV2Storage {
   }
   setSceneActive(active: boolean): void {
     this.storage.sql.exec('UPDATE panel_v2_meta SET scene_active = ? WHERE id = 1', active ? 1 : 0)
+  }
+  setActiveRest(rest: RoomRestMode | null): void {
+    this.storage.sql.exec('UPDATE panel_v2_meta SET active_rest = ? WHERE id = 1', rest)
   }
   setSpotlightTokenId(tokenId: string | null): void {
     this.storage.sql.exec('UPDATE panel_v2_meta SET spotlight_token_id = ? WHERE id = 1', tokenId)
@@ -474,7 +490,7 @@ export class RoomV2Storage {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
           expiresAt: meta.expiresAt, seq: row.seq, gmId,
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
-          characters, characterBindings, characterActions: this.characterActions(), statuses: this.statuses().filter(status => status.visibility !== 'gm_only' || actor === gmId), statusDefs: this.statusDefs(), ...(isGm ? { enemies: this.enemies() } : {}), sceneActive: Boolean(row.scene_active), spotlightTokenId: row.spotlight_token_id ?? null, fear: { value: row.fear, max: 12 }, automation, permissions, clocks: this.clocks(), dice, roomLog: this.roomLog(),
+          characters, characterBindings, characterActions: this.characterActions(), statuses: this.statuses().filter(status => status.visibility !== 'gm_only' || actor === gmId), statusDefs: this.statusDefs(), ...(isGm ? { enemies: this.enemies() } : {}), sceneActive: Boolean(row.scene_active), activeRest: row.active_rest === 'short' || row.active_rest === 'long' ? row.active_rest : null, spotlightTokenId: row.spotlight_token_id ?? null, fear: { value: row.fear, max: 12 }, automation, permissions, clocks: this.clocks(), dice, roomLog: this.roomLog(),
           ...(includeMap ? { map: this.roomMap() } : {}),
           xCard: row.xcard_json ? JSON.parse(row.xcard_json) as RoomV2Model['xCard'] : { active: false, updatedAt: null },
         },

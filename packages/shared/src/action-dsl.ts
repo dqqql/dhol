@@ -21,7 +21,7 @@ export type ActorKey = `pc:${string}` | `enemy:${string}`
 export const toActorKey = (ref: ActorRef): ActorKey => ref.kind === 'character' ? `pc:${ref.name}` : `enemy:${ref.instanceId}`
 export type StatusPolarity = 'buff' | 'debuff' | 'neutral'
 export type StatusExpiry = 'manual' | 'on_next_roll' | 'on_hp_cleared' | 'end_of_scene'
-export type StatusClearOn = 'manual' | 'scene_start' | 'scene_end' | 'spotlight_start' | 'spotlight_end' | 'on_roll'
+export type StatusClearOn = 'manual' | 'scene_start' | 'scene_end' | 'spotlight_start' | 'spotlight_end' | 'on_roll' | 'short_rest' | 'long_rest' | 'any_rest'
 export type StatusEffectKind = 'grant_advantage_against' | 'impose_disadvantage_against' | 'resistance_physical' | 'resistance_magic' | 'prevent_movement' | 'evasion_mod'
 export interface StatusEffect { kind: StatusEffectKind; value?: number }
 export interface ActorStatus {
@@ -107,7 +107,7 @@ const ranges = ['self', 'melee', 'very_close', 'close', 'far', 'very_far'] as co
 const aoeRanges = ['melee', 'very_close', 'close', 'far'] as const
 const polarity = ['buff', 'debuff', 'neutral'] as const
 const expiry = ['manual', 'on_next_roll', 'on_hp_cleared', 'end_of_scene'] as const
-const clearOnValues = ['manual', 'scene_start', 'scene_end', 'spotlight_start', 'spotlight_end', 'on_roll'] as const
+const clearOnValues = ['manual', 'scene_start', 'scene_end', 'spotlight_start', 'spotlight_end', 'on_roll', 'short_rest', 'long_rest', 'any_rest'] as const
 const effectKinds = ['grant_advantage_against', 'impose_disadvantage_against', 'resistance_physical', 'resistance_magic', 'prevent_movement', 'evasion_mod'] as const
 const effectsValid = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8 && value.every(e => record(e) && enums(e.kind, effectKinds) && (e.value === undefined || int(e.value, -99, 99)))
 export function removeStatusStacks(statuses: readonly ActorStatus[], command: {

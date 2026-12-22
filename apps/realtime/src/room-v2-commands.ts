@@ -1,4 +1,4 @@
-import { findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_ENEMIES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type NormalizedEnemyDelivery, type RoomEnemyTemplate, type RoomEvent, type RoomNoticeStep } from '@dhgc/shared/desktop'
+import { characterTierFromLevel, findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_ENEMIES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type NormalizedEnemyDelivery, type RoomEnemyTemplate, type RoomEvent, type RoomNoticeStep, type RoomRestMode } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { buildRoomActionLog } from './room-v2-log'
@@ -11,7 +11,7 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'enemies' | 'enemy' | 'findEnemyBySourceOrName' | 'saveEnemy' | 'deleteEnemy' | 'setSceneActive' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterCount' | 'characterLevel' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'enemies' | 'enemy' | 'findEnemyBySourceOrName' | 'saveEnemy' | 'deleteEnemy' | 'setSceneActive' | 'setActiveRest' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'mapHasVfx' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'> & Partial<Pick<RoomV2Storage, 'deleteTokenLineVfxForToken'>>
 type MapCommand = MutationEnvelope & MapOperation
 function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') && command.type !== 'map.setSpotlight' }
@@ -101,7 +101,7 @@ export class RoomV2Commands {
           : undefined
         const change = this.applyCommand(actor, nickname, command, seq, loadCommandContext(metaRow))
         const skipLog = command.type === 'dice.roll' && command.silentLog === true
-        if (change.event && command.type !== 'room.batch' && !skipLog) {
+        if (change.event && !change.event.log && command.type !== 'room.batch' && !skipLog) {
           const built = buildRoomActionLog(command, change.event, {
             actorName: nickname,
             deletedClockName,
@@ -223,7 +223,7 @@ export class RoomV2Commands {
         change.write()
         if (change.event?.log) this.db.saveRoomLog(seq, change.event.log)
         if (change.event) this.db.advance(seq,
-          change.event.type === 'room.fearChanged' || change.event.type === 'dice.rolled' ? change.event.fear?.value : undefined,
+          change.event.type === 'room.fearChanged' || change.event.type === 'dice.rolled' || change.event.type === 'room.restChanged' ? change.event.fear?.value : undefined,
           change.event.type === 'xcard.changed' ? change.event.xCard : undefined,
           change.event.type === 'room.automationChanged' ? change.event.automation : undefined,
           change.event.type === 'room.permissionsChanged' ? change.event.permissions : undefined)
@@ -515,6 +515,222 @@ export class RoomV2Commands {
             const ticked = this.db.tickStatuses?.(command.active ? 'scene_start' : 'scene_end')
             if (ticked) event.statuses = ticked
           }
+        },
+      }
+    }
+    if (command.type === 'room.setRest') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可开启或结束休整')
+      const currentRest: RoomRestMode | null = metaRow.active_rest === 'short' || metaRow.active_rest === 'long' ? metaRow.active_rest : null
+      if (command.rest === currentRest) return { event: null, write: () => undefined }
+      if (command.rest === 'short' && currentRest === 'long') throw new CommandFailure('INVALID_COMMAND', '请先结束当前长休')
+      if (command.rest === 'long' && currentRest === 'short') throw new CommandFailure('INVALID_COMMAND', '请先结束当前短休')
+      if (command.rest === null) {
+        const action = currentRest === 'short' ? '结束短休' : '结束长休'
+        const event: Extract<RoomEvent, { type: 'room.restChanged' }> = {
+          type: 'room.restChanged',
+          requestId,
+          seq,
+          activeRest: null,
+          log: {
+            id: crypto.randomUUID(),
+            text: action,
+            createdAt: new Date().toISOString(),
+            actorId: actor,
+            actorName: nickname,
+            tag: '房间',
+            notice: { kind: 'room.restChanged', actor: nickname, action, category: '房间' },
+          },
+        }
+        return {
+          event,
+          write: () => {
+            this.db.setActiveRest?.(null)
+            metaRow.active_rest = null
+          },
+        }
+      }
+      const isLong = command.rest === 'long'
+      const charCount = isLong ? Math.max(1, this.db.characterCount?.() ?? 1) : 0
+      const rolled = rollDicePool({
+        mode: 'standard',
+        modifier_mode: 'normal',
+        dice: [{ sides: 4, count: 1 }],
+        modifier: charCount,
+        repeat: 1,
+        label: isLong ? '长休恐惧' : '短休恐惧',
+      }, { nextInt: this.options.randomInt ?? randomInt })
+      const roll: DiceRollRecord = {
+        id: crypto.randomUUID(),
+        created_at: new Date().toISOString(),
+        actor_player_id: actor,
+        actor_name: nickname,
+        normalized_formula: rolled.normalizedFormula,
+        request: rolled.request,
+        mode: 'standard',
+        modifier_mode: 'normal',
+        results: rolled.results,
+      }
+      const dieValue = rolled.results[0]?.terms[0]?.rolls[0] ?? 1
+      const rolledTotal = rolled.results[0]?.total ?? (dieValue + charCount)
+      const beforeFear = metaRow.fear
+      const afterFear = Math.min(12, beforeFear + rolledTotal)
+      const fear = { value: afterFear, max: 12 }
+      const action = isLong ? '开始长休' : '开始短休'
+      const rollDetail = isLong ? `1d4[${dieValue}]+${charCount}=${rolledTotal}` : `1d4[${dieValue}]=${rolledTotal}`
+      const resultText = `恐惧 +${rolledTotal} (${beforeFear}→${afterFear})`
+      const event: Extract<RoomEvent, { type: 'room.restChanged' }> = {
+        type: 'room.restChanged',
+        requestId,
+        seq,
+        activeRest: command.rest,
+        fear,
+        roll,
+        log: {
+          id: crypto.randomUUID(),
+          text: `${action}：${rollDetail}，恐惧 ${beforeFear}→${afterFear}`,
+          createdAt: new Date().toISOString(),
+          actorId: actor,
+          actorName: nickname,
+          tag: '房间',
+          notice: {
+            kind: 'room.restChanged',
+            actor: nickname,
+            action,
+            result: resultText,
+            category: '房间',
+            steps: [{ label: '恐惧掷骰', value: rollDetail }],
+          },
+        },
+      }
+      return {
+        event,
+        write: () => {
+          this.db.setActiveRest?.(command.rest)
+          metaRow.active_rest = command.rest
+          metaRow.fear = afterFear
+          this.db.saveDice(seq, roll)
+          if (automation.statusAutomationEnabled) {
+            const ticked = this.db.tickStatuses?.(isLong ? ['long_rest', 'any_rest'] : ['short_rest', 'any_rest'])
+            if (ticked) event.statuses = ticked
+          }
+        },
+      }
+    }
+    if (command.type === 'character.restAction') {
+      const currentRest: RoomRestMode | null = metaRow.active_rest === 'short' || metaRow.active_rest === 'long' ? metaRow.active_rest : null
+      if (!currentRest) throw new CommandFailure('INVALID_COMMAND', '当前未处于休整阶段')
+      const header = this.db.characterHeader(command.name)
+      const previous = header ? this.db.resources(command.name) : null
+      if (!header || header.generation !== command.generation || !previous) {
+        throw new CommandFailure('CHARACTER_REPLACED', '角色已重新投递，旧修改未应用')
+      }
+      const owner = bindings[command.name]
+      if (actor !== gmId && owner !== actor) throw new CommandFailure('FORBIDDEN', '仅角色操控者或 GM 可执行休整动作')
+      const restLabel = currentRest === 'short' ? '短休' : '长休'
+      const resources = { ...previous }
+      let roll: DiceRollRecord | undefined
+      let cleared: number | undefined
+      let hopeDelta: number | undefined
+      let actionLabel = ''
+      let resultText = ''
+      let logText = ''
+      if (command.action === 'gain_hope_1' || command.action === 'gain_hope_2') {
+        const delta = command.action === 'gain_hope_1' ? 1 : 2
+        const cap = Math.min(6, previous.hopeMax)
+        const nextHope = Math.max(previous.hope, Math.min(cap, previous.hope + delta))
+        hopeDelta = nextHope - previous.hope
+        resources.hope = nextHope
+        actionLabel = `${restLabel}·+${delta} 希望`
+        resultText = `希望 ${previous.hope}→${nextHope}`
+        logText = `${command.name} ${actionLabel}：${resultText}`
+      } else {
+        const trackMeta = command.action === 'heal_hp'
+          ? { key: 'hp' as const, shortName: '恢复生命', longName: '回满生命', unit: '生命' }
+          : command.action === 'clear_stress'
+            ? { key: 'stress' as const, shortName: '缓解压力', longName: '清零压力', unit: '压力' }
+            : { key: 'armor' as const, shortName: '修理护甲', longName: '修满护甲', unit: '护甲' }
+        const track = [...previous[trackMeta.key]]
+        const clearSlots = (limit: number) => {
+          let count = 0
+          for (let index = track.length - 1; index >= 0 && count < limit; index--) {
+            if (track[index]) {
+              track[index] = false
+              count++
+            }
+          }
+          return count
+        }
+        if (currentRest === 'short') {
+          const tier = characterTierFromLevel(this.db.characterLevel?.(command.name))
+          actionLabel = `${restLabel}·${trackMeta.shortName}`
+          const rolled = rollDicePool({
+            mode: 'standard',
+            modifier_mode: 'normal',
+            dice: [{ sides: 4, count: 1 }],
+            modifier: tier,
+            repeat: 1,
+            source_character_name: command.name,
+            label: actionLabel,
+          }, { nextInt: this.options.randomInt ?? randomInt })
+          roll = {
+            id: crypto.randomUUID(),
+            created_at: new Date().toISOString(),
+            actor_player_id: actor,
+            actor_name: nickname,
+            normalized_formula: rolled.normalizedFormula,
+            request: rolled.request,
+            mode: 'standard',
+            modifier_mode: 'normal',
+            results: rolled.results,
+            source_character_name: command.name,
+          }
+          const dieValue = rolled.results[0]?.terms[0]?.rolls[0] ?? 1
+          const total = rolled.results[0]?.total ?? (dieValue + tier)
+          cleared = clearSlots(total)
+          resources[trackMeta.key] = track
+          resultText = `1d4[${dieValue}]+${tier}=${total}，清除 ${cleared} 格${trackMeta.unit}`
+          logText = `${command.name} ${actionLabel}：${resultText}`
+        } else {
+          actionLabel = `${restLabel}·${trackMeta.longName}`
+          cleared = clearSlots(track.length)
+          resources[trackMeta.key] = track
+          resultText = cleared > 0 ? `清除全部 ${cleared} 格${trackMeta.unit}` : `无已标记${trackMeta.unit}`
+          logText = `${command.name} ${actionLabel}：${resultText}`
+        }
+      }
+      const event: Extract<RoomEvent, { type: 'character.restActionResolved' }> = {
+        type: 'character.restActionResolved',
+        requestId,
+        seq,
+        name: command.name,
+        generation: command.generation,
+        rest: currentRest,
+        action: command.action,
+        resources,
+        ...(roll ? { roll } : {}),
+        ...(cleared !== undefined ? { cleared } : {}),
+        ...(hopeDelta !== undefined ? { hopeDelta } : {}),
+        log: {
+          id: crypto.randomUUID(),
+          text: logText,
+          createdAt: new Date().toISOString(),
+          actorId: actor,
+          actorName: nickname,
+          tag: '资源',
+          notice: {
+            kind: 'character.restAction',
+            actor: command.name,
+            action: actionLabel,
+            result: resultText,
+            category: '资源',
+          },
+        },
+      }
+      return {
+        event,
+        write: () => {
+          this.db.saveResources(command.name, resources)
+          if (roll) this.db.saveDice(seq, roll)
         },
       }
     }

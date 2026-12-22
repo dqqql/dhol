@@ -8,6 +8,21 @@ import type { RoomEnemyTemplate } from './enemy'
 
 export type RuleSetId = 'daggerheart' | 'rhodes-island'
 export type TrackResource = 'hp' | 'stress' | 'armor' | 'gold'
+export type RoomRestMode = 'short' | 'long'
+export const CHARACTER_REST_ACTIONS = ['heal_hp', 'clear_stress', 'repair_armor', 'gain_hope_1', 'gain_hope_2'] as const
+export type CharacterRestAction = (typeof CHARACTER_REST_ACTIONS)[number]
+
+export function characterTierFromLevel(level: string | number | null | undefined): 1 | 2 | 3 | 4 {
+  const parsed = typeof level === 'number'
+    ? Math.trunc(level)
+    : typeof level === 'string'
+      ? Number.parseInt(level.match(/-?\d+/)?.[0] ?? '', 10)
+      : Number.NaN
+  if (!Number.isFinite(parsed) || parsed <= 1) return 1
+  if (parsed <= 4) return 2
+  if (parsed <= 7) return 3
+  return 4
+}
 export interface CharacterIndicator { id: string; name: string; value: number }
 export interface CharacterResources {
   hope: number
@@ -166,6 +181,7 @@ export interface RoomV2Model {
   statuses?: ActorStatus[]
   statusDefs?: RoomStatusDef[]
   sceneActive?: boolean
+  activeRest?: RoomRestMode | null
   spotlightTokenId?: string | null
   betaFeaturesEnabled?: boolean
   characterActions?: Record<string, ActionScript[]>

@@ -401,7 +401,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     // Action batches and rolls already execute visible effects in their initiating runner.
     const manual = event.type === 'character.resourcesChanged' || event.type === 'combat.damageResolved' ||
       event.type === 'map.spotlightChanged' || event.type === 'map.token.deleted' ||
-      event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'status.changed'
+      event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'room.restChanged' || event.type === 'status.changed'
     const action = event.type === 'room.batched' || event.type === 'dice.rolled' && event.statusActor
     const meta = gmOnlyBroadcast || publicEvent !== event || manual || action ? this.db.meta() : null
     const gmId = meta && effectiveGmId(meta)

@@ -1404,6 +1404,10 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
             statuses={room.statuses}
             onApplyStatus={applyStatusWithTriggers}
             onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
+            activeRest={room.activeRest ?? null}
+            myBoundCharacterName={myBoundCharacterName}
+            onSetRest={isGm ? rest => submit({ type: 'room.setRest', rest }) : undefined}
+            onRestAction={(character, action) => submit({ type: 'character.restAction', name: character.name, generation: character.generation, action })}
           />
 
           {/* 模块三：掷骰 (对称三栏：房间记录 + 掷骰操作 + 掷骰记录) */}

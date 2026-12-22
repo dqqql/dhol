@@ -18,7 +18,7 @@ function ensureDialogPolyfill() {
   }
 }
 
-it('keeps outer room toolbar minimal (X卡, 分享链接, 切换身份, 更多) and tucks secondary actions into 更多 menu', () => {
+it('keeps outer room toolbar minimal (X卡, 分享链接, 退出房间, 更多) and tucks secondary actions into 更多 menu', () => {
   const common = { roomName: '测试房间', inviteCode: 'ABC123', status: 'ready', onExport: vi.fn(), onLeave: vi.fn() }
   const html = renderToStaticMarkup(
     <RoomToolbar
@@ -33,7 +33,7 @@ it('keeps outer room toolbar minimal (X卡, 分享链接, 切换身份, 更多) 
   )
   expect(html).toContain('X卡')
   expect(html).toContain('分享链接')
-  expect(html).toContain('切换身份')
+  expect(html).toContain('退出房间')
   expect(html).toContain('更多')
   // Secondary entries are tucked inside the closed 更多 dropdown
   expect(html).not.toContain('状态编辑器')
@@ -143,7 +143,7 @@ it('never offers GM claim or transfer to a player', () => {
   expect(node.textContent).not.toContain('认领 GM')
   expect(node.textContent).not.toContain('转交 GM')
   expect(node.querySelector('.room-members-popover__action')).toBeNull()
-  expect(node.textContent).toContain('切换身份')
+  expect(node.textContent).toContain('退出房间')
   expect(onEvictMember).not.toHaveBeenCalled()
   act(() => root.unmount())
 })

@@ -31,6 +31,18 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
     case 'status.changed': return { ...base, statuses: event.statuses }
     case 'statusDef.changed': return { ...base, statusDefs: event.statusDefs }
     case 'room.sceneChanged': return { ...base, sceneActive: event.sceneActive, ...(event.statuses ? { statuses: event.statuses } : {}) }
+    case 'room.restChanged': return {
+      ...base,
+      activeRest: event.activeRest,
+      ...(event.fear ? { fear: event.fear } : {}),
+      ...(event.roll ? { dice: [...room.dice, event.roll].slice(-50) } : {}),
+      ...(event.statuses ? { statuses: event.statuses } : {}),
+    }
+    case 'character.restActionResolved': return {
+      ...base,
+      characters: room.characters.map(character => character.name === event.name && character.generation === event.generation ? { ...character, resources: event.resources } : character),
+      ...(event.roll ? { dice: [...room.dice, event.roll].slice(-50) } : {}),
+    }
     case 'map.spotlightChanged': return { ...base, spotlightTokenId: event.spotlightTokenId, ...(event.statuses ? { statuses: event.statuses } : {}) }
     case 'room.batched': return event.events.filter(inner => inner.type !== 'room.logAppended').reduce((state, inner) => applyRoomEvent(state, { ...inner, seq: event.seq }), base)
     case 'action.interactionPrompted':

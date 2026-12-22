@@ -115,7 +115,7 @@ export default function RoomToolbar({
           <button type="button" className="button button--ghost" onClick={() => setShareLink('')}>关闭分享链接</button>
         </div>}
       </div>
-      <button type="button" className="button button--ghost" onClick={onLeave}>切换身份</button>
+      <button type="button" className="button button--ghost" onClick={onLeave}>退出房间</button>
       <div className="room-more" ref={moreRef}>
         <button
           type="button"

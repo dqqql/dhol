@@ -30,6 +30,9 @@ export const STATUS_CLEAR_ON_VALUES: readonly StatusClearOn[] = [
   'spotlight_start',
   'spotlight_end',
   'on_roll',
+  'short_rest',
+  'long_rest',
+  'any_rest',
 ]
 
 export const STATUS_NUMERIC_MODIFIER_KINDS = [
@@ -106,6 +109,9 @@ export const STATUS_TRIGGER_WHEN_VALUES = [
   'on_damage_taken',
   'on_armor_marked',
   'on_applied',
+  'short_rest',
+  'long_rest',
+  'any_rest',
 ] as const
 export type StatusTriggerWhen = (typeof STATUS_TRIGGER_WHEN_VALUES)[number]
 
@@ -243,6 +249,9 @@ export const STATUS_CLEAR_ON_ZH: Record<StatusClearOn, string> = {
   spotlight_start: '聚焦开始',
   spotlight_end: '聚焦结束',
   on_roll: '进行掷骰',
+  short_rest: '短休时',
+  long_rest: '长休时',
+  any_rest: '休息时',
 }
 
 export const STATUS_ROLL_SCOPE_ZH: Record<StatusRollScope, string> = {
@@ -285,6 +294,9 @@ export const STATUS_TRIGGER_WHEN_ZH: Record<StatusTriggerWhen, string> = {
   on_damage_taken: '受到伤害时',
   on_armor_marked: '标记护甲槽时',
   on_applied: '施加状态时',
+  short_rest: '短休时',
+  long_rest: '长休时',
+  any_rest: '休息时',
 }
 
 export const BUILTIN_ROOM_STATUS_DEFS: readonly RoomStatusDef[] = [

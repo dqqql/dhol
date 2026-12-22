@@ -351,10 +351,48 @@ input, select, textarea {
 .section-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   padding: 0 0 10px;
   border-bottom: 2px solid var(--border);
   margin-bottom: 16px;
+}
+
+.section-head__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.rest-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rest-btn {
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.rest-btn.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on-color);
+}
+
+.rest-btn.is-active:hover:not(:disabled) {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on-color);
+  filter: brightness(0.92);
 }
 
 .section-title {
