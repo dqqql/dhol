@@ -166,4 +166,17 @@ describe('room rest commands', () => {
     }
     expect(h.state().statuses.some(item => item.id === 's-bleed')).toBe(false)
   })
+
+  it('persists fear when room.setRest runs inside room.batch', async () => {
+    const h = createRestHarness({ initialFear: 3 })
+    const res = await h.commands.mutate('gm-1', '主持人', {
+      type: 'room.batch',
+      commands: [{ type: 'room.setRest', rest: 'short' }],
+      requestId: 'batch-rest-1',
+      protocolVersion: 2,
+    })
+    expect(res.event?.type).toBe('room.batched')
+    expect(h.state().activeRest).toBe('short')
+    expect(h.state().fear).toBe(6) // 3 + 3 persisted via batch advance
+  })
 })

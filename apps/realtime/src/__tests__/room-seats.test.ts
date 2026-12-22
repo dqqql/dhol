@@ -186,4 +186,23 @@ describe('authoritative room seats', () => {
       expect.objectContaining({ type: 'character.restActionResolved', statusExecutor: 'all' }),
     ])
   })
+  it('nominates modern GM with statusExecutor=all on batched rest events even when initiator === gmId', async () => {
+    const h = harness()
+    const legacyPl = await h.connect(undefined, 'legacy-pl', true)
+    const modernGm = await h.connect('gm', 'gm')
+    legacyPl.socket.sent.length = 0
+    modernGm.socket.sent.length = 0
+    const publish = h.room as unknown as { broadcast(event: unknown, actorId?: string): void }
+    publish.broadcast({
+      type: 'room.batched',
+      events: [{ type: 'room.restChanged', activeRest: 'short', seq: 2, requestId: 'b-rest' }],
+      seq: 2,
+      requestId: 'b-rest',
+    }, 'gm')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(legacyPl.socket.sent.map(item => item.type)).toEqual(['room.snapshot'])
+    expect(modernGm.socket.sent).toEqual([
+      expect.objectContaining({ type: 'room.batched', statusExecutor: 'all' }),
+    ])
+  })
 })

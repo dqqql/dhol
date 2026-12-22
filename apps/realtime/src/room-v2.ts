@@ -417,9 +417,11 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       const session = socket.deserializeAttachment() as RoomV2Session | null
       return Boolean(session && session.exp > Date.now() / 1000 && !isLegacyRestSocket(session))
     })
-    const executor = manual
-      ? (isRestEvent ? socketFor(gmId, true) || socketFor(initiator, true) || anyModernSocket() : socketFor(gmId) || socketFor(initiator))
-      : action && initiator !== gmId ? socketFor(gmId) : null
+    const executor = isRestEvent
+      ? socketFor(gmId, true) || socketFor(initiator, true) || anyModernSocket()
+      : manual
+        ? socketFor(gmId) || socketFor(initiator)
+        : action && initiator !== gmId ? socketFor(gmId) : null
     let gmJson: string | undefined
     let playerJson: string | undefined
     for (const socket of sockets) {
@@ -432,7 +434,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
         if (gmOnlyBroadcast && session?.playerId !== gmId) continue
         if (socket === executor) {
           const view = session?.playerId === gmId ? event : publicEvent
-          socket.send(JSON.stringify({ ...view, statusExecutor: manual ? 'all' : 'hidden' }))
+          socket.send(JSON.stringify({ ...view, statusExecutor: manual || isRestEvent ? 'all' : 'hidden' }))
         } else if (publicEvent === event || session?.playerId === gmId) socket.send(gmJson ??= JSON.stringify(event))
         else socket.send(playerJson ??= JSON.stringify(publicEvent))
       } catch { /* closed socket */ }

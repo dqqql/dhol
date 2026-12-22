@@ -395,6 +395,7 @@ export class RoomV2Commands {
           if (item.type !== 'room.logAppended') write()
           event.events.push(item)
           if (item.type === 'room.fearChanged') this.db.advance(seq, item.fear.value)
+          else if (item.type === 'room.restChanged' && item.fear) this.db.advance(seq, item.fear.value)
           else if (item.type === 'room.automationChanged') this.db.advance(seq, undefined, undefined, item.automation)
           else if (item.type === 'room.permissionsChanged') this.db.advance(seq, undefined, undefined, undefined, item.permissions)
           else if (item.type === 'xcard.changed') this.db.advance(seq, undefined, item.xCard)
