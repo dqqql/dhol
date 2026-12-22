@@ -138,4 +138,29 @@ describe('authoritative room seats', () => {
     expect((await h.connect('gm')).socket.closed).toBeNull()
     expect((await h.connect('character:阿风')).socket.closed).toBeNull()
   })
+  it('sends room.snapshot to legacy stable sockets on rest events while nominating statusExecutor on modern sockets', async () => {
+    const h = harness()
+    const legacyPl = await h.connect(undefined, 'legacy-pl', true)
+    const modernGm = await h.connect('gm', 'gm')
+    legacyPl.socket.sent.length = 0
+    modernGm.socket.sent.length = 0
+    const publish = h.room as unknown as { broadcast(event: unknown, actorId?: string): void }
+    publish.broadcast({ type: 'room.restChanged', activeRest: 'short', seq: 2, requestId: 'rest-1' }, 'gm')
+    publish.broadcast({
+      type: 'character.restActionResolved',
+      name: '阿风',
+      generation: 1,
+      rest: 'short',
+      action: 'heal_hp',
+      resources: { hope: 2, hopeMax: 6, hp: [false], stress: [false], armor: [false] },
+      seq: 3,
+      requestId: 'rest-2',
+    }, 'gm')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(legacyPl.socket.sent.map(item => item.type)).toEqual(['room.snapshot', 'room.snapshot'])
+    expect(modernGm.socket.sent).toEqual([
+      expect.objectContaining({ type: 'room.restChanged', statusExecutor: 'all' }),
+      expect.objectContaining({ type: 'character.restActionResolved', statusExecutor: 'all' }),
+    ])
+  })
 })

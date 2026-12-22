@@ -159,4 +159,80 @@ describe('rest UI controls and status triggers', () => {
     expect(logTexts.some(text => text.includes('短休时'))).toBe(true)
     expect(logTexts.some(text => text.includes('休息时'))).toBe(true)
   })
+
+  it('renders 玩家 section header and GM rest toggles even when room has zero characters', () => {
+    const onSetRest = vi.fn()
+    const container = mount(
+      <CharacterPanelBoard
+        roomId="empty-room"
+        characters={[]}
+        page={0}
+        ready
+        onPage={vi.fn()}
+        onHope={vi.fn()}
+        onMark={vi.fn()}
+        onDetail={vi.fn()}
+        onDelete={vi.fn()}
+        onAddIndicator={vi.fn()}
+        onAdjustIndicator={vi.fn()}
+        onQuickRollStat={vi.fn()}
+        isGm
+        activeRest={null}
+        onSetRest={onSetRest}
+      />,
+    )
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('.section-head .rest-btn')]
+    expect(buttons.map(btn => btn.textContent)).toEqual(['开始短休', '开始长休'])
+    expect(container.querySelector('.empty-state')?.textContent).toContain('暂无角色')
+    act(() => { buttons[0].click() })
+    expect(onSetRest).toHaveBeenCalledWith('short')
+  })
+
+  it('fires threshold status triggers on character.restActionResolved when resource crosses threshold', async () => {
+    const room = createRoomV2Fixture()
+    const char = room.characters[0]!
+    char.resources.hp = [true, true, true, false, false, false]
+    room.automation = { ...room.automation!, statusAutomationEnabled: true }
+    room.statusDefs = [{
+      id: 'recovery_threshold',
+      name: '重振旗鼓',
+      polarity: 'buff',
+      clearOn: 'manual',
+      modifiers: [],
+      triggers: [{
+        id: 't_thresh',
+        when: 'on_roll',
+        triggerMode: 'threshold',
+        threshold: { metric: 'hpMarked', op: '<=', value: 1 },
+        blocks: [{ id: 'b1', kind: 'modify_resource', target: 'self', resource: 'hope', mode: 'add', amount: 1 }],
+      }],
+    }]
+    room.statuses = [{
+      id: 'st-thresh',
+      actorKey: `pc:${char.name}`,
+      statusId: 'recovery_threshold',
+      label: '重振旗鼓',
+      polarity: 'buff',
+      stacks: 1,
+      visibility: 'public',
+      expiresOn: 'manual',
+      clearOn: 'manual',
+    }]
+    const submitted: Array<Record<string, unknown>> = []
+    const submit = vi.fn((cmd: Record<string, unknown>) => { submitted.push(cmd); return 'req-2' })
+    await runCommittedTriggers(room, {
+      type: 'character.restActionResolved',
+      name: char.name,
+      generation: char.generation,
+      rest: 'short',
+      action: 'heal_hp',
+      resources: { ...char.resources, hp: [false, false, false, false, false, false] },
+      seq: room.seq + 1,
+      requestId: 'r-heal',
+      statusExecutor: 'all',
+    }, { submit, waitForCommit: vi.fn(), waitForEvent: vi.fn() } as never)
+
+    const logTexts = submitted.filter(cmd => cmd.type === 'room.appendLog').map(cmd => String(cmd.text ?? ''))
+    expect(logTexts.some(text => text.includes('重振旗鼓') && text.includes('生命已标记 <= 1'))).toBe(true)
+  })
 })

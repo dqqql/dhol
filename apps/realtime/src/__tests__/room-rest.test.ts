@@ -58,6 +58,11 @@ function createRestHarness(options?: { statusAutomationEnabled?: boolean; initia
     clearRoomLog: () => { logs.length = 0 },
     setActiveRest: rest => { activeRest = rest },
     statuses: () => statuses,
+    expireStatuses: (actorKey, expiry) => {
+      const before = statuses.length
+      statuses = statuses.filter(status => !(status.actorKey === actorKey && status.expiresOn === expiry))
+      return statuses.length !== before ? [...statuses] : undefined
+    },
     tickStatuses: clearOn => {
       const targets = Array.isArray(clearOn) ? clearOn : [clearOn]
       const before = statuses.length
@@ -138,5 +143,27 @@ describe('room rest commands', () => {
     const onLong = createRestHarness({ statusAutomationEnabled: true })
     await onLong.commands.mutate('gm-1', '主持人', { type: 'room.setRest', rest: 'long', requestId: 'on2', protocolVersion: 2 })
     expect(onLong.state().statuses.map(item => item.id)).toEqual(['s-short'])
+  })
+
+  it('expires on_hp_cleared statuses when character.restAction heals HP under status automation', async () => {
+    const h = createRestHarness({ statusAutomationEnabled: true })
+    h.state().statuses.push({
+      id: 's-bleed',
+      actorKey: 'pc:卡亚',
+      statusId: 'bleed',
+      label: '流血',
+      polarity: 'debuff',
+      stacks: 1,
+      visibility: 'public',
+      expiresOn: 'on_hp_cleared',
+      clearOn: 'manual',
+    })
+    await h.commands.mutate('gm-1', '主持人', { type: 'room.setRest', rest: 'short', requestId: 'r-start', protocolVersion: 2 })
+    const res = await h.commands.mutate('pl-1', '玩家甲', { type: 'character.restAction', name: '卡亚', generation: 1, action: 'heal_hp', requestId: 'r-heal', protocolVersion: 2 })
+    expect(res.event?.type).toBe('character.restActionResolved')
+    if (res.event?.type === 'character.restActionResolved') {
+      expect(res.event.statuses?.some(item => item.id === 's-bleed')).toBe(false)
+    }
+    expect(h.state().statuses.some(item => item.id === 's-bleed')).toBe(false)
   })
 })

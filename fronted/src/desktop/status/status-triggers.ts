@@ -361,6 +361,8 @@ export async function runCommittedTriggers(previous: RoomV2Model, event: RoomEve
         if (item.resources.armor.some((mark, i) => mark && !old.armor[i])) await run('on_armor_marked', `pc:${name}`)
         await runThreshold(`pc:${name}`, before)
       }
+    } else if (item.type === 'character.restActionResolved') {
+      await runThreshold(`pc:${item.name}`, before)
     } else if (item.type === 'map.token.changed' && item.token.binding?.kind === 'enemy') {
       const old = before.map?.tokens.find(token => token.id === item.token.id)?.enemyStatus
       const key = `enemy:${item.token.binding.enemyId}` as const

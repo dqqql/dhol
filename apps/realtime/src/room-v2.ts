@@ -399,9 +399,11 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event) : event
     // Delegate committed manual operations once, even when the GM has multiple tabs.
     // Action batches and rolls already execute visible effects in their initiating runner.
-    const manual = event.type === 'character.resourcesChanged' || event.type === 'combat.damageResolved' ||
+    const manual = event.type === 'character.resourcesChanged' || event.type === 'character.restActionResolved' || event.type === 'combat.damageResolved' ||
       event.type === 'map.spotlightChanged' || event.type === 'map.token.deleted' ||
       event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'room.restChanged' || event.type === 'status.changed'
+    const isRestEvent = event.type === 'room.restChanged' || event.type === 'character.restActionResolved' ||
+      (event.type === 'room.batched' && event.events.some(item => item.type === 'room.restChanged' || item.type === 'character.restActionResolved'))
     const action = event.type === 'room.batched' || event.type === 'dice.rolled' && event.statusActor
     const meta = gmOnlyBroadcast || publicEvent !== event || manual || action ? this.db.meta() : null
     const gmId = meta && effectiveGmId(meta)
@@ -416,7 +418,11 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     let playerJson: string | undefined
     for (const socket of sockets) {
       try {
-        const session = gmId ? socket.deserializeAttachment() as RoomV2Session | null : null
+        const session = gmId || isRestEvent ? socket.deserializeAttachment() as RoomV2Session | null : null
+        if (isRestEvent && session && session.seatProtocol !== 1 && !session.seat && session.exp > Date.now() / 1000) {
+          void this.sendSnapshot(socket, session, []).catch(() => undefined)
+          continue
+        }
         if (gmOnlyBroadcast && session?.playerId !== gmId) continue
         if (socket === executor) {
           const view = session?.playerId === gmId ? event : publicEvent

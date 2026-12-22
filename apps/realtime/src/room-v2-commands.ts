@@ -731,6 +731,9 @@ export class RoomV2Commands {
         write: () => {
           this.db.saveResources(command.name, resources)
           if (roll) this.db.saveDice(seq, roll)
+          if (automation.statusAutomationEnabled && command.action === 'heal_hp' && (cleared ?? 0) > 0) {
+            event.statuses = this.db.expireStatuses?.(`pc:${command.name}`, 'on_hp_cleared')
+          }
         },
       }
     }

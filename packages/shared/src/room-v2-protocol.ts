@@ -108,7 +108,7 @@ export type RoomEvent = EventBase & (
   | { type: 'statusDef.changed'; statusDefs: RoomStatusDef[] }
   | { type: 'room.sceneChanged'; sceneActive: boolean; statuses?: ActorStatus[] }
   | { type: 'room.restChanged'; activeRest: RoomRestMode | null; fear?: { value: number; max: number }; roll?: DiceRollRecord; statuses?: ActorStatus[] }
-  | { type: 'character.restActionResolved'; name: string; generation: number; rest: RoomRestMode; action: CharacterRestAction; resources: CharacterResources; roll?: DiceRollRecord; cleared?: number; hopeDelta?: number }
+  | { type: 'character.restActionResolved'; name: string; generation: number; rest: RoomRestMode; action: CharacterRestAction; resources: CharacterResources; roll?: DiceRollRecord; cleared?: number; hopeDelta?: number; statuses?: ActorStatus[] }
   | { type: 'map.spotlightChanged'; spotlightTokenId: string | null; statuses?: ActorStatus[] }
   | { type: 'room.batched'; events: RoomEvent[] }
   | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }

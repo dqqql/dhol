@@ -119,8 +119,6 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
     </div>
   ) : null
 
-  if (!characters.length) return <section className="empty-state"><h2>暂无角色</h2></section>
-
   return <section aria-label="玩家" className="players-section">
     <div className="section-head">
       <div className="section-head__main">
@@ -128,6 +126,10 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
         {restBar}
       </div>
     </div>
+    {!characters.length ? (
+      <div className="empty-state"><h2>暂无角色</h2></div>
+    ) : (
+    <>
     <div className="character-grid">
       {charactersOnPage(characters, safePage).map(character => {
         const key = `${character.name}:${character.generation}`
@@ -169,6 +171,8 @@ export default function CharacterPanelBoard({ roomId, characters, page, ready, t
         <span>第 {safePage + 1} / {pages} 页</span>
         <button type="button" disabled={safePage === pages - 1} onClick={() => onPage(safePage + 1)}>下一页</button>
       </nav>
+    )}
+    </>
     )}
 
     {/* 移除角色确认弹窗 */}
