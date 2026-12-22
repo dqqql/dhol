@@ -163,4 +163,27 @@ describe('authoritative room seats', () => {
       expect.objectContaining({ type: 'character.restActionResolved', statusExecutor: 'all' }),
     ])
   })
+  it('nominates modern PL as statusExecutor on rest events when GM is a legacy stable socket', async () => {
+    const h = harness()
+    const legacyGm = await h.connect(undefined, 'creator', true)
+    const modernPl = await h.connect('character:阿风', 'modern-pl')
+    legacyGm.socket.sent.length = 0
+    modernPl.socket.sent.length = 0
+    const publish = h.room as unknown as { broadcast(event: unknown, actorId?: string): void }
+    publish.broadcast({
+      type: 'character.restActionResolved',
+      name: '阿风',
+      generation: 1,
+      rest: 'short',
+      action: 'heal_hp',
+      resources: { hope: 2, hopeMax: 6, hp: [false], stress: [false], armor: [false] },
+      seq: 2,
+      requestId: 'rest-mixed-1',
+    }, 'modern-pl')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(legacyGm.socket.sent.map(item => item.type)).toEqual(['room.snapshot'])
+    expect(modernPl.socket.sent).toEqual([
+      expect.objectContaining({ type: 'character.restActionResolved', statusExecutor: 'all' }),
+    ])
+  })
 })

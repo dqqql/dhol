@@ -404,23 +404,29 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'room.restChanged' || event.type === 'status.changed'
     const isRestEvent = event.type === 'room.restChanged' || event.type === 'character.restActionResolved' ||
       (event.type === 'room.batched' && event.events.some(item => item.type === 'room.restChanged' || item.type === 'character.restActionResolved'))
+    const isLegacyRestSocket = (session: RoomV2Session | null) => Boolean(isRestEvent && session && session.seatProtocol !== 1 && !session.seat)
     const action = event.type === 'room.batched' || event.type === 'dice.rolled' && event.statusActor
     const meta = gmOnlyBroadcast || publicEvent !== event || manual || action ? this.db.meta() : null
     const gmId = meta && effectiveGmId(meta)
     const initiator = actorId ?? event.log?.actorId
-    const socketFor = (id?: string | null) => id && sockets.find(socket => {
+    const socketFor = (id?: string | null, requireModern = false) => id && sockets.find(socket => {
       const session = socket.deserializeAttachment() as RoomV2Session | null
-      return session?.playerId === id && session.exp > Date.now() / 1000
+      return session?.playerId === id && session.exp > Date.now() / 1000 && (!requireModern || !isLegacyRestSocket(session))
     })
-    const executor = manual ? socketFor(gmId) || socketFor(initiator)
+    const anyModernSocket = () => sockets.find(socket => {
+      const session = socket.deserializeAttachment() as RoomV2Session | null
+      return Boolean(session && session.exp > Date.now() / 1000 && !isLegacyRestSocket(session))
+    })
+    const executor = manual
+      ? (isRestEvent ? socketFor(gmId, true) || socketFor(initiator, true) || anyModernSocket() : socketFor(gmId) || socketFor(initiator))
       : action && initiator !== gmId ? socketFor(gmId) : null
     let gmJson: string | undefined
     let playerJson: string | undefined
     for (const socket of sockets) {
       try {
         const session = gmId || isRestEvent ? socket.deserializeAttachment() as RoomV2Session | null : null
-        if (isRestEvent && session && session.seatProtocol !== 1 && !session.seat && session.exp > Date.now() / 1000) {
-          void this.sendSnapshot(socket, session, []).catch(() => undefined)
+        if (isLegacyRestSocket(session) && session!.exp > Date.now() / 1000) {
+          void this.sendSnapshot(socket, session!, []).catch(() => undefined)
           continue
         }
         if (gmOnlyBroadcast && session?.playerId !== gmId) continue
