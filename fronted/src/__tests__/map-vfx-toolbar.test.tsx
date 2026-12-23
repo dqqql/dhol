@@ -173,6 +173,9 @@ describe('MapPanel numbered tools, 1-4 shortcuts, and unified eraser', () => {
       )
     })
 
+    const openMapsBtn = container.querySelector('.room-map-switcher-trigger') as HTMLButtonElement | null
+    expect(openMapsBtn).toBeTruthy()
+    await act(async () => { openMapsBtn?.click() })
     const sidebar = container.querySelector('.room-map-sidebar')
     const sceneBtn = Array.from(sidebar?.querySelectorAll('button') ?? []).find(btn => btn.textContent?.includes('开始场景'))
     expect(sceneBtn).toBeTruthy()

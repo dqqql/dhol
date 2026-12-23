@@ -106,9 +106,16 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
       )
     })
 
+    // Floating map drawer starts collapsed so the canvas is unobstructed; toolbar switcher shows active map & count
+    expect(container.querySelector('.room-map-sidebar')).toBeNull()
+    const switcherBtn = container.querySelector('.room-map-switcher-trigger') as HTMLButtonElement | null
+    expect(switcherBtn?.textContent).toContain('地图 · 地图 1')
+    expect(switcherBtn?.textContent).toContain('(5/5)')
+    await act(async () => { switcherBtn?.click() })
+
     const sidebar = container.querySelector('.room-map-sidebar')
     expect(sidebar).toBeTruthy()
-    expect(sidebar?.textContent).toContain('地图 (5/5)')
+    expect(sidebar?.textContent).toContain('地图列表 (5/5)')
     const createBtn = sidebar?.querySelector('.room-map-sidebar-create-btn') as HTMLButtonElement | null
     expect(createBtn?.disabled).toBe(true)
     expect(createBtn?.textContent).toContain('已达上限 (5/5)')
@@ -118,13 +125,11 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     await act(async () => { map2Btn?.click() })
     expect(submit).toHaveBeenCalledWith({ type: 'map.switch', id: 'm-2' })
 
-    // Collapse and re-expand sidebar
-    const collapseBtn = sidebar?.querySelector('button[aria-label="收起地图列表"]') as HTMLButtonElement | null
-    await act(async () => { collapseBtn?.click() })
+    // Close and re-open floating drawer via close button and toolbar switcher
+    const closeBtn = sidebar?.querySelector('button[aria-label="关闭地图列表"]') as HTMLButtonElement | null
+    await act(async () => { closeBtn?.click() })
     expect(container.querySelector('.room-map-sidebar')).toBeNull()
-    const expandBtn = container.querySelector('button[aria-label="展开地图列表"]') as HTMLButtonElement | null
-    expect(expandBtn).toBeTruthy()
-    await act(async () => { expandBtn?.click() })
+    await act(async () => { switcherBtn?.click() })
     expect(container.querySelector('.room-map-sidebar')).toBeTruthy()
 
     // PL sees read-only list without create/rename/delete buttons

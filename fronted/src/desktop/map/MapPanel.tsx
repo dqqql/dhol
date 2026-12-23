@@ -359,7 +359,7 @@ export default function MapPanel({
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [addMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
-  const [mapListOpen, setMapListOpen] = useState(true)
+  const [mapListOpen, setMapListOpen] = useState(false)
   const [renamingMapId, setRenamingMapId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
@@ -1149,6 +1149,7 @@ export default function MapPanel({
     return [{ id: activeMapId ?? 'default', name: '默认地图', ...map, spotlightTokenId }]
   }, [maps, activeMapId, map, spotlightTokenId])
   const currentMapId = activeMapId ?? effectiveMaps[0]?.id ?? 'default'
+  const activeMapName = effectiveMaps.find(entry => entry.id === currentMapId)?.name ?? '默认地图'
 
   const placeTokenFromLibrary = (opts: {
     baseName: string
@@ -1291,6 +1292,25 @@ export default function MapPanel({
 
       <div className="room-map-tools" role="group" aria-label="地图工具">
         <div className="room-map-tools-left">
+          <button
+            type="button"
+            className={`room-map-btn room-map-switcher-trigger ${mapListOpen ? 'is-active' : ''}`}
+            aria-expanded={mapListOpen}
+            aria-controls="room-map-sidebar-drawer"
+            aria-label={mapListOpen ? '收起地图列表' : '展开地图列表'}
+            title="切换或管理房间地图"
+            onClick={() => {
+              setAddMenuOpen(false)
+              setMapListOpen(open => !open)
+            }}
+          >
+            <span className="room-map-switcher-label">地图 · {activeMapName}</span>
+            <span className="room-map-switcher-count">({effectiveMaps.length}/{MAX_ROOM_MAPS})</span>
+            <span aria-hidden="true">{mapListOpen ? '▴' : '▾'}</span>
+          </button>
+
+          <div className="room-map-divider" />
+
           <div className="room-map-tool-group">
             {TOOLS.map(([id, label, shortcut]) => (
               <button
@@ -1458,18 +1478,18 @@ export default function MapPanel({
       </div>
 
       <div className="room-map-workspace">
-        {mapListOpen ? (
-          <aside className="room-map-sidebar" aria-label="地图列表">
+        {mapListOpen && (
+          <aside id="room-map-sidebar-drawer" className="room-map-sidebar" aria-label="地图列表">
             <div className="room-map-sidebar-header">
-              <strong className="room-map-sidebar-title">地图 ({effectiveMaps.length}/{MAX_ROOM_MAPS})</strong>
+              <strong className="room-map-sidebar-title">地图列表 ({effectiveMaps.length}/{MAX_ROOM_MAPS})</strong>
               <button
                 type="button"
                 className="room-map-sidebar-toggle"
-                aria-label="收起地图列表"
+                aria-label="关闭地图列表"
                 title="收起地图列表"
                 onClick={() => setMapListOpen(false)}
               >
-                «
+                ×
               </button>
             </div>
             <ul className="room-map-sidebar-list">
@@ -1579,17 +1599,6 @@ export default function MapPanel({
               </div>
             )}
           </aside>
-        ) : (
-          <button
-            type="button"
-            className="room-map-sidebar-handle"
-            aria-label="展开地图列表"
-            title="展开地图列表"
-            onClick={() => setMapListOpen(true)}
-          >
-            <span>地图</span>
-            <span>»</span>
-          </button>
         )}
 
         <div className="room-map-board-container">
