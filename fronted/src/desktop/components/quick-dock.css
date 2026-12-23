@@ -7,10 +7,11 @@ body:has(.room-map-dialog[open]) .quick-dock--outside { display: none; }
 .quick-dock__button svg { display: block; width: 39px; height: 39px; pointer-events: none; }
 .quick-dock__blade { fill: var(--ink); }
 .quick-dock__spark { fill: var(--yellow); stroke: var(--ink); stroke-width: 2; }
-.quick-dock__menu { position: absolute; display: grid; gap: 2px; width: min(180px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / 20%); }
-.quick-dock__menu.is-right { left: 0; }
-.quick-dock__menu.is-left { right: 0; }
-.quick-dock__menu.is-below { top: 60px; }
-.quick-dock__menu.is-above { bottom: 60px; }
-.quick-dock__menu button { width: 100%; padding: 9px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
-.quick-dock__menu button:hover, .quick-dock__menu button:focus-visible { background: var(--surface-subtle); outline: none; }
+.quick-dock__actions { position: absolute; inset: 0; pointer-events: none; }
+.quick-dock__actions button { position: absolute; top: -1px; left: -1px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 54px; height: 54px; padding: 3px; border: 1.5px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--ink); box-shadow: 0 5px 13px rgb(0 0 0 / 17%); font: inherit; font-size: 11px; font-weight: 750; line-height: 1.15; text-align: center; cursor: pointer; opacity: 0; transform: translate(0, 0) scale(.55); transition: transform 260ms cubic-bezier(.2, .8, .2, 1), opacity 210ms ease; }
+.quick-dock__actions[data-open="true"] button { opacity: 1; transform: translate(var(--dx), var(--dy)) scale(1); pointer-events: auto; }
+.quick-dock__actions button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.quick-dock__actions button:hover, .quick-dock__actions button:focus-visible { background: var(--surface-subtle); color: var(--blue); outline: 2px solid var(--blue); outline-offset: 2px; }
+.quick-dock__actions button:active { transform: translate(var(--dx), var(--dy)) scale(.94); }
+.quick-dock__button { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .quick-dock__actions button { transition: none; } }

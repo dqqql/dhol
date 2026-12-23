@@ -1,11 +1,20 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { radialPositions, type Position } from './quick-dock-geometry'
 import './quick-dock.css'
 
 const SIZE = 52
 const EDGE = 16
 const STORAGE_KEY = 'dhgc:quick-dock-position:v1'
 const POSITION_EVENT = 'dhgc:quick-dock-position-changed'
-type Position = { x: number; y: number }
+type Bounds = { left: number; top: number; width: number; height: number }
+function viewportBounds(): Bounds { return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } }
+function clampToBounds(value: Position, bounds: Bounds): Position {
+  const edge = bounds.left || bounds.top ? 6 : 0
+  return {
+    x: Math.max(bounds.left + edge, Math.min(bounds.left + bounds.width - SIZE - edge, value.x)),
+    y: Math.max(bounds.top + edge, Math.min(bounds.top + bounds.height - SIZE - edge, value.y)),
+  }
+}
 
 function limits() { return { x: Math.max(0, window.innerWidth - SIZE), y: Math.max(0, window.innerHeight - SIZE) } }
 function clamp(value: Position): Position {
@@ -21,6 +30,12 @@ function initialPosition(): Position {
   return clamp({ x: max.x - EDGE, y: max.y - 104 })
 }
 
+function ActionIcon({ id }: { id: string }) {
+  if (id === 'enemy') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V9l3-4 4 3 4-3 3 4v9H5Zm3-6h2m4 0h2m-6 4h4" /></svg>
+  if (id === 'map') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2V5Zm6-2v16m6-14v16" /></svg>
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c-2-2-5-2-9-1v15c4-1 7-1 9 1 2-2 5-2 9-1V4c-4-1-7-1-9 1Zm0 0v15M5 8h4m6 0h4M5 12h4m6 0h4" /></svg>
+}
+
 export default function QuickDock({ isGm, enemyEnabled, mapEnabled, onEnemy, onMap, onGuide, insideMap = false }: {
   isGm: boolean
   enemyEnabled: boolean
@@ -31,17 +46,32 @@ export default function QuickDock({ isGm, enemyEnabled, mapEnabled, onEnemy, onM
   insideMap?: boolean
 }) {
   const [position, setPosition] = useState<Position>(initialPosition)
+  const [bounds, setBounds] = useState<Bounds>(viewportBounds)
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const drag = useRef<{ pointerId: number; startX: number; startY: number; origin: Position; moved: boolean } | null>(null)
 
   useEffect(() => {
-    const resize = () => setPosition(current => clamp(current))
-    const syncPosition = () => setPosition(initialPosition())
+    let frame = 0
+    const readBounds = (): Bounds => {
+      const dialog = insideMap ? root.current?.closest('dialog') : null
+      const rect = dialog?.getBoundingClientRect()
+      return rect && rect.width > 0 && rect.height > 0
+        ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+        : viewportBounds()
+    }
+    const measure = () => {
+      const next = readBounds()
+      setBounds(next)
+      setPosition(current => clampToBounds(current, next))
+    }
+    const resize = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure) }
+    const syncPosition = () => setPosition(clampToBounds(initialPosition(), readBounds()))
+    frame = requestAnimationFrame(measure)
     window.addEventListener('resize', resize)
     window.addEventListener(POSITION_EVENT, syncPosition)
-    return () => { window.removeEventListener('resize', resize); window.removeEventListener(POSITION_EVENT, syncPosition) }
-  }, [])
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', resize); window.removeEventListener(POSITION_EVENT, syncPosition) }
+  }, [insideMap])
   useEffect(() => {
     if (!open) return
     const outside = (event: globalThis.PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
@@ -69,14 +99,14 @@ export default function QuickDock({ isGm, enemyEnabled, mapEnabled, onEnemy, onM
     if (!current.moved && Math.hypot(dx, dy) < 5) return
     current.moved = true
     setOpen(false)
-    setPosition(clamp({ x: current.origin.x + dx, y: current.origin.y + dy }))
+    setPosition(clampToBounds({ x: current.origin.x + dx, y: current.origin.y + dy }, bounds))
   }
   function pointerUp(event: PointerEvent<HTMLButtonElement>) {
     const current = drag.current
     if (!current || current.pointerId !== event.pointerId) return
     drag.current = null
     if (current.moved) {
-      const next = clamp({ x: current.origin.x + event.clientX - current.startX, y: current.origin.y + event.clientY - current.startY })
+      const next = clampToBounds({ x: current.origin.x + event.clientX - current.startX, y: current.origin.y + event.clientY - current.startY }, bounds)
       setPosition(next)
       persist(next)
     }
@@ -88,13 +118,14 @@ export default function QuickDock({ isGm, enemyEnabled, mapEnabled, onEnemy, onM
     { id: 'map', label: '地图', visible: mapEnabled, action: onMap },
     { id: 'guide', label: '使用指南', visible: true, action: onGuide },
   ].filter(item => item.visible)
-  const menuLeft = position.x + SIZE / 2 < window.innerWidth / 2
-  const menuBelow = position.y + SIZE / 2 < window.innerHeight / 2
+  const offsets = radialPositions({ x: position.x - bounds.left, y: position.y - bounds.top }, items.length, bounds)
 
   return <div ref={root} className={`quick-dock${insideMap ? ' quick-dock--in-map' : ' quick-dock--outside'}`} style={{ left: position.x, top: position.y }}
     onKeyDownCapture={event => { if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false) } }}>
-    {open && <div className={`quick-dock__menu${menuLeft ? ' is-right' : ' is-left'}${menuBelow ? ' is-below' : ' is-above'}`} role="menu" aria-label="快捷入口">
-      {items.map(item => <button key={item.id} type="button" role="menuitem" onClick={() => { setOpen(false); item.action() }}>{item.label}</button>)}
+    {<div className="quick-dock__actions" role="menu" aria-label="快捷入口" aria-hidden={!open} data-open={open}>
+      {items.map((item, index) => <button key={item.id} type="button" role="menuitem" tabIndex={open ? 0 : -1}
+        style={{ '--dx': `${offsets[index].x}px`, '--dy': `${offsets[index].y}px` } as CSSProperties}
+        onClick={() => { setOpen(false); item.action() }}><ActionIcon id={item.id} /><span>{item.id === 'guide' ? '指南' : item.label}</span></button>)}
     </div>}
     <button type="button" className="quick-dock__button" aria-label="快捷入口" aria-expanded={open} aria-haspopup="menu"
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={() => { drag.current = null }}

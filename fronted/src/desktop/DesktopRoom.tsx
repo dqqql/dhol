@@ -283,6 +283,8 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   const canOpenStatusEditor = isGm || permissions.playerStatusEditor
   const canOpenActionEditor = isGm || permissions.playerActionEditor
   const canEditMapOverlay = isGm || permissions.playerMapOverlay
+  const showEnemyEntry = isGm && automation.enemyEnabled
+  const showMapEntry = automation.mapEnabled
   const activeToastVisible = Boolean(betaEnabled ? topToast : combatToast)
   useEffect(() => {
     const node = toastRef.current
@@ -1309,7 +1311,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
       />
     </div>
 
-    <QuickDock isGm={isGm} enemyEnabled={automation.enemyEnabled} mapEnabled={automation.mapEnabled}
+    <QuickDock isGm={isGm} enemyEnabled={showEnemyEntry} mapEnabled={showMapEntry}
       onEnemy={() => { setMapOpen(false); setCombatDialogOpen(true) }} onMap={() => setMapOpen(value => !value)} onGuide={() => setGuideOpen(true)} />
     {guideOpen && <UserGuideDialog mapOpen={mapOpen} onClose={() => setGuideOpen(false)} />}
 
@@ -1349,9 +1351,9 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
                 canEdit={canControlFear}
                 onChange={handleFearChange}
                 combatSlot={
-                  (automation.enemyEnabled || automation.mapEnabled) ? (
+                  (showEnemyEntry || showMapEntry) ? (
                     <>
-                      {automation.enemyEnabled && (
+                      {showEnemyEntry && (
                         <button
                           ref={combatTriggerRef}
                           type="button"
@@ -1361,7 +1363,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
                           <span className="btn-combat-entry__title">敌人</span>
                         </button>
                       )}
-                      {automation.mapEnabled && (
+                      {showMapEntry && (
                         <button type="button" className="btn-combat-entry btn-map-entry" disabled={!room.map} onClick={() => setMapOpen(true)}>
                           <span className="btn-combat-entry__title">地图</span>
                         </button>
@@ -1485,7 +1487,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
     )}
 
     {mapOpen && automation.mapEnabled && room?.map && <MapPanel
-      quickDock={<QuickDock insideMap isGm={isGm} enemyEnabled={automation.enemyEnabled} mapEnabled={automation.mapEnabled}
+      quickDock={<QuickDock insideMap isGm={isGm} enemyEnabled={showEnemyEntry} mapEnabled={showMapEntry}
         onEnemy={() => { setMapOpen(false); setCombatDialogOpen(true) }} onMap={() => setMapOpen(false)} onGuide={() => setGuideOpen(true)} />}
       map={room.map}
       maps={room.maps}
