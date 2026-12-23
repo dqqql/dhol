@@ -9,6 +9,18 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
+export const OVERLAY_MIN_ZOOM = 0.25
+export const OVERLAY_MAX_ZOOM = 4
+const OVERLAY_ZOOM_RATIO = OVERLAY_MAX_ZOOM / OVERLAY_MIN_ZOOM
+
+export function overlayZoomFromSlider(t: number): number {
+  return OVERLAY_MIN_ZOOM * Math.pow(OVERLAY_ZOOM_RATIO, clamp(t, 0, 1))
+}
+
+export function overlaySliderFromZoom(zoom: number): number {
+  return Math.log(clamp(zoom, OVERLAY_MIN_ZOOM, OVERLAY_MAX_ZOOM) / OVERLAY_MIN_ZOOM) / Math.log(OVERLAY_ZOOM_RATIO)
+}
+
 export function miniMapBounds(tokens: Iterable<MapToken>) {
   const items = [...tokens]
   if (!items.length) return { x: 0, y: 0, width: MAP_SIZE, height: MAP_SIZE }

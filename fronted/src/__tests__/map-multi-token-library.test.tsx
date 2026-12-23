@@ -14,6 +14,7 @@ import {
 } from '@dhgc/shared/desktop'
 import MapPanel from '../desktop/map/MapPanel'
 import MapTokenEditor from '../desktop/map/MapTokenEditor'
+import { overlaySliderFromZoom, overlayZoomFromSlider } from '../desktop/map/map-geometry'
 import { runCommittedTriggers } from '../desktop/status/status-triggers'
 import type { RoomSync } from '../desktop/state/room-sync'
 
@@ -498,5 +499,14 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     expect(flattened.some(cmd => cmd.type === 'character.adjustHope')).toBe(true)
     expect(flattened.some(cmd => cmd.type === 'room.adjustFear')).toBe(true)
     expect(flattened.some(cmd => cmd.type === 'map.token.update')).toBe(false)
+  })
+
+  it('maps overlay zoom slider symmetrically with 100% centered at t=0.5 (25%..400%)', () => {
+    expect(overlaySliderFromZoom(1)).toBeCloseTo(0.5, 5)
+    expect(overlayZoomFromSlider(0.5)).toBeCloseTo(1, 5)
+    expect(overlayZoomFromSlider(0)).toBeCloseTo(0.25, 5)
+    expect(overlayZoomFromSlider(1)).toBeCloseTo(4, 5)
+    expect(overlayZoomFromSlider(0.25)).toBeCloseTo(0.5, 5)
+    expect(overlayZoomFromSlider(0.75)).toBeCloseTo(2, 5)
   })
 })

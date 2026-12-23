@@ -170,12 +170,13 @@ const Stroke = memo(function Stroke({
     >
       {reason && <title>{reason}</title>}
       {dot ? (
-        <circle cx={x} cy={y} r={isHovered ? stroke.width * 0.75 : stroke.width / 2} fill={color} />
+        <circle className="room-map-stroke-shape" cx={x} cy={y} r={isHovered ? stroke.width / 2 + 0.05 : stroke.width / 2} fill={color} />
       ) : (
         <polyline
+          className="room-map-stroke-shape"
           points={path}
           stroke={color}
-          strokeWidth={isHovered ? stroke.width * 1.6 : stroke.width}
+          strokeWidth={isHovered ? stroke.width + 0.08 : stroke.width}
           strokeDasharray={status === 'failed' || isHovered ? '0.3 0.2' : undefined}
         />
       )}

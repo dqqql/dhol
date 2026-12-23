@@ -1,21 +1,22 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { MAP_OVERLAY_MAX_LENGTH, MAP_SIZE, type MapPoint } from '@dhgc/shared/desktop'
-import { clamp } from './map-geometry'
+import { OVERLAY_MAX_ZOOM, OVERLAY_MIN_ZOOM, clamp, overlaySliderFromZoom, overlayZoomFromSlider } from './map-geometry'
 
 export interface MapOverlayEditorHandle {
   open(): void
 }
 
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 4
+const MIN_ZOOM = OVERLAY_MIN_ZOOM
+const MAX_ZOOM = OVERLAY_MAX_ZOOM
+const BASE_FRAME_CELLS = MAP_SIZE / 2
 const CENTER: MapPoint = [MAP_SIZE / 2, MAP_SIZE / 2]
 
 function imageFrame(image: HTMLImageElement, zoom: number, center: MapPoint) {
-  const scale = MAP_SIZE * zoom / Math.max(image.naturalWidth, image.naturalHeight)
+  const scale = BASE_FRAME_CELLS * zoom / Math.max(image.naturalWidth, image.naturalHeight)
   const width = image.naturalWidth * scale
   const height = image.naturalHeight * scale
-  const maxX = Math.abs(width - MAP_SIZE) / 2
-  const maxY = Math.abs(height - MAP_SIZE) / 2
+  const maxX = Math.abs(MAP_SIZE - width) / 2
+  const maxY = Math.abs(MAP_SIZE - height) / 2
   return {
     width, height,
     x: clamp(center[0], CENTER[0] - maxX, CENTER[0] + maxX) - width / 2,
@@ -264,8 +265,8 @@ const MapOverlayEditor = forwardRef<MapOverlayEditorHandle, {
         {image && (
           <label className="room-map-overlay-zoom">
             <span>缩放</span>
-            <input type="range" min={MIN_ZOOM} max={MAX_ZOOM} step={0.05} value={zoom}
-              aria-valuetext={`${Math.round(zoom * 100)}%`} onChange={event => changeZoom(event.target.valueAsNumber)} />
+            <input type="range" min={0} max={1} step={0.01} value={overlaySliderFromZoom(zoom)}
+              aria-valuetext={`${Math.round(zoom * 100)}%`} onChange={event => changeZoom(overlayZoomFromSlider(event.target.valueAsNumber))} />
             <output>{Math.round(zoom * 100)}%</output>
           </label>
         )}
