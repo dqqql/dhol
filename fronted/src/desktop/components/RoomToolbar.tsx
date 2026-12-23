@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { buildRoomLink } from '../room-links'
 import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings, type RoomMember } from '@dhgc/shared/desktop'
+import UserGuideDialog from './UserGuideDialog'
 import ThemeControl, { type ThemeControlHandle } from './ThemeControl'
 
 export default function RoomToolbar({
@@ -42,6 +43,7 @@ export default function RoomToolbar({
   const [shareLink, setShareLink] = useState('')
   const [shareStatus, setShareStatus] = useState('')
   const [membersOpen, setMembersOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const membersRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
@@ -139,6 +141,17 @@ export default function RoomToolbar({
             >
               <span>主题</span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="room-more__item"
+              onClick={() => {
+                setMoreOpen(false)
+                setGuideOpen(true)
+              }}
+            >
+              <span>使用指南</span>
+            </button>
             {onStatusEditor && (
               <button
                 type="button"
@@ -211,5 +224,6 @@ export default function RoomToolbar({
       {/* ThemeControl remains mounted outside the dropdown so its dialog and edit overlay never unmount when 更多 closes. */}
       <ThemeControl ref={themeRef} hideTrigger />
     </div>
+    {guideOpen && <UserGuideDialog onClose={() => setGuideOpen(false)} />}
   </header>
 }

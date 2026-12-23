@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 import guide from '../../content/user-guide.md?raw'
 import { useModalDialog } from './useModalDialog'
+import '../actions/action-guide.css'
 import './user-guide.css'
 
 type Section = { id: string; title: string }
@@ -82,14 +83,27 @@ function renderMarkdown(markdown: string): ReactNode[] {
   return nodes
 }
 
-export default function UserGuideDialog({ onClose, mapOpen = false }: { onClose: () => void; mapOpen?: boolean }) {
-  const dialog = useModalDialog(mapOpen)
+export default function UserGuideDialog({ onClose }: { onClose: () => void }) {
+  const dialog = useModalDialog()
   const contents = sections(guide)
-  return <dialog ref={dialog} className="user-guide-dialog" aria-labelledby="user-guide-title" onCancel={onClose}>
-    <header className="user-guide__header"><div><small>匕首港 · 使用说明</small><h2 id="user-guide-title">匕首港使用指南</h2></div><button type="button" onClick={onClose} aria-label="关闭使用指南">关闭</button></header>
-    <div className="user-guide__layout">
-      <nav className="user-guide__toc" aria-label="指南目录"><strong>目录</strong>{contents.map(section => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}</nav>
-      <article className="user-guide__body">{renderMarkdown(guide)}</article>
+  return <dialog ref={dialog} className="ae-guide-dialog user-guide-dialog" aria-labelledby="user-guide-title" onCancel={onClose}>
+    <header className="ae-guide-bar">
+      <h2 id="user-guide-title">匕首港使用指南</h2>
+      <button type="button" className="ae-btn" onClick={onClose} aria-label="关闭使用指南">关闭</button>
+    </header>
+    <div className="ae-guide-body">
+      <nav className="ae-guide-toc" aria-label="指南目录">
+        {contents.map(section => (
+          <a key={section.id} className="ae-guide-toc__item ae-guide-toc__item--chapter" href={`#${section.id}`}>
+            {section.title}
+          </a>
+        ))}
+      </nav>
+      <div className="ae-guide-content">
+        <article className="ae-guide-article user-guide__body">
+          <div className="ae-guide-chapter ae-guide-section">{renderMarkdown(guide)}</div>
+        </article>
+      </div>
     </div>
   </dialog>
 }

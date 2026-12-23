@@ -294,7 +294,6 @@ export default function MapPanel({
   onApplyStatus,
   onRemoveStatus,
   combatToast,
-  quickDock,
 }: {
   map: RoomMap
   maps?: readonly RoomMapEntry[]
@@ -327,7 +326,6 @@ export default function MapPanel({
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
   onRemoveStatus?: (status: ActorStatus) => void
   combatToast?: ReactNode
-  quickDock?: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [minimized, setMinimized] = useState(false)
@@ -1249,7 +1247,6 @@ export default function MapPanel({
       }}
     >
       {combatToast}
-      {quickDock}
       <header className="room-map-header">
         <div className="room-map-header-left">
           {isGm ? (
