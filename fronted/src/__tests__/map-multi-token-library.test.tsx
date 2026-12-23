@@ -107,11 +107,13 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
       )
     })
 
-    // Floating map drawer starts collapsed so the canvas is unobstructed; toolbar switcher shows active map & count
+    // Floating map drawer starts collapsed so the canvas is unobstructed; GM header switcher replaces plain title
     expect(container.querySelector('.room-map-sidebar')).toBeNull()
-    const switcherBtn = container.querySelector('.room-map-switcher-trigger') as HTMLButtonElement | null
+    const headerLeft = container.querySelector('.room-map-header-left')
+    const switcherBtn = headerLeft?.querySelector('.room-map-switcher-trigger') as HTMLButtonElement | null
     expect(switcherBtn?.textContent).toContain('地图 · 地图 1')
     expect(switcherBtn?.textContent).toContain('(5/5)')
+    expect(container.querySelector('.room-map-tools .room-map-switcher-trigger')).toBeNull()
     await act(async () => { switcherBtn?.click() })
 
     const sidebar = container.querySelector('.room-map-sidebar')
@@ -150,14 +152,14 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     expect(minimizeBtn).toBeTruthy()
     expect(tokenLibTrigger!.compareDocumentPosition(minimizeBtn!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-    // Close and re-open floating drawer via close button and toolbar switcher
+    // Close and re-open floating drawer via close button and header switcher
     const closeBtn = sidebar?.querySelector('button[aria-label="关闭地图列表"]') as HTMLButtonElement | null
     await act(async () => { closeBtn?.click() })
     expect(container.querySelector('.room-map-sidebar')).toBeNull()
     await act(async () => { switcherBtn?.click() })
     expect(container.querySelector('.room-map-sidebar')).toBeTruthy()
 
-    // PL sees read-only list without create/rename/delete buttons (and no overlay icon when canEditOverlay is false)
+    // PL sees plain text heading with no map switcher button and no map drawer
     await act(async () => {
       root.render(
         <MapPanel
@@ -177,8 +179,9 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
         />,
       )
     })
-    expect(container.querySelector('.room-map-sidebar-create-btn')).toBeNull()
-    expect(container.querySelector('.room-map-sidebar-icon-btn')).toBeNull()
+    expect(container.querySelector('.room-map-switcher-trigger')).toBeNull()
+    expect(container.querySelector('.room-map-sidebar')).toBeNull()
+    expect(container.querySelector('#room-map-heading')?.textContent).toBe('地图 1')
   })
 
   it('shows 3 tabs for GM vs 1 tab for PL, exposes character portraits, auto-numbers 2A, and auto-binds PL tokens', async () => {

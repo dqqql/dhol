@@ -1137,6 +1137,10 @@
   border-color: var(--blue);
   color: var(--blue);
 }
+.room-map-tools > .room-map-scene-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
 .room-map-scene-btn.is-active {
   background: var(--blue);
   border-color: var(--blue);
@@ -1171,8 +1175,16 @@
 }
 
 /* ── 左侧悬浮多地图抽屉（绝不挤压画布尺寸） ── */
+.room-map-heading-switcher {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  font-size: inherit;
+}
+
 .room-map-switcher-trigger {
   gap: 6px;
+  font-size: 14px;
   font-weight: 800;
   border-color: var(--border);
   background: var(--surface);

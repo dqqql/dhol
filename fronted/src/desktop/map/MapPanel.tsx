@@ -1249,7 +1249,28 @@ export default function MapPanel({
       {combatToast}
       <header className="room-map-header">
         <div className="room-map-header-left">
-          <h2 id="room-map-heading">房间地图</h2>
+          {isGm ? (
+            <h2 id="room-map-heading" className="room-map-heading-switcher">
+              <button
+                type="button"
+                className={`room-map-btn room-map-switcher-trigger ${mapListOpen ? 'is-active' : ''}`}
+                aria-expanded={mapListOpen}
+                aria-controls="room-map-sidebar-drawer"
+                aria-label={mapListOpen ? '收起地图列表' : '展开地图列表'}
+                title="切换或管理房间地图"
+                onClick={() => {
+                  setAddMenuOpen(false)
+                  setMapListOpen(open => !open)
+                }}
+              >
+                <span className="room-map-switcher-label">地图 · {activeMapName}</span>
+                <span className="room-map-switcher-count">({effectiveMaps.length}/{MAX_ROOM_MAPS})</span>
+                <span aria-hidden="true">{mapListOpen ? '▴' : '▾'}</span>
+              </button>
+            </h2>
+          ) : (
+            <h2 id="room-map-heading">{activeMapName || '房间地图'}</h2>
+          )}
           <p className="room-map-header-hint">
             {tool === 'shape'
               ? '按住左键拖动绘制图形'
@@ -1348,25 +1369,6 @@ export default function MapPanel({
 
       <div className="room-map-tools" role="group" aria-label="地图工具">
         <div className="room-map-tools-left">
-          <button
-            type="button"
-            className={`room-map-btn room-map-switcher-trigger ${mapListOpen ? 'is-active' : ''}`}
-            aria-expanded={mapListOpen}
-            aria-controls="room-map-sidebar-drawer"
-            aria-label={mapListOpen ? '收起地图列表' : '展开地图列表'}
-            title="切换或管理房间地图"
-            onClick={() => {
-              setAddMenuOpen(false)
-              setMapListOpen(open => !open)
-            }}
-          >
-            <span className="room-map-switcher-label">地图 · {activeMapName}</span>
-            <span className="room-map-switcher-count">({effectiveMaps.length}/{MAX_ROOM_MAPS})</span>
-            <span aria-hidden="true">{mapListOpen ? '▴' : '▾'}</span>
-          </button>
-
-          <div className="room-map-divider" />
-
           <div className="room-map-tool-group">
             {TOOLS.map(([id, label, shortcut]) => (
               <button
@@ -1484,7 +1486,7 @@ export default function MapPanel({
       </div>
 
       <div className="room-map-workspace">
-        {mapListOpen && (
+        {isGm && mapListOpen && (
           <aside id="room-map-sidebar-drawer" className="room-map-sidebar" aria-label="地图列表">
             <div className="room-map-sidebar-header">
               <strong className="room-map-sidebar-title">地图列表 ({effectiveMaps.length}/{MAX_ROOM_MAPS})</strong>
