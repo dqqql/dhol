@@ -1301,6 +1301,16 @@
   cursor: pointer;
 }
 
+.room-map-sidebar-name-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.room-map-sidebar-item.is-active .room-map-sidebar-name-btn:hover:not(:disabled) {
+  background: transparent;
+  color: var(--ink);
+}
+
 .room-map-sidebar-name {
   display: block;
   overflow: hidden;
@@ -1342,11 +1352,19 @@
 }
 
 .room-map-sidebar-icon-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
   border-color: var(--border);
   color: var(--ink);
 }
 
+.room-map-sidebar-icon-btn.has-overlay:hover:not(:disabled) {
+  background: var(--blue-subtle, rgba(0, 75, 214, 0.12));
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
 .room-map-sidebar-icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--red-subtle, rgba(230, 51, 42, 0.12));
   color: var(--semantic-enemy);
   border-color: var(--semantic-enemy);
 }
@@ -1386,6 +1404,12 @@
   background: var(--surface);
   color: var(--ink);
   border: 1.5px solid var(--border);
+}
+
+.room-map-sidebar-create-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border-color: var(--blue);
 }
 
 /* ── Token 素材库浮层（实底色 + 高对比度 Tab + 顶栏对齐） ── */
