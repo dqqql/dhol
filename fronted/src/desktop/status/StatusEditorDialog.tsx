@@ -1168,31 +1168,33 @@ export default function StatusEditorDialog({
                           )}
                           <div className="ae-field se-trigger-mode-field">
                             <span>模式</span>
-                            <button
-                              type="button"
-                              className={`ae-dynamic__toggle ${isThreshold ? 'is-active' : ''}`}
-                              aria-label={isThreshold ? `触发器 ${tIndex + 1} 切换为时点触发` : `触发器 ${tIndex + 1} 切换为属性阈值触发`}
-                              disabled={isBuiltinSelected}
-                              onClick={() => updateDraft(curr => ({
-                                ...curr,
-                                triggers: curr.triggers.map(item => {
-                                  if (item.id !== trigger.id) return item
-                                  if (isThreshold) {
-                                    return { id: item.id, when: item.when, triggerMode: 'event', blocks: item.blocks }
-                                  }
-                                  const nextMetric = item.threshold?.metric && allowedMetrics.includes(item.threshold.metric)
-                                    ? item.threshold.metric
-                                    : 'hpRemaining'
-                                  return {
-                                    ...item,
-                                    triggerMode: 'threshold',
-                                    threshold: { metric: nextMetric, op: item.threshold?.op ?? '<=', value: item.threshold?.value ?? 1 },
-                                  }
-                                }),
-                              }))}
-                            >
-                              {isThreshold ? '属' : '时'}
-                            </button>
+                            <div className="ae-dynamic__control">
+                              <button
+                                type="button"
+                                className={`ae-dynamic__toggle ${isThreshold ? 'is-active' : ''}`}
+                                aria-label={isThreshold ? `触发器 ${tIndex + 1} 切换为时点触发` : `触发器 ${tIndex + 1} 切换为属性阈值触发`}
+                                disabled={isBuiltinSelected}
+                                onClick={() => updateDraft(curr => ({
+                                  ...curr,
+                                  triggers: curr.triggers.map(item => {
+                                    if (item.id !== trigger.id) return item
+                                    if (isThreshold) {
+                                      return { id: item.id, when: item.when, triggerMode: 'event', blocks: item.blocks }
+                                    }
+                                    const nextMetric = item.threshold?.metric && allowedMetrics.includes(item.threshold.metric)
+                                      ? item.threshold.metric
+                                      : 'hpRemaining'
+                                    return {
+                                      ...item,
+                                      triggerMode: 'threshold',
+                                      threshold: { metric: nextMetric, op: item.threshold?.op ?? '<=', value: item.threshold?.value ?? 1 },
+                                    }
+                                  }),
+                                }))}
+                              >
+                                {isThreshold ? '属' : '时'}
+                              </button>
+                            </div>
                           </div>
                         </div>
 

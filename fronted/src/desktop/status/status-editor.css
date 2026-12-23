@@ -150,12 +150,13 @@
 .se-trigger-timing-row {
   align-items: flex-end;
 }
-.se-trigger-mode-field {
+.ae-field.se-trigger-mode-field {
   flex: 0 0 auto;
+  min-width: 0;
+  align-items: flex-start;
 }
 .se-trigger-mode-field .ae-dynamic__toggle {
-  height: 30px;
-  min-width: 34px;
+  border-left: 0;
 }
 .se-trigger-mode-field .ae-dynamic__toggle.is-active {
   background: var(--ink);
