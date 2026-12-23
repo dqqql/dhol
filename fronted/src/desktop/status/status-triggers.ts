@@ -331,18 +331,32 @@ export async function runCommittedTriggers(previous: RoomV2Model, event: RoomEve
     if (item.type === 'room.sceneChanged') {
       await run(item.sceneActive ? 'scene_start' : 'scene_end')
     } else if ((item.type === 'map.switched' || item.type === 'map.deleted') && item.sceneEnded) {
-      // Only player characters carry over across maps; keep map context on `before.map`
-      // so old-map enemy statuses or spatial triggers can never pollute the new map.
-      const pcStatuses = statuses.filter(status => status.actorKey.startsWith('pc:'))
-      if (pcStatuses.length) {
-        await runStatusTriggers({
-          when: 'scene_end',
-          statusesOverride: pcStatuses,
-          room: { ...draft, map: before.map },
-          draft,
-          sync,
-        })
-      }
+      // Execute all old-map scene_end triggers (PC and enemy) in pre-switch map context,
+      // while filtering out any map token/VFX writes so they cannot mutate the newly active map.
+      const isMapMutationType = (type: string) =>
+        type.startsWith('map.token.') || type.startsWith('map.vfx.') || type === 'map.setSpotlight'
+      const isolatedSync: ActionRunOptions['sync'] = sync
+        ? {
+            ...sync,
+            submit(command) {
+              if (isMapMutationType(command.type)) return ''
+              if (command.type === 'room.batch') {
+                const kept = command.commands.filter(sub => !isMapMutationType(sub.type))
+                if (!kept.length) return ''
+                return sync.submit({ ...command, commands: kept })
+              }
+              return sync.submit(command)
+            },
+          }
+        : undefined
+      const oldMapContext: RoomV2Model = { ...draft, map: before.map }
+      await runStatusTriggers({
+        when: 'scene_end',
+        statusesOverride: statuses,
+        room: oldMapContext,
+        draft: oldMapContext,
+        sync: isolatedSync,
+      })
     } else if (item.type === 'room.restChanged' && item.activeRest) {
       await run(item.activeRest === 'short' ? 'short_rest' : 'long_rest')
       await run('any_rest')

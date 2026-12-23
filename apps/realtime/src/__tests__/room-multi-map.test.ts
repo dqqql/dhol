@@ -369,6 +369,7 @@ describe('RoomV2DurableObject broadcast isolation and stable fallback', () => {
       updateMeta: (value: typeof meta) => { meta = value },
       saveCharacterBindings: (value: typeof bindings) => { bindings = value },
       advance: () => undefined,
+      activeMapId: () => 'default',
       tokenAssets: () => [enemyAsset],
       snapshot: (actor: string) => ({
         room: {
@@ -464,5 +465,22 @@ describe('RoomV2DurableObject broadcast isolation and stable fallback', () => {
     expect(plSocket.sent[0]).toMatchObject({ type: 'map.switched', map: { tokens: [{ id: 'tok-m2', image: enemyAsset.image }] } })
     expect(plSocket.sent[0].statusExecutor).toBeUndefined()
     expect(legacySocket.sent.some(msg => msg.type === 'room.snapshot')).toBe(true)
+
+    // 4. Deleting a player asset filters backfilledTokens to activeMapId only for PL (hiding inactive map tokens)
+    gmSocket.sent.length = 0
+    plSocket.sent.length = 0
+    publish.broadcast({
+      type: 'map.tokenAsset.deleted',
+      seq: 9,
+      requestId: 'req-del-pl-asset',
+      id: 'p1',
+      category: 'player',
+      backfilledTokens: [
+        { mapId: 'default', token: { id: 'tok-active', image: enemyAsset.image, name: '阿岚', labelColor: '#263950', x: 1, y: 1 } },
+        { mapId: 'secret-map', token: { id: 'tok-secret', image: enemyAsset.image, name: '隐藏棋子', labelColor: '#263950', x: 9, y: 9 } },
+      ],
+    }, 'pl')
+    expect((gmSocket.sent[0] as { backfilledTokens?: Array<{ mapId: string }> }).backfilledTokens?.map(item => item.mapId)).toEqual(['default', 'secret-map'])
+    expect((plSocket.sent[0] as { backfilledTokens?: Array<{ mapId: string }> }).backfilledTokens?.map(item => item.mapId)).toEqual(['default'])
   })
 })

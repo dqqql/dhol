@@ -27,14 +27,25 @@ function isGmOnlyEvent(event: RoomEvent): boolean {
     || (event.type === 'map.tokenAsset.deleted' && event.category !== 'player')
 }
 
-function eventForPlayers(event: RoomEvent, assetsById?: ReadonlyMap<string, RoomTokenAsset>): RoomEvent {
+function eventForPlayers(event: RoomEvent, assetsById?: ReadonlyMap<string, RoomTokenAsset>, activeMapId?: string | null): RoomEvent {
   if (event.type === 'room.batched') {
-    const filtered = event.events.filter(inner => !isGmOnlyEvent(inner)).map(inner => eventForPlayers(inner, assetsById))
+    const filtered = event.events.filter(inner => !isGmOnlyEvent(inner)).map(inner => eventForPlayers(inner, assetsById, activeMapId))
     return filtered.length !== event.events.length || filtered.some((item, index) => item !== event.events[index])
       ? { ...event, events: filtered }
       : event
   }
   let projected: RoomEvent = event
+  if (projected.type === 'map.tokenAsset.deleted' && projected.backfilledTokens?.length) {
+    const filtered = activeMapId
+      ? projected.backfilledTokens.filter(item => item.mapId === activeMapId)
+      : []
+    if (filtered.length !== projected.backfilledTokens.length) {
+      const rest = { ...projected }
+      if (filtered.length) rest.backfilledTokens = filtered
+      else delete rest.backfilledTokens
+      projected = rest
+    }
+  }
   if (assetsById?.size) {
     if (projected.type === 'map.token.changed' && projected.token.assetId) {
       const nextToken = projectTokenForPlayer(projected.token, assetsById)
@@ -416,10 +427,16 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
       (item.type === 'map.token.changed' && Boolean(item.token.assetId))
       || ((item.type === 'map.switched' || item.type === 'map.deleted') && item.map.tokens.some(token => Boolean(token.assetId)))
       || (item.type === 'room.batched' && item.events.some(needsAssetProjection))
+    const needsActiveMapFilter = (item: RoomEvent): boolean =>
+      (item.type === 'map.tokenAsset.deleted' && Boolean(item.backfilledTokens?.length))
+      || (item.type === 'room.batched' && item.events.some(needsActiveMapFilter))
     const assetsById = sockets.length && !gmOnlyBroadcast && needsAssetProjection(event)
       ? new Map((this.db.tokenAssets?.() ?? []).map(asset => [asset.id, asset]))
       : undefined
-    const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event, assetsById) : event
+    const activeMapId = sockets.length && !gmOnlyBroadcast && needsActiveMapFilter(event)
+      ? (this.db.activeMapId?.() ?? null)
+      : undefined
+    const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event, assetsById, activeMapId) : event
     // Delegate committed manual operations once, even when the GM has multiple tabs.
     // Action batches and rolls already execute visible effects in their initiating runner.
     const isModernOnlyEventType = (item: RoomEvent) =>

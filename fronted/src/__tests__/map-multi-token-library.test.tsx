@@ -339,7 +339,7 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     expect(save).toHaveBeenCalledWith({ binding: null, enemyStatus: null })
   })
 
-  it('runs pc scene_end triggers on map.switched while isolating old-map enemy triggers from the new map', async () => {
+  it('runs all old-map scene_end triggers (including enemy fear triggers) while dropping map token writes to the new map', async () => {
     const submit = vi.fn<(cmd: unknown) => boolean>(() => true)
     const previous: RoomV2Model = {
       protocolVersion: 2,
@@ -420,7 +420,10 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
             id: 'tr-en',
             triggerMode: 'event',
             when: 'scene_end',
-            blocks: [{ id: 'b-en', kind: 'modify_resource', target: 'self', resource: 'fear', mode: 'add', amount: 1 }],
+            blocks: [
+              { id: 'b-en-fear', kind: 'modify_resource', target: 'self', resource: 'fear', mode: 'add', amount: 1 },
+              { id: 'b-en-hp', kind: 'modify_resource', target: 'self', resource: 'hp', mode: 'mark', amount: 1 },
+            ],
           }],
         },
       ],
@@ -458,7 +461,7 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
       return cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? cmd.commands : [cmd]
     })
     expect(flattened.some(cmd => cmd.type === 'character.adjustHope')).toBe(true)
-    expect(flattened.some(cmd => cmd.type === 'room.adjustFear')).toBe(false)
+    expect(flattened.some(cmd => cmd.type === 'room.adjustFear')).toBe(true)
     expect(flattened.some(cmd => cmd.type === 'map.token.update')).toBe(false)
   })
 })
