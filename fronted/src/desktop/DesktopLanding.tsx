@@ -1,4 +1,5 @@
 import LandingAnnouncements from './LandingAnnouncements'
+import tableMark from '../table/tide-blade.svg'
 import SupportPopover from './components/SupportPopover'
 import ThemeControl from './components/ThemeControl'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
@@ -237,6 +238,10 @@ export default function DesktopLanding({
   return (
     <main className="desktop-landing">
       <div className={seatPicker ? 'landing-container has-seat-picker' : 'landing-container'}>
+        <a className="landing-table-link" href="/table">
+          <img src={tableMark} alt="" width="44" height="24" />
+          面团仪表盘
+        </a>
         <div className={seatPicker ? 'landing-primary has-seat-picker' : 'landing-primary'}>
         {seatPicker && (
           <div

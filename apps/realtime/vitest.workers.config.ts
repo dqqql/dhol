@@ -2,7 +2,7 @@ import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config'
 
 export default defineWorkersConfig({
   test: {
-    include: ['src/__tests__/room-v2-workerd.test.ts', 'src/__tests__/app-releases.workerd.test.ts'],
+    include: ['src/__tests__/room-v2-workerd.test.ts', 'src/__tests__/*.workerd.test.ts'],
     testTimeout: 20_000,
     poolOptions: {
       workers: {

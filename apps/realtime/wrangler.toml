@@ -11,6 +11,10 @@ class_name = "RoomV2DurableObject"
 name = "ADMIN_HUB"
 class_name = "AdminHubDurableObject"
 
+[[durable_objects.bindings]]
+name = "TABLE_DASHBOARDS"
+class_name = "TableDashboardDurableObject"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomDurableObject"]
@@ -26,6 +30,10 @@ deleted_classes = ["RoomDurableObject"]
 [[migrations]]
 tag = "v4-admin-hub"
 new_sqlite_classes = ["AdminHubDurableObject"]
+
+[[migrations]]
+tag = "v5-table-dashboard"
+new_sqlite_classes = ["TableDashboardDurableObject"]
 
 [vars]
 RELEASE_ROUTING_ENABLED = "true"

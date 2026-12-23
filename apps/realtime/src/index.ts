@@ -3,12 +3,15 @@ import { routeEnemyIngest } from './enemy-ingest'
 import { routeRoomV2 } from './room-v2-http'
 import { routeAdminHub } from './admin-hub-http'
 import { routeAppRelease } from './app-release-http'
+import { routeTable } from './table-dashboard'
 import type { RoomV2Env } from './room-v2'
 
 export { RoomV2DurableObject } from './room-v2'
 export { AdminHubDurableObject } from './admin-hub'
 
-export type Env = RoomV2Env
+export { TableDashboardDurableObject } from './table-dashboard'
+
+export type Env = RoomV2Env & { TABLE_DASHBOARDS?: DurableObjectNamespace }
 
 function legacyRoomsRetired(): Response {
   return Response.json({
@@ -20,6 +23,8 @@ function legacyRoomsRetired(): Response {
 
 export default {
   async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
+    const table = routeTable(request, env)
+    if (table) return table
     const release = await routeAppRelease(request, env, context)
     if (release) return release
     const admin = await routeAdminHub(request, env)

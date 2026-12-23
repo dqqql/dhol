@@ -1305,6 +1305,23 @@ input, select, textarea {
   background-color: var(--bg);
 }
 
+.landing-table-link {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 20px;
+  border-radius: 24px;
+  background: #10131a;
+  color: #f3f0e8;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-decoration: none;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 18%);
+}
+.landing-table-link:hover { background: #202738; }
+
 .landing-container {
   width: 100%;
   max-width: 1248px;

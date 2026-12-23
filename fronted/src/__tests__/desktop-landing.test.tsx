@@ -72,6 +72,7 @@ describe('DesktopLanding history display', () => {
     expect(headHtml).toContain('rel="noreferrer"')
     expect(headHtml).not.toContain('theme-entry')
     expect(html).toContain('landing-announcements-slot')
+    expect(html).toMatch(/<a class="landing-table-link" href="\/table"><img [^>]+\/>面团仪表盘<\/a>/)
 
     const identityMatch = html.match(/<section class="landing-identity-bar">[\s\S]*?<\/section>/)
     expect(identityMatch).not.toBeNull()
