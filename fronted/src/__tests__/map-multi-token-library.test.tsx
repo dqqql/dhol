@@ -339,8 +339,8 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     expect(save).toHaveBeenCalledWith({ binding: null, enemyStatus: null })
   })
 
-  it('runs scene_end status triggers when map.switched ends an active scene', async () => {
-    const submit = vi.fn(() => true)
+  it('runs pc scene_end triggers on map.switched while isolating old-map enemy triggers from the new map', async () => {
+    const submit = vi.fn<(cmd: unknown) => boolean>(() => true)
     const previous: RoomV2Model = {
       protocolVersion: 2,
       roomId: 'r1',
@@ -356,30 +356,74 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
       dice: [],
       xCard: { active: false, updatedAt: null },
       sceneActive: true,
-      statuses: [{
-        id: 'st-1',
-        statusId: 'custom_scene_end',
-        actorKey: 'pc:阿岚',
-        label: '场景结束祝福',
-        polarity: 'buff',
-        stacks: 1,
-        expiresOn: 'manual',
-        visibility: 'public',
-        createdAt: '2026-01-01T00:00:00Z',
-      }],
-      statusDefs: [{
-        id: 'custom_scene_end',
-        name: '场景结束祝福',
-        polarity: 'buff',
-        clearOn: 'manual',
-        modifiers: [],
-        triggers: [{
-          id: 'tr-1',
-          triggerMode: 'event',
-          when: 'scene_end',
-          blocks: [{ id: 'b-1', kind: 'modify_resource', target: 'self', resource: 'hope', mode: 'add', amount: 1 }],
-        }],
-      }],
+      map: {
+        tokens: [
+          {
+            id: 'old-goblin',
+            image: 'dragon',
+            name: '旧图哥布林',
+            labelColor: '#263950',
+            x: 2,
+            y: 2,
+            binding: { kind: 'enemy', enemyId: 'en-shared', enemyName: '哥布林' },
+            enemyStatus: { hpMarked: 1, hpMax: 5, stressMarked: 0, stressMax: 3 },
+          },
+        ],
+        strokes: [],
+        groundVfx: [],
+      },
+      statuses: [
+        {
+          id: 'st-1',
+          statusId: 'custom_scene_end',
+          actorKey: 'pc:阿岚',
+          label: '场景结束祝福',
+          polarity: 'buff',
+          stacks: 1,
+          expiresOn: 'manual',
+          visibility: 'public',
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 'st-enemy',
+          statusId: 'enemy_scene_end_fear',
+          actorKey: 'enemy:en-shared',
+          label: '旧图敌人遗言',
+          polarity: 'buff',
+          stacks: 1,
+          expiresOn: 'manual',
+          visibility: 'public',
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      statusDefs: [
+        {
+          id: 'custom_scene_end',
+          name: '场景结束祝福',
+          polarity: 'buff',
+          clearOn: 'manual',
+          modifiers: [],
+          triggers: [{
+            id: 'tr-1',
+            triggerMode: 'event',
+            when: 'scene_end',
+            blocks: [{ id: 'b-1', kind: 'modify_resource', target: 'self', resource: 'hope', mode: 'add', amount: 1 }],
+          }],
+        },
+        {
+          id: 'enemy_scene_end_fear',
+          name: '旧图敌人遗言',
+          polarity: 'buff',
+          clearOn: 'manual',
+          modifiers: [],
+          triggers: [{
+            id: 'tr-en',
+            triggerMode: 'event',
+            when: 'scene_end',
+            blocks: [{ id: 'b-en', kind: 'modify_resource', target: 'self', resource: 'fear', mode: 'add', amount: 1 }],
+          }],
+        },
+      ],
     }
     await runCommittedTriggers(
       previous,
@@ -388,7 +432,20 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
         seq: 2,
         requestId: 'req-sw',
         activeMapId: 'm2',
-        map: { tokens: [], strokes: [], groundVfx: [] },
+        map: {
+          tokens: [{
+            id: 'new-goblin',
+            image: 'dragon',
+            name: '新图哥布林',
+            labelColor: '#263950',
+            x: 10,
+            y: 10,
+            binding: { kind: 'enemy', enemyId: 'en-shared', enemyName: '哥布林' },
+            enemyStatus: { hpMarked: 0, hpMax: 5, stressMarked: 0, stressMax: 3 },
+          }],
+          strokes: [],
+          groundVfx: [],
+        },
         spotlightTokenId: null,
         sceneActive: false,
         sceneEnded: true,
@@ -396,6 +453,12 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
       },
       { submit } as unknown as Parameters<typeof runCommittedTriggers>[2],
     )
-    expect(submit).toHaveBeenCalled()
+    const flattened = submit.mock.calls.flatMap(args => {
+      const cmd = args[0] as { type: string; commands?: Array<{ type: string }> }
+      return cmd.type === 'room.batch' && Array.isArray(cmd.commands) ? cmd.commands : [cmd]
+    })
+    expect(flattened.some(cmd => cmd.type === 'character.adjustHope')).toBe(true)
+    expect(flattened.some(cmd => cmd.type === 'room.adjustFear')).toBe(false)
+    expect(flattened.some(cmd => cmd.type === 'map.token.update')).toBe(false)
   })
 })

@@ -1,10 +1,10 @@
 import { parseRoomSeatId, type RoomSeatId, type RoomSeatsResponse } from '@dhgc/shared/desktop'
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, TOKEN_ASSET_MESSAGE_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, TOKEN_ASSET_MESSAGE_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomSnapshot, type RoomSynced, type RoomTokenAsset, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import { CommandFailure, payloadHash, RoomV2Commands } from './room-v2-commands'
 import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
-import { effectiveGmId, RoomV2Storage, type StoredMeta } from './room-v2-storage'
+import { effectiveGmId, projectMapForPlayer, projectTokenForPlayer, RoomV2Storage, type StoredMeta } from './room-v2-storage'
 import type { AdminHubDurableObject } from './admin-hub'
 
 export interface RoomV2Env {
@@ -27,15 +27,25 @@ function isGmOnlyEvent(event: RoomEvent): boolean {
     || (event.type === 'map.tokenAsset.deleted' && event.category !== 'player')
 }
 
-function eventForPlayers(event: RoomEvent): RoomEvent {
+function eventForPlayers(event: RoomEvent, assetsById?: ReadonlyMap<string, RoomTokenAsset>): RoomEvent {
   if (event.type === 'room.batched') {
-    const filtered = event.events.filter(inner => !isGmOnlyEvent(inner)).map(eventForPlayers)
+    const filtered = event.events.filter(inner => !isGmOnlyEvent(inner)).map(inner => eventForPlayers(inner, assetsById))
     return filtered.length !== event.events.length || filtered.some((item, index) => item !== event.events[index])
       ? { ...event, events: filtered }
       : event
   }
-  if (event.type === 'room.gmChanged' && (event.enemies !== undefined || event.tokenLibrary !== undefined)) {
-    const rest = { ...event }
+  let projected: RoomEvent = event
+  if (assetsById?.size) {
+    if (projected.type === 'map.token.changed' && projected.token.assetId) {
+      const nextToken = projectTokenForPlayer(projected.token, assetsById)
+      if (nextToken !== projected.token) projected = { ...projected, token: nextToken }
+    } else if ((projected.type === 'map.switched' || projected.type === 'map.deleted') && projected.map.tokens.some(token => Boolean(token.assetId))) {
+      const nextMap = projectMapForPlayer(projected.map, assetsById)
+      if (nextMap !== projected.map) projected = { ...projected, map: nextMap }
+    }
+  }
+  if (projected.type === 'room.gmChanged' && (projected.enemies !== undefined || projected.tokenLibrary !== undefined)) {
+    const rest = { ...projected }
     delete rest.enemies
     if (rest.tokenLibrary !== undefined) {
       rest.tokenLibrary = rest.tokenLibrary.filter(asset => asset.category === 'player')
@@ -45,11 +55,11 @@ function eventForPlayers(event: RoomEvent): RoomEvent {
     }
     return rest
   }
-  if ('statuses' in event &&
-    event.statuses?.some(status => status.visibility === 'gm_only')) {
-    return { ...event, statuses: event.statuses.filter(status => status.visibility !== 'gm_only') }
+  if ('statuses' in projected &&
+    projected.statuses?.some(status => status.visibility === 'gm_only')) {
+    return { ...projected, statuses: projected.statuses.filter(status => status.visibility !== 'gm_only') }
   }
-  return event
+  return projected
 }
 
 export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
@@ -402,7 +412,14 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     for (const { socket, session } of this.seatSockets()) if (deleted.some(name => session.seat === `character:${name}`)) this.releaseSeat(socket, true)
     const sockets = this.ctx.getWebSockets()
     const gmOnlyBroadcast = isGmOnlyEvent(event) || (event.type === 'room.batched' && event.events.length > 0 && event.events.every(isGmOnlyEvent))
-    const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event) : event
+    const needsAssetProjection = (item: RoomEvent): boolean =>
+      (item.type === 'map.token.changed' && Boolean(item.token.assetId))
+      || ((item.type === 'map.switched' || item.type === 'map.deleted') && item.map.tokens.some(token => Boolean(token.assetId)))
+      || (item.type === 'room.batched' && item.events.some(needsAssetProjection))
+    const assetsById = sockets.length && !gmOnlyBroadcast && needsAssetProjection(event)
+      ? new Map((this.db.tokenAssets?.() ?? []).map(asset => [asset.id, asset]))
+      : undefined
+    const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event, assetsById) : event
     // Delegate committed manual operations once, even when the GM has multiple tabs.
     // Action batches and rolls already execute visible effects in their initiating runner.
     const isModernOnlyEventType = (item: RoomEvent) =>

@@ -260,6 +260,86 @@ describe('multi-map and token library commands', () => {
     expect(token?.assetId).toBeUndefined()
     expect(token?.image).toBe(img)
   })
+
+  it('enforces server-side PL authorization on token binding and enemyStatus while preserving autoEnemyDamage', async () => {
+    const db = createInMemoryMultiMapStorage()
+    const commands = new RoomV2Commands(db as never, () => undefined)
+
+    // PL cannot create a token bound to an enemy or another player or with enemyStatus
+    await expect(commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.create',
+      token: { id: 'bad-en', image: 'dragon', name: '伪装', labelColor: '#263950', x: 5, y: 5, binding: { kind: 'enemy', enemyId: 'e1', enemyName: '哥布林' } },
+      requestId: 'pl-bad-en',
+      protocolVersion: 2,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    await expect(commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.create',
+      token: { id: 'bad-other', image: 'warrior', name: '盗绑', labelColor: '#263950', x: 5, y: 5, binding: { kind: 'character', characterName: '其他角色' } },
+      requestId: 'pl-bad-other',
+      protocolVersion: 2,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    await expect(commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.create',
+      token: { id: 'bad-st', image: 'warrior', name: '伪造状态', labelColor: '#263950', x: 5, y: 5, enemyStatus: { hpMarked: 0, hpMax: 5, stressMarked: 0, stressMax: 3 } },
+      requestId: 'pl-bad-st',
+      protocolVersion: 2,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    // PL CAN create a token bound to their own bound character (阿岚)
+    await commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.create',
+      token: { id: 'pl-own', image: 'warrior', name: '阿岚', labelColor: '#263950', x: 6, y: 6, binding: { kind: 'character', characterName: '阿岚' } },
+      requestId: 'pl-ok-own',
+      protocolVersion: 2,
+    })
+    expect(db.mapToken('pl-own')?.binding).toEqual({ kind: 'character', characterName: '阿岚' })
+
+    // GM places an enemy token
+    await commands.mutate('gm-1', '主持人', {
+      type: 'map.token.create',
+      token: {
+        id: 'en-tok',
+        image: 'dragon',
+        name: '哥布林',
+        labelColor: '#263950',
+        x: 8,
+        y: 8,
+        binding: { kind: 'enemy', enemyId: 'e1', enemyName: '哥布林' },
+        enemyStatus: { hpMarked: 0, hpMax: 6, stressMarked: 0, stressMax: 3, difficulty: 12 },
+      },
+      requestId: 'gm-en-tok',
+      protocolVersion: 2,
+    })
+
+    // PL cannot change binding or tamper hpMax on enemy token
+    await expect(commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.update',
+      id: 'en-tok',
+      patch: { binding: null },
+      requestId: 'pl-unbind',
+      protocolVersion: 2,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    await expect(commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.update',
+      id: 'en-tok',
+      patch: { enemyStatus: { hpMarked: 0, hpMax: 99, stressMarked: 0, stressMax: 3, difficulty: 12 } },
+      requestId: 'pl-tamper-max',
+      protocolVersion: 2,
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+
+    // PL CAN update hpMarked on enemy token when statusAutomationEnabled / autoEnemyDamage is enabled (legitimate combat track update)
+    await commands.mutate('pl-1', '玩家甲', {
+      type: 'map.token.update',
+      id: 'en-tok',
+      patch: { enemyStatus: { hpMarked: 2, hpMax: 6, stressMarked: 0, stressMax: 3, difficulty: 12 } },
+      requestId: 'pl-dmg-ok',
+      protocolVersion: 2,
+    })
+    expect(db.mapToken('en-tok')?.enemyStatus?.hpMarked).toBe(2)
+  })
 })
 
 class MockSocket {
@@ -280,6 +360,7 @@ describe('RoomV2DurableObject broadcast isolation and stable fallback', () => {
     const sockets: MockSocket[] = []
     let meta = { roomId: 'room', inviteCode: 'ABC123', name: '冒险', players: [{ id: 'gm', nickname: 'GM' }, { id: 'pl', nickname: 'PL' }, { id: 'legacy', nickname: 'Legacy' }], gmId: 'gm' }
     let bindings: Record<string, string> = {}
+    const enemyAsset: RoomTokenAsset = { id: 'e1', name: 'Boss', category: 'enemy', image: 'avatar-circle:data:image/webp;base64,UklGRg==', createdAt: 1, createdBy: 'gm' }
     const db = {
       meta: () => meta,
       metaRow: () => ({ seq: 5 }),
@@ -288,6 +369,7 @@ describe('RoomV2DurableObject broadcast isolation and stable fallback', () => {
       updateMeta: (value: typeof meta) => { meta = value },
       saveCharacterBindings: (value: typeof bindings) => { bindings = value },
       advance: () => undefined,
+      tokenAssets: () => [enemyAsset],
       snapshot: (actor: string) => ({
         room: {
           ...meta,
@@ -296,7 +378,7 @@ describe('RoomV2DurableObject broadcast isolation and stable fallback', () => {
           characterBindings: bindings,
           members: [],
           tokenLibrary: actor === 'gm'
-            ? [{ id: 'e1', name: 'Boss', category: 'enemy', image: 'avatar-circle:data:image/webp;base64,UklGRg==', createdAt: 1, createdBy: 'gm' }]
+            ? [enemyAsset]
             : [],
         },
         receipts: [],
@@ -350,23 +432,36 @@ describe('RoomV2DurableObject broadcast isolation and stable fallback', () => {
     expect(plSocket.sent).toHaveLength(0)
     expect(legacySocket.sent).toHaveLength(0)
 
-    // 2. Map switch with sceneEnded nominates statusExecutor='all' on modern GM and pushes snapshot to legacy stable socket
+    // 2. When GM places an enemy token referencing assetId='e1', PL receives the inlined real image (with assetId stripped)
+    gmSocket.sent.length = 0
+    plSocket.sent.length = 0
+    publish.broadcast({
+      type: 'map.token.changed',
+      seq: 7,
+      requestId: 'req-tok-e1',
+      token: { id: 'tok-boss', image: 'dragon', assetId: 'e1', name: 'Boss', labelColor: '#263950', x: 10, y: 10 },
+    }, 'gm')
+    expect(gmSocket.sent[0]).toMatchObject({ type: 'map.token.changed', token: { id: 'tok-boss', image: 'dragon', assetId: 'e1' } })
+    expect(plSocket.sent[0]).toMatchObject({ type: 'map.token.changed', token: { id: 'tok-boss', image: enemyAsset.image } })
+    expect((plSocket.sent[0].token as Record<string, unknown>).assetId).toBeUndefined()
+
+    // 3. Map switch with sceneEnded nominates statusExecutor='all' on modern GM, projects enemy tokens for PL, and pushes snapshot to legacy stable socket
     gmSocket.sent.length = 0
     plSocket.sent.length = 0
     legacySocket.sent.length = 0
     publish.broadcast({
       type: 'map.switched',
-      seq: 7,
+      seq: 8,
       requestId: 'req-sw',
       activeMapId: 'm2',
-      map: { tokens: [], strokes: [], groundVfx: [] },
+      map: { tokens: [{ id: 'tok-m2', image: 'dragon', assetId: 'e1', name: 'Boss', labelColor: '#263950', x: 4, y: 4 }], strokes: [], groundVfx: [] },
       spotlightTokenId: null,
       sceneActive: false,
       sceneEnded: true,
     }, 'gm')
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(gmSocket.sent[0]).toMatchObject({ type: 'map.switched', statusExecutor: 'all' })
-    expect(plSocket.sent[0]).toMatchObject({ type: 'map.switched' })
+    expect(plSocket.sent[0]).toMatchObject({ type: 'map.switched', map: { tokens: [{ id: 'tok-m2', image: enemyAsset.image }] } })
     expect(plSocket.sent[0].statusExecutor).toBeUndefined()
     expect(legacySocket.sent.some(msg => msg.type === 'room.snapshot')).toBe(true)
   })

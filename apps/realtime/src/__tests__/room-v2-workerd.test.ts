@@ -1357,4 +1357,76 @@ describe('Room V2 workerd integration', () => {
     gmSocket.close()
     playerSocket.close()
   })
+
+  it('inlines on-board enemy/npc token asset images for PL while hiding unplaced gm_only assets and inactive map contents', async () => {
+    const { stub, room } = await createRoom('MAP789')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+    const playerSocket = await socketFor(stub, room, room.players[1])
+    const sendAs = async (socket: WebSocket, requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(socket, 'operation.ack', requestId)
+      socket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack
+    }
+
+    const enemyImg = 'avatar-circle:data:image/webp;base64,UklGRg=='
+    const secretOverlay = 'data:image/webp;base64,UklGRg=='
+
+    // GM uploads an enemy asset and places one token on map 1
+    await sendAs(gmSocket, 'asset-e1', {
+      type: 'map.tokenAsset.create',
+      asset: { id: 'e-asset-1', name: '暗影龙', category: 'enemy', image: enemyImg },
+    })
+    await sendAs(gmSocket, 'asset-e2', {
+      type: 'map.tokenAsset.create',
+      asset: { id: 'e-asset-2', name: '隐藏Boss', category: 'enemy', image: enemyImg },
+    })
+    await sendAs(gmSocket, 'tok-on-map1', {
+      type: 'map.token.create',
+      token: { id: 'tok-dragon', image: 'dragon', assetId: 'e-asset-1', name: '暗影龙', labelColor: '#263950', x: 8, y: 8 },
+    })
+
+    // GM creates a secret second map, switches to it, puts an overlay + token, then switches back to default
+    await sendAs(gmSocket, 'create-m2', { type: 'map.create', id: 'secret-map', name: '隐藏地牢' })
+    await sendAs(gmSocket, 'switch-m2', { type: 'map.switch', id: 'secret-map' })
+    await sendAs(gmSocket, 'overlay-m2', { type: 'map.overlay.set', image: secretOverlay })
+    await sendAs(gmSocket, 'tok-m2', {
+      type: 'map.token.create',
+      token: { id: 'tok-secret', image: 'golem', name: '隐藏守卫', labelColor: '#263950', x: 3, y: 3 },
+    })
+    await sendAs(gmSocket, 'switch-back', { type: 'map.switch', id: 'default' })
+
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const playerToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-b', nickname: '乙' })
+
+    const gmSnap = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as {
+      room: {
+        tokenLibrary?: Array<{ id: string; category: string }>
+        maps?: Array<{ id: string; name: string; overlay?: string | null; tokens: Array<{ id: string }> }>
+      }
+    }
+    expect(gmSnap.room.tokenLibrary?.map(a => a.id)).toEqual(['e-asset-1', 'e-asset-2'])
+    expect(gmSnap.room.maps?.find(m => m.id === 'secret-map')?.overlay).toBe(secretOverlay)
+    expect(gmSnap.room.maps?.find(m => m.id === 'secret-map')?.tokens).toHaveLength(1)
+
+    const plSnap = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${playerToken}` } }))).json() as {
+      room: {
+        tokenLibrary?: Array<{ id: string; category: string }>
+        map?: { tokens: Array<{ id: string; image: string; assetId?: string }> }
+        maps?: Array<{ id: string; name: string; overlay?: string | null; tokens: Array<{ id: string }> }>
+      }
+    }
+    // 1. PL never sees enemy/npc library assets
+    expect(plSnap.room.tokenLibrary).toEqual([])
+    // 2. PL DOES see the inlined real image for the on-board enemy token (and assetId is stripped)
+    expect(plSnap.room.map?.tokens).toHaveLength(1)
+    expect(plSnap.room.map?.tokens[0].image).toBe(enemyImg)
+    expect(plSnap.room.map?.tokens[0].assetId).toBeUndefined()
+    // 3. PL gets metadata-only entry for inactive secret-map (no overlay, no tokens)
+    const plSecretMap = plSnap.room.maps?.find(m => m.id === 'secret-map')
+    expect(plSecretMap).toMatchObject({ id: 'secret-map', name: '隐藏地牢', tokens: [], strokes: [] })
+    expect(plSecretMap?.overlay).toBeUndefined()
+
+    gmSocket.close()
+    playerSocket.close()
+  })
 })

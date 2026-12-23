@@ -264,18 +264,54 @@ export class RoomV2Commands {
         return change({ type: 'map.overlay.changed', image: command.image }, () => map.setMapOverlay(command.image))
       case 'map.token.create': {
         if (map.mapToken(command.token.id)) throw new CommandFailure('INVALID_COMMAND', 'Token ID 已存在')
-        if (command.token.assetId && context && actor !== context.gmId) {
-          const asset = this.db.tokenAsset?.(command.token.assetId)
-          if (asset && asset.category !== 'player') throw new CommandFailure('FORBIDDEN', '仅 GM 可使用敌人或 NPC 素材')
+        if (context && actor !== context.gmId) {
+          if (command.token.enemyStatus) throw new CommandFailure('FORBIDDEN', '仅 GM 可设置敌人状态')
+          if (command.token.binding) {
+            if (command.token.binding.kind !== 'character' || context.bindings[command.token.binding.characterName] !== actor) {
+              throw new CommandFailure('FORBIDDEN', '玩家仅可绑定自己当前的角色卡')
+            }
+          }
+          if (command.token.assetId) {
+            const asset = this.db.tokenAsset?.(command.token.assetId)
+            if (asset && asset.category !== 'player') throw new CommandFailure('FORBIDDEN', '仅 GM 可使用敌人或 NPC 素材')
+          }
         }
         return change({ type: 'map.token.changed', token: command.token }, () => save('token', command.token))
       }
       case 'map.token.update': {
         const existing = map.mapToken(command.id)
         if (!existing) return unchanged
-        if (command.patch.assetId && context && actor !== context.gmId) {
-          const asset = this.db.tokenAsset?.(command.patch.assetId)
-          if (asset && asset.category !== 'player') throw new CommandFailure('FORBIDDEN', '仅 GM 可使用敌人或 NPC 素材')
+        if (context && actor !== context.gmId) {
+          if (command.patch.binding !== undefined) {
+            throw new CommandFailure('FORBIDDEN', '仅 GM 可修改或解绑 Token 绑定')
+          }
+          if (command.patch.enemyStatus !== undefined) {
+            const prev = existing.enemyStatus
+            const next = command.patch.enemyStatus
+            const automationAllowsTrackUpdate = Boolean(
+              (context.automation.enabled && context.automation.actionEditor && context.automation.autoEnemyDamage)
+              || context.automation.statusAutomationEnabled,
+            )
+            const isBoundPlayer = Object.values(context.bindings).includes(actor)
+            const onlyMarksChanged = Boolean(
+              existing.binding?.kind === 'enemy'
+              && prev
+              && next
+              && next.hpMax === prev.hpMax
+              && next.stressMax === prev.stressMax
+              && next.difficulty === prev.difficulty
+              && next.majorThreshold === prev.majorThreshold
+              && next.severeThreshold === prev.severeThreshold
+              && next.attackModifier === prev.attackModifier,
+            )
+            if (!automationAllowsTrackUpdate || !isBoundPlayer || !onlyMarksChanged) {
+              throw new CommandFailure('FORBIDDEN', '仅 GM 可修改敌人状态')
+            }
+          }
+          if (command.patch.assetId) {
+            const asset = this.db.tokenAsset?.(command.patch.assetId)
+            if (asset && asset.category !== 'player') throw new CommandFailure('FORBIDDEN', '仅 GM 可使用敌人或 NPC 素材')
+          }
         }
         const token = fitMapToken({ ...existing, ...command.patch })
         return change({ type: 'map.token.changed', token }, () => save('token', token))

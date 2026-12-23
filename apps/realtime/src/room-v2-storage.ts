@@ -16,6 +16,26 @@ export interface StoredMeta {
 
 export function effectiveGmId(meta: StoredMeta): string | null { return meta.gmId ?? meta.players[0]?.id ?? null }
 
+export function projectTokenForPlayer(token: MapToken, assetsById: ReadonlyMap<string, RoomTokenAsset>): MapToken {
+  if (!token.assetId) return token
+  const asset = assetsById.get(token.assetId)
+  if (!asset || asset.category === 'player') return token
+  const next: MapToken = {
+    ...token,
+    image: isMapAvatar(asset.image) ? asset.image : `avatar-circle:${asset.image}`,
+  }
+  delete next.assetId
+  return next
+}
+
+export function projectMapForPlayer(map: RoomMap, assetsById: ReadonlyMap<string, RoomTokenAsset>): RoomMap {
+  if (!map.tokens.some(token => Boolean(token.assetId))) return map
+  return {
+    ...map,
+    tokens: map.tokens.map(token => projectTokenForPlayer(token, assetsById)),
+  }
+}
+
 type MetaRow = { room_json: string; seq: number; fear: number; xcard_json: string | null; automation_json?: string | null; permissions_json?: string | null; character_bindings_json?: string | null; scene_active?: number | null; active_rest?: string | null; spotlight_token_id?: string | null; active_map_id?: string | null }
 type CharacterHeader = { name: string; generation: number; position: number }
 type ResourceRow = { resources_json: string }
@@ -749,16 +769,29 @@ export class RoomV2Storage {
       const permissions = normalizeRoomPermissions(row.permissions_json ? JSON.parse(row.permissions_json) as RoomPermissions : null)
       const gmId = effectiveGmId(meta)
       const isGm = Boolean(gmId && actor === gmId)
-      const maps = includeMap ? this.maps() : undefined
+      const allAssets = this.tokenAssets()
+      const assetsById = isGm ? null : new Map(allAssets.map(asset => [asset.id, asset]))
+      const tokenLibrary = isGm ? allAssets : allAssets.filter(asset => asset.category === 'player')
       const activeMapId = includeMap ? this.activeMapId() : undefined
-      const tokenLibrary = this.tokenAssets().filter(asset => isGm || asset.category === 'player')
+      const rawActiveMap = includeMap ? this.roomMap() : undefined
+      const activeMap = includeMap && rawActiveMap
+        ? (isGm ? rawActiveMap : projectMapForPlayer(rawActiveMap, assetsById!))
+        : undefined
+      const rawMaps = includeMap ? this.maps() : undefined
+      const maps = includeMap && rawMaps
+        ? (isGm
+          ? rawMaps
+          : rawMaps.map(entry => entry.id === activeMapId
+            ? { ...entry, ...activeMap! }
+            : { id: entry.id, name: entry.name, tokens: [], strokes: [], groundVfx: [], spotlightTokenId: null }))
+        : undefined
       return {
         room: {
           protocolVersion: 2, roomId: meta.roomId, name: meta.name, inviteCode: meta.inviteCode,
           expiresAt: meta.expiresAt, seq: row.seq, gmId,
           members: meta.players.map(player => ({ ...player, online: onlineIds.has(player.id) })),
           characters, characterBindings, characterActions: this.characterActions(), statuses: this.statuses().filter(status => status.visibility !== 'gm_only' || actor === gmId), statusDefs: this.statusDefs(), ...(isGm ? { enemies: this.enemies() } : {}), sceneActive: Boolean(row.scene_active), activeRest: row.active_rest === 'short' || row.active_rest === 'long' ? row.active_rest : null, spotlightTokenId: row.spotlight_token_id ?? null, fear: { value: row.fear, max: 12 }, automation, permissions, clocks: this.clocks(), dice, roomLog: this.roomLog(),
-          ...(includeMap ? { map: this.roomMap(), maps, activeMapId } : {}),
+          ...(includeMap ? { map: activeMap, maps, activeMapId } : {}),
           tokenLibrary,
           xCard: row.xcard_json ? JSON.parse(row.xcard_json) as RoomV2Model['xCard'] : { active: false, updatedAt: null },
         },
