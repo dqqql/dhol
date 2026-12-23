@@ -1,20 +1,6 @@
-.landing-container.has-seat-picker {
-  max-width: 1636px;
-}
-
-.landing-primary.has-seat-picker {
-  grid-template-columns: 360px minmax(0, 1fr) 360px;
-  align-items: stretch;
-}
-
-.landing-container.has-seat-picker > .landing-history {
-  width: calc(100% - 776px);
-  max-width: 860px;
-  margin-inline: auto;
-}
-
 /* Match .landing-announcements-slot so the left seat picker aligns top and bottom with the right announcements panel. */
 .landing-seat-slot {
+  grid-area: 1 / 1;
   position: relative;
   z-index: 20;
   min-width: 0;
@@ -193,20 +179,16 @@
   color: var(--on-color, #ffffff);
 }
 
+@media (width > 1280px) {
+  .seat-picker { animation-name: seat-picker-slide; }
+}
+
+@keyframes seat-picker-slide {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
 @media (max-width: 1280px) {
-  .landing-container.has-seat-picker {
-    max-width: 1248px;
-  }
-
-  .landing-primary.has-seat-picker {
-    grid-template-columns: minmax(0, 1fr) 360px;
-  }
-
-  .landing-container.has-seat-picker > .landing-history {
-    width: calc(100% - 388px);
-    margin-inline: 0;
-  }
-
   .landing-seat-slot {
     position: fixed;
     inset: 0;
@@ -223,20 +205,6 @@
     height: auto;
     width: min(440px, calc(100vw - 32px));
     max-height: calc(100dvh - 32px);
-  }
-}
-
-@media (max-width: 1100px) {
-  .landing-container.has-seat-picker {
-    max-width: 860px;
-  }
-
-  .landing-primary.has-seat-picker {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .landing-container.has-seat-picker > .landing-history {
-    width: 100%;
   }
 }
 

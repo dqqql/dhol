@@ -1,5 +1,4 @@
 import LandingAnnouncements from './LandingAnnouncements'
-import tableMark from '../table/tide-blade.svg'
 import SupportPopover from './components/SupportPopover'
 import ThemeControl from './components/ThemeControl'
 import { useEffect, useState, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
@@ -237,12 +236,19 @@ export default function DesktopLanding({
 
   return (
     <main className="desktop-landing">
-      <div className={seatPicker ? 'landing-container has-seat-picker' : 'landing-container'}>
+      <div className="landing-container">
         <a className="landing-table-link" href="/table">
-          <img src={tableMark} alt="" width="44" height="24" />
+          <svg aria-hidden="true" viewBox="0 0 60 32" width="56" height="30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <circle cx="10" cy="18" r="8" strokeDasharray="3 3.28" stroke="var(--feedback-done)" />
+            <circle cx="50" cy="18" r="8" strokeDasharray="3 3.28" stroke="var(--yellow-dark)" />
+            <circle cx="30" cy="16" r="13" />
+            <path d="M19 9a13 13 0 0 1 22 0" stroke="var(--red)" />
+            <path className="landing-table-needle" d="M30 16l6-7" />
+            <circle cx="30" cy="16" r="2" fill="currentColor" stroke="none" />
+          </svg>
           面团仪表盘
         </a>
-        <div className={seatPicker ? 'landing-primary has-seat-picker' : 'landing-primary'}>
+        <div className="landing-primary">
         {seatPicker && (
           <div
             className="landing-seat-slot"

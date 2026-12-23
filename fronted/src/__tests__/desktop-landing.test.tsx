@@ -28,6 +28,19 @@ function stubBrowserStorage(): Storage {
   return storage
 }
 
+it('keeps the dashboard link and primary grid unchanged when the seat panel opens', () => {
+  stubBrowserStorage()
+  const node = document.createElement('div')
+  for (const seatPicker of [null, <div key="seats">选座</div>]) {
+    node.innerHTML = renderToStaticMarkup(<DesktopLanding onEnter={() => {}} seatPicker={seatPicker} />)
+    const link = node.querySelector('.landing-container > a[href="/table"]')!
+    expect(link.textContent).toBe('面团仪表盘')
+    expect(link.querySelector('svg[aria-hidden="true"] .landing-table-needle')).not.toBeNull()
+    expect(link.nextElementSibling?.className).toBe('landing-primary')
+    expect(link.nextElementSibling?.querySelector('.landing-seat-slot') !== null).toBe(Boolean(seatPicker))
+  }
+})
+
 describe('DesktopLanding history display', () => {
   it('renders history rooms when saved nickname exists and has history', () => {
     const storage = stubBrowserStorage()
@@ -72,7 +85,6 @@ describe('DesktopLanding history display', () => {
     expect(headHtml).toContain('rel="noreferrer"')
     expect(headHtml).not.toContain('theme-entry')
     expect(html).toContain('landing-announcements-slot')
-    expect(html).toMatch(/<a class="landing-table-link" href="\/table"><img [^>]+\/>面团仪表盘<\/a>/)
 
     const identityMatch = html.match(/<section class="landing-identity-bar">[\s\S]*?<\/section>/)
     expect(identityMatch).not.toBeNull()

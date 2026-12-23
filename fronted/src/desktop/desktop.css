@@ -1310,41 +1310,57 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 20px;
-  border-radius: 24px;
-  background: #10131a;
-  color: #f3f0e8;
-  font-size: 15px;
+  padding: 6px 10px;
+  color: var(--theme-text, var(--ink));
+  font-size: 19px;
   font-weight: 800;
   letter-spacing: .12em;
   text-decoration: none;
-  box-shadow: 0 3px 10px rgb(0 0 0 / 18%);
 }
-.landing-table-link:hover { background: #202738; }
+
+.landing-table-needle {
+  transform-origin: 30px 16px;
+  transition: transform 320ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-table-link:is(:hover, :focus-visible) .landing-table-needle {
+    transform: rotate(-12deg);
+    transition: transform 780ms linear(0, .3 8%, 1.8 25%, 2 32%, 1.85 39%, .55 60%, .5 66%, 1.08 88%, 1);
+  }
+}
 
 .landing-container {
   width: 100%;
-  max-width: 1248px;
+  max-width: 1636px;
+  --landing-center: min(860px, 50% + 80px);
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 14px;
 }
 
 .landing-primary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) var(--landing-center) minmax(0, 1fr);
   align-items: stretch;
   gap: 28px;
 }
 
-/* The left panel sets the row height; expanded announcements cannot stretch it. */
+.landing-primary > .landing-window { grid-area: 1 / 2; }
+/* Only the center card sets the height. The first track stays empty until a seat is requested. */
+.landing-primary > .landing-announcements-slot { grid-area: 1 / 3; }
 .landing-announcements-slot { position: relative; min-width: 0; min-height: 0; }
 .landing-announcements-slot > .landing-announcements { position: absolute; inset: 0; }
-.landing-container > .landing-history { width: calc(100% - 388px); max-width: 860px; }
+.landing-container > .landing-history {
+  width: var(--landing-center);
+  margin: 14px auto 0;
+}
 
-@media (max-width: 1100px) {
+@media (max-width: 1280px) {
   .landing-container { max-width: 860px; }
   .landing-primary { grid-template-columns: minmax(0, 1fr); }
+  .landing-primary > .landing-window,
+  .landing-primary > .landing-announcements-slot { grid-area: auto; }
   .landing-announcements-slot { height: min(440px, 65dvh); }
   .landing-container > .landing-history { width: 100%; }
 }
