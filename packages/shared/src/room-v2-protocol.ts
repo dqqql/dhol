@@ -2,7 +2,7 @@ import type { DiceRollRecord, DiceRollRequest } from './dice-types'
 import { parseRoomSeatId, type RoomSeatId } from './room-seats'
 import { normalizeDiceRollRequest } from './dice'
 import { characterNameKey } from './character-panel'
-import { parseMapOperation, type MapChange, type MapOperation } from './room-map'
+import { parseMapName, parseMapOperation, parseTokenAssetDraft, type MapChange, type MapOperation, type MapToken, type RoomMap, type RoomMapEntry, type RoomTokenAsset, type TokenAssetCategory } from './room-map'
 import { MAP_SIZE, type MapPoint } from './room-map'
 import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
 import { CHARACTER_REST_ACTIONS, DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterRestAction, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomPermissions, type RoomPermissionsPatch, type RoomRestMode, type RoomV2Model, type TrackResource } from './room-v2-model'
@@ -68,6 +68,12 @@ export type RoomCommand = MutationEnvelope & (
   | { type: 'room.setRest'; rest: RoomRestMode | null }
   | { type: 'character.restAction'; name: string; generation: number; action: CharacterRestAction }
   | { type: 'map.setSpotlight'; tokenId: string | null }
+  | { type: 'map.create'; id: string; name: string }
+  | { type: 'map.rename'; id: string; name: string }
+  | { type: 'map.switch'; id: string }
+  | { type: 'map.delete'; id: string }
+  | { type: 'map.tokenAsset.create'; asset: Omit<RoomTokenAsset, 'createdAt' | 'createdBy'> }
+  | { type: 'map.tokenAsset.delete'; id: string }
   | { type: 'action.sendInteraction'; interaction: Omit<ActionInteractionPrompt, 'createdAt'> }
   | { type: 'action.resolveInteraction'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
   | { type: 'enemy.upsert'; enemy: RoomEnemyTemplate }
@@ -95,7 +101,7 @@ export type RoomEvent = EventBase & (
   | { type: 'room.fearChanged'; fear: { value: number; max: number } }
   | { type: 'room.automationChanged'; automation: RoomAutomationSettings }
   | { type: 'room.permissionsChanged'; permissions: RoomPermissions }
-  | { type: 'room.gmChanged'; gmId: string; statuses?: ActorStatus[]; enemies?: RoomEnemyTemplate[] }
+  | { type: 'room.gmChanged'; gmId: string; statuses?: ActorStatus[]; enemies?: RoomEnemyTemplate[]; tokenLibrary?: RoomTokenAsset[] }
   | { type: 'dice.rolled'; statusActor?: ActorKey; roll: DiceRollRecord; fear?: { value: number; max: number }; characterResources?: { name: string; generation: number; resources: CharacterResources }; statuses?: ActorStatus[] }
   | { type: 'dice.historyCleared' }
   | { type: 'room.logAppended'; entry: RoomLogEntry }
@@ -110,6 +116,12 @@ export type RoomEvent = EventBase & (
   | { type: 'room.restChanged'; activeRest: RoomRestMode | null; fear?: { value: number; max: number }; roll?: DiceRollRecord; statuses?: ActorStatus[] }
   | { type: 'character.restActionResolved'; name: string; generation: number; rest: RoomRestMode; action: CharacterRestAction; resources: CharacterResources; roll?: DiceRollRecord; cleared?: number; hopeDelta?: number; statuses?: ActorStatus[] }
   | { type: 'map.spotlightChanged'; spotlightTokenId: string | null; statuses?: ActorStatus[] }
+  | { type: 'map.created'; map: RoomMapEntry }
+  | { type: 'map.renamed'; id: string; name: string }
+  | { type: 'map.switched'; activeMapId: string; map: RoomMap; spotlightTokenId: string | null; sceneActive?: boolean; sceneEnded?: boolean; statuses?: ActorStatus[] }
+  | { type: 'map.deleted'; id: string; activeMapId: string; map: RoomMap; spotlightTokenId: string | null; sceneActive?: boolean; sceneEnded?: boolean; statuses?: ActorStatus[] }
+  | { type: 'map.tokenAsset.created'; asset: RoomTokenAsset }
+  | { type: 'map.tokenAsset.deleted'; id: string; category: TokenAssetCategory; backfilledTokens?: Array<{ mapId: string; token: MapToken }> }
   | { type: 'room.batched'; events: RoomEvent[] }
   | { type: 'action.interactionPrompted'; interaction: ActionInteractionPrompt }
   | { type: 'action.interactionResolved'; interactionId: string; outcome: 'success' | 'fail' | 'ignore'; rollTotal?: number }
@@ -155,11 +167,21 @@ export function parseSyncRequest(value: unknown): SyncRequest {
   return request as unknown as SyncRequest
 }
 
+const ROOM_MAP_META_COMMANDS = new Set([
+  'map.setSpotlight',
+  'map.create',
+  'map.rename',
+  'map.switch',
+  'map.delete',
+  'map.tokenAsset.create',
+  'map.tokenAsset.delete',
+])
+
 export function parseMutationCommand(value: unknown): MutationCommand {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('INVALID_COMMAND')
   const command = { ...value as Record<string, unknown> }
   if (command.protocolVersion !== 2 || typeof command.requestId !== 'string' || !/^[\w-]{1,128}$/.test(command.requestId)) throw new Error('INVALID_COMMAND')
-  if (typeof command.type === 'string' && command.type.startsWith('map.') && command.type !== 'map.setSpotlight') {
+  if (typeof command.type === 'string' && command.type.startsWith('map.') && !ROOM_MAP_META_COMMANDS.has(command.type)) {
     return { ...parseMapOperation(command), protocolVersion: 2, requestId: command.requestId }
   }
   if (command.type === 'character.adjustHope' || command.type === 'character.setMark' || command.type === 'character.addIndicator' || command.type === 'character.adjustIndicator' || command.type === 'character.delete') {
@@ -230,6 +252,35 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     case 'map.setSpotlight':
       if (command.tokenId === null || (typeof command.tokenId === 'string' && /^[\w-]{1,128}$/.test(command.tokenId))) {
         return { type: command.type, protocolVersion: 2, requestId: command.requestId, tokenId: command.tokenId }
+      }
+      break
+    case 'map.create':
+      if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id)) {
+        try {
+          return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id, name: parseMapName(command.name) }
+        } catch { break }
+      }
+      break
+    case 'map.rename':
+      if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id)) {
+        try {
+          return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id, name: parseMapName(command.name) }
+        } catch { break }
+      }
+      break
+    case 'map.switch':
+    case 'map.delete':
+      if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id)) {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id }
+      }
+      break
+    case 'map.tokenAsset.create':
+      try {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, asset: parseTokenAssetDraft(command.asset) }
+      } catch { break }
+    case 'map.tokenAsset.delete':
+      if (typeof command.id === 'string' && /^[\w-]{1,128}$/.test(command.id)) {
+        return { type: command.type, protocolVersion: 2, requestId: command.requestId, id: command.id }
       }
       break
     case 'room.batch':

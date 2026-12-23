@@ -1,6 +1,6 @@
 import { parseRoomSeatId, type RoomSeatId, type RoomSeatsResponse } from '@dhgc/shared/desktop'
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, TOKEN_ASSET_MESSAGE_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomSnapshot, type RoomSynced, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import { CommandFailure, payloadHash, RoomV2Commands } from './room-v2-commands'
 import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -21,7 +21,10 @@ export interface RoomV2Env {
 function json(body: unknown, status = 200): Response { return Response.json(body, { status }) }
 
 function isGmOnlyEvent(event: RoomEvent): boolean {
-  return event.type === 'enemy.upserted' || event.type === 'enemy.deleted'
+  return event.type === 'enemy.upserted'
+    || event.type === 'enemy.deleted'
+    || (event.type === 'map.tokenAsset.created' && event.asset.category !== 'player')
+    || (event.type === 'map.tokenAsset.deleted' && event.category !== 'player')
 }
 
 function eventForPlayers(event: RoomEvent): RoomEvent {
@@ -31,9 +34,12 @@ function eventForPlayers(event: RoomEvent): RoomEvent {
       ? { ...event, events: filtered }
       : event
   }
-  if (event.type === 'room.gmChanged' && event.enemies !== undefined) {
+  if (event.type === 'room.gmChanged' && (event.enemies !== undefined || event.tokenLibrary !== undefined)) {
     const rest = { ...event }
     delete rest.enemies
+    if (rest.tokenLibrary !== undefined) {
+      rest.tokenLibrary = rest.tokenLibrary.filter(asset => asset.category === 'player')
+    }
     if ('statuses' in rest && rest.statuses?.some(status => status.visibility === 'gm_only')) {
       return { ...rest, statuses: rest.statuses.filter(status => status.visibility !== 'gm_only') }
     }
@@ -399,25 +405,40 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     const publicEvent = sockets.length && !gmOnlyBroadcast ? eventForPlayers(event) : event
     // Delegate committed manual operations once, even when the GM has multiple tabs.
     // Action batches and rolls already execute visible effects in their initiating runner.
-    const manual = event.type === 'character.resourcesChanged' || event.type === 'character.restActionResolved' || event.type === 'combat.damageResolved' ||
-      event.type === 'map.spotlightChanged' || event.type === 'map.token.deleted' ||
-      event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'room.restChanged' || event.type === 'status.changed'
+    const isModernOnlyEventType = (item: RoomEvent) =>
+      item.type === 'room.restChanged'
+      || item.type === 'character.restActionResolved'
+      || item.type === 'map.created'
+      || item.type === 'map.renamed'
+      || item.type === 'map.switched'
+      || item.type === 'map.deleted'
+      || item.type === 'map.tokenAsset.created'
+      || item.type === 'map.tokenAsset.deleted'
+    const isModernOnlyEvent = isModernOnlyEventType(event) ||
+      (event.type === 'room.batched' && event.events.some(isModernOnlyEventType))
+    const hasSceneEndOnMapChange = (event.type === 'map.switched' && Boolean(event.sceneEnded))
+      || (event.type === 'map.deleted' && Boolean(event.sceneEnded))
+      || (event.type === 'room.batched' && event.events.some(item => (item.type === 'map.switched' || item.type === 'map.deleted') && Boolean(item.sceneEnded)))
     const isRestEvent = event.type === 'room.restChanged' || event.type === 'character.restActionResolved' ||
       (event.type === 'room.batched' && event.events.some(item => item.type === 'room.restChanged' || item.type === 'character.restActionResolved'))
-    const isLegacyRestSocket = (session: RoomV2Session | null) => Boolean(isRestEvent && session && session.seatProtocol !== 1 && !session.seat)
+    const manual = event.type === 'character.resourcesChanged' || event.type === 'character.restActionResolved' || event.type === 'combat.damageResolved' ||
+      event.type === 'map.spotlightChanged' || event.type === 'map.token.deleted' ||
+      event.type === 'map.token.changed' || event.type === 'room.sceneChanged' || event.type === 'room.restChanged' || event.type === 'status.changed' || hasSceneEndOnMapChange
+    const needsModernExecutor = isRestEvent || hasSceneEndOnMapChange
+    const isLegacyModernFallbackSocket = (session: RoomV2Session | null) => Boolean(isModernOnlyEvent && session && session.seatProtocol !== 1 && !session.seat)
     const action = event.type === 'room.batched' || event.type === 'dice.rolled' && event.statusActor
-    const meta = gmOnlyBroadcast || publicEvent !== event || manual || action ? this.db.meta() : null
+    const meta = gmOnlyBroadcast || publicEvent !== event || manual || action || isModernOnlyEvent ? this.db.meta() : null
     const gmId = meta && effectiveGmId(meta)
     const initiator = actorId ?? event.log?.actorId
     const socketFor = (id?: string | null, requireModern = false) => id && sockets.find(socket => {
       const session = socket.deserializeAttachment() as RoomV2Session | null
-      return session?.playerId === id && session.exp > Date.now() / 1000 && (!requireModern || !isLegacyRestSocket(session))
+      return session?.playerId === id && session.exp > Date.now() / 1000 && (!requireModern || !isLegacyModernFallbackSocket(session))
     })
     const anyModernSocket = () => sockets.find(socket => {
       const session = socket.deserializeAttachment() as RoomV2Session | null
-      return Boolean(session && session.exp > Date.now() / 1000 && !isLegacyRestSocket(session))
+      return Boolean(session && session.exp > Date.now() / 1000 && !isLegacyModernFallbackSocket(session))
     })
-    const executor = isRestEvent
+    const executor = needsModernExecutor
       ? socketFor(gmId, true) || socketFor(initiator, true) || anyModernSocket()
       : manual
         ? socketFor(gmId) || socketFor(initiator)
@@ -426,15 +447,15 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     let playerJson: string | undefined
     for (const socket of sockets) {
       try {
-        const session = gmId || isRestEvent ? socket.deserializeAttachment() as RoomV2Session | null : null
-        if (isLegacyRestSocket(session) && session!.exp > Date.now() / 1000) {
+        const session = gmId || isModernOnlyEvent ? socket.deserializeAttachment() as RoomV2Session | null : null
+        if (gmOnlyBroadcast && session?.playerId !== gmId) continue
+        if (isLegacyModernFallbackSocket(session) && session!.exp > Date.now() / 1000) {
           void this.sendSnapshot(socket, session!, []).catch(() => undefined)
           continue
         }
-        if (gmOnlyBroadcast && session?.playerId !== gmId) continue
         if (socket === executor) {
           const view = session?.playerId === gmId ? event : publicEvent
-          socket.send(JSON.stringify({ ...view, statusExecutor: manual || isRestEvent ? 'all' : 'hidden' }))
+          socket.send(JSON.stringify({ ...view, statusExecutor: manual || needsModernExecutor ? 'all' : 'hidden' }))
         } else if (publicEvent === event || session?.playerId === gmId) socket.send(gmJson ??= JSON.stringify(event))
         else socket.send(playerJson ??= JSON.stringify(publicEvent))
       } catch { /* closed socket */ }
@@ -470,9 +491,11 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     const isMap = typeof type === 'string' && type.startsWith('map.')
     const maxMessageBytes = type === 'map.overlay.set'
       ? MAP_OVERLAY_MESSAGE_BYTES
-      : isMap ? MAP_MESSAGE_BYTES : type === 'character.saveActions'
-        ? Math.max(64 * 1024, MAX_ACTION_PACK_BYTES + 4 * 1024)
-        : 64 * 1024
+      : type === 'map.tokenAsset.create'
+        ? TOKEN_ASSET_MESSAGE_BYTES
+        : isMap ? MAP_MESSAGE_BYTES : type === 'character.saveActions'
+          ? Math.max(64 * 1024, MAX_ACTION_PACK_BYTES + 4 * 1024)
+          : 64 * 1024
     if (messageLength > maxMessageBytes) {
       const mapLimit = isMap && messageLength <= 64 * 1024
       this.send(socket, { type: 'operation.error', requestId: mapLimit ? requestId : '', code: 'INVALID_COMMAND', message: mapLimit ? '地图消息超过大小限制' : '消息超过大小限制' })

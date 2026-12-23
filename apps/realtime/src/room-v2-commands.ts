@@ -1,4 +1,4 @@
-import { characterTierFromLevel, findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_ENEMIES, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type NormalizedEnemyDelivery, type RoomEnemyTemplate, type RoomEvent, type RoomNoticeStep, type RoomRestMode } from '@dhgc/shared/desktop'
+import { characterTierFromLevel, findStatusDef, formatNoticeFallbackText, removeStatusStacks, fitMapToken, characterNameKey, mergeRoomAutomation, mergeRoomPermissions, normalizeRoomAutomation, normalizeRoomPermissions, resolveActorStatusModifiers, resourcesFromSheet, rollDicePool, summaryFromSheet, utf8Bytes, validateStatusTargetCompatibility, MAP_VFX_ITEM_BYTES, MAX_ROOM_ENEMIES, MAX_ROOM_MAPS, MAX_ROOM_STATUS_DEFS, MAX_ROOM_STATUS_DEFS_BYTES, MAX_ROOM_TOKEN_ASSETS, type CharacterSheetJson, type DiceAutomationEffect, type DiceRollRecord, type MapToken, type MutationAck, type MutationCommand, type MutationError, type NormalizedEnemyDelivery, type RoomEnemyTemplate, type RoomEvent, type RoomNoticeStep, type RoomRestMode, type RoomTokenAsset } from '@dhgc/shared/desktop'
 import { effectiveGmId, type StoredMeta, RoomV2Storage } from './room-v2-storage'
 import { summarizeRollServerMetrics, type RollCommandMetric } from './room-v2-metrics'
 import { buildRoomActionLog } from './room-v2-log'
@@ -11,10 +11,19 @@ export class CommandFailure extends Error {
 }
 
 export interface CommitResult { ack: MutationAck; event: RoomEvent | null; duplicate: boolean; action?: 'created' | 'updated' }
-export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterCount' | 'characterLevel' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'enemies' | 'enemy' | 'findEnemyBySourceOrName' | 'saveEnemy' | 'deleteEnemy' | 'setSceneActive' | 'setActiveRest' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction'>>
+export type CommandStorage = Pick<RoomV2Storage, 'receipt' | 'metaRow' | 'characterHeader' | 'resources' | 'nextPosition' | 'transaction' | 'advance' | 'saveReceipt' | 'saveResources' | 'saveCharacter' | 'deleteCharacter' | 'saveDice' | 'clearDice' | 'clocks' | 'clock' | 'saveClock' | 'deleteClock' | 'saveRoomLog' | 'clearRoomLog'> & Partial<Pick<RoomV2Storage, 'characterCount' | 'characterLevel' | 'saveCharacterBindings' | 'damagePrompt' | 'saveDamagePrompt' | 'resolveDamagePrompt' | 'updateMeta' | 'statuses' | 'saveStatus' | 'deleteStatus' | 'expireStatuses' | 'tickStatuses' | 'statusDefs' | 'saveStatusDef' | 'deleteStatusDef' | 'enemies' | 'enemy' | 'findEnemyBySourceOrName' | 'saveEnemy' | 'deleteEnemy' | 'setSceneActive' | 'setActiveRest' | 'setSpotlightTokenId' | 'saveCharacterActions' | 'actionInteraction' | 'pendingActionInteractions' | 'saveActionInteraction' | 'resolveActionInteraction' | 'activeMapId' | 'maps' | 'createMap' | 'renameMap' | 'switchMap' | 'deleteMap' | 'tokenAssets' | 'tokenAsset' | 'saveTokenAsset' | 'deleteTokenAsset'>>
 type MapStorage = Pick<RoomV2Storage, 'mapToken' | 'mapHasStroke' | 'mapHasVfx' | 'saveMapItem' | 'deleteMapItem' | 'setMapOverlay'> & Partial<Pick<RoomV2Storage, 'deleteTokenLineVfxForToken'>>
 type MapCommand = MutationEnvelope & MapOperation
-function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') && command.type !== 'map.setSpotlight' }
+const ROOM_MAP_META_COMMANDS = new Set([
+  'map.setSpotlight',
+  'map.create',
+  'map.rename',
+  'map.switch',
+  'map.delete',
+  'map.tokenAsset.create',
+  'map.tokenAsset.delete',
+])
+function isMapCommand(command: MutationCommand): command is MapCommand { return command.type.startsWith('map.') && !ROOM_MAP_META_COMMANDS.has(command.type) }
 function tokenActorKey(token: MapToken): `pc:${string}` | `enemy:${string}` {
   if (token.binding?.kind === 'character') return `pc:${token.binding.characterName}`
   if (token.binding?.kind === 'enemy') return `enemy:${token.binding.enemyId}`
@@ -253,12 +262,21 @@ export class RoomV2Commands {
     switch (command.type) {
       case 'map.overlay.set':
         return change({ type: 'map.overlay.changed', image: command.image }, () => map.setMapOverlay(command.image))
-      case 'map.token.create':
+      case 'map.token.create': {
         if (map.mapToken(command.token.id)) throw new CommandFailure('INVALID_COMMAND', 'Token ID 已存在')
+        if (command.token.assetId && context && actor !== context.gmId) {
+          const asset = this.db.tokenAsset?.(command.token.assetId)
+          if (asset && asset.category !== 'player') throw new CommandFailure('FORBIDDEN', '仅 GM 可使用敌人或 NPC 素材')
+        }
         return change({ type: 'map.token.changed', token: command.token }, () => save('token', command.token))
+      }
       case 'map.token.update': {
         const existing = map.mapToken(command.id)
         if (!existing) return unchanged
+        if (command.patch.assetId && context && actor !== context.gmId) {
+          const asset = this.db.tokenAsset?.(command.patch.assetId)
+          if (asset && asset.category !== 'player') throw new CommandFailure('FORBIDDEN', '仅 GM 可使用敌人或 NPC 素材')
+        }
         const token = fitMapToken({ ...existing, ...command.patch })
         return change({ type: 'map.token.changed', token }, () => save('token', token))
       }
@@ -766,6 +784,145 @@ export class RoomV2Commands {
         },
       }
     }
+    if (command.type === 'map.create') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可新建地图')
+      const existingMaps = this.db.maps?.() ?? []
+      if (existingMaps.length >= MAX_ROOM_MAPS) throw new CommandFailure('INVALID_COMMAND', `房间地图已达上限（最多 ${MAX_ROOM_MAPS} 张）`)
+      if (existingMaps.some(item => item.id === command.id)) throw new CommandFailure('INVALID_COMMAND', '地图 ID 已存在')
+      const created = { id: command.id, name: command.name, tokens: [], strokes: [], groundVfx: [], spotlightTokenId: null }
+      return {
+        event: { type: 'map.created', requestId, seq, map: created },
+        write: () => { this.db.createMap?.(command.id, command.name) },
+      }
+    }
+    if (command.type === 'map.rename') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可重命名地图')
+      const existingMaps = this.db.maps?.() ?? []
+      const target = existingMaps.find(item => item.id === command.id)
+      if (!target) throw new CommandFailure('INVALID_COMMAND', '地图不存在')
+      if (target.name === command.name) return { event: null, write: () => undefined }
+      return {
+        event: { type: 'map.renamed', requestId, seq, id: command.id, name: command.name },
+        write: () => { this.db.renameMap?.(command.id, command.name) },
+      }
+    }
+    if (command.type === 'map.switch') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可切换地图')
+      const existingMaps = this.db.maps?.() ?? []
+      const target = existingMaps.find(item => item.id === command.id)
+      if (!target) throw new CommandFailure('INVALID_COMMAND', '地图不存在')
+      const currentActiveId = this.db.activeMapId?.()
+      if (currentActiveId === command.id) return { event: null, write: () => undefined }
+      const { id: _id, name: _name, spotlightTokenId, ...targetMap } = target
+      const wasSceneActive = Boolean(metaRow.scene_active)
+      const event: Extract<RoomEvent, { type: 'map.switched' }> = {
+        type: 'map.switched',
+        requestId,
+        seq,
+        activeMapId: command.id,
+        map: targetMap,
+        spotlightTokenId: spotlightTokenId ?? null,
+        ...(wasSceneActive ? { sceneActive: false, sceneEnded: true } : {}),
+      }
+      return {
+        event,
+        write: () => {
+          if (wasSceneActive) {
+            this.db.setSceneActive?.(false)
+            metaRow.scene_active = 0
+            if (automation.statusAutomationEnabled) {
+              const ticked = this.db.tickStatuses?.('scene_end')
+              if (ticked) event.statuses = ticked
+            }
+          }
+          this.db.switchMap?.(command.id)
+          metaRow.active_map_id = command.id
+          metaRow.spotlight_token_id = spotlightTokenId ?? null
+        },
+      }
+    }
+    if (command.type === 'map.delete') {
+      if (actor !== gmId) throw new CommandFailure('FORBIDDEN', '仅 GM 可删除地图')
+      const existingMaps = this.db.maps?.() ?? []
+      if (!existingMaps.some(item => item.id === command.id)) return { event: null, write: () => undefined }
+      if (existingMaps.length <= 1) throw new CommandFailure('INVALID_COMMAND', '至少需要保留 1 张地图')
+      const currentActiveId = this.db.activeMapId?.()
+      const deletingActive = currentActiveId === command.id
+      const remaining = existingMaps.filter(item => item.id !== command.id)
+      const nextActive = deletingActive ? remaining[0] : (remaining.find(item => item.id === currentActiveId) ?? remaining[0])
+      const { id: nextActiveId, name: _nextName, spotlightTokenId, ...nextMap } = nextActive
+      const wasSceneActive = deletingActive && Boolean(metaRow.scene_active)
+      const event: Extract<RoomEvent, { type: 'map.deleted' }> = {
+        type: 'map.deleted',
+        requestId,
+        seq,
+        id: command.id,
+        activeMapId: nextActiveId,
+        map: nextMap,
+        spotlightTokenId: spotlightTokenId ?? null,
+        ...(wasSceneActive ? { sceneActive: false, sceneEnded: true } : {}),
+      }
+      return {
+        event,
+        write: () => {
+          if (wasSceneActive) {
+            this.db.setSceneActive?.(false)
+            metaRow.scene_active = 0
+            if (automation.statusAutomationEnabled) {
+              const ticked = this.db.tickStatuses?.('scene_end')
+              if (ticked) event.statuses = ticked
+            }
+          }
+          this.db.deleteMap?.(command.id)
+          metaRow.active_map_id = nextActiveId
+          metaRow.spotlight_token_id = spotlightTokenId ?? null
+        },
+      }
+    }
+    if (command.type === 'map.tokenAsset.create') {
+      if (command.asset.category !== 'player' && actor !== gmId) {
+        throw new CommandFailure('FORBIDDEN', '仅 GM 可上传敌人或 NPC 素材')
+      }
+      const existing = this.db.tokenAssets?.() ?? []
+      if (existing.some(item => item.id === command.asset.id)) {
+        throw new CommandFailure('INVALID_COMMAND', '素材 ID 已存在')
+      }
+      if (existing.length >= MAX_ROOM_TOKEN_ASSETS) {
+        throw new CommandFailure('INVALID_COMMAND', `Token 素材库已达上限（最多 ${MAX_ROOM_TOKEN_ASSETS} 张）`)
+      }
+      const asset: RoomTokenAsset = {
+        ...command.asset,
+        createdAt: Date.now(),
+        createdBy: actor,
+      }
+      return {
+        event: { type: 'map.tokenAsset.created', requestId, seq, asset },
+        write: () => { this.db.saveTokenAsset?.(asset) },
+      }
+    }
+    if (command.type === 'map.tokenAsset.delete') {
+      const existing = this.db.tokenAsset?.(command.id)
+      if (!existing) return { event: null, write: () => undefined }
+      if (existing.category !== 'player' && actor !== gmId) {
+        throw new CommandFailure('FORBIDDEN', '仅 GM 可删除敌人或 NPC 素材')
+      }
+      const event: Extract<RoomEvent, { type: 'map.tokenAsset.deleted' }> = {
+        type: 'map.tokenAsset.deleted',
+        requestId,
+        seq,
+        id: command.id,
+        category: existing.category,
+      }
+      return {
+        event,
+        write: () => {
+          const removed = this.db.deleteTokenAsset?.(command.id)
+          if (removed?.backfilledTokens.length) {
+            event.backfilledTokens = removed.backfilledTokens
+          }
+        },
+      }
+    }
     if (command.type === 'action.sendInteraction') {
       if (this.db.actionInteraction?.(command.interaction.id)) throw new CommandFailure('INVALID_COMMAND','交互已存在')
       if (!automation.enabled || !automation.actionEditor || (actor !== gmId && !Object.values(bindings).includes(actor)) || !this.db.characterHeader(command.interaction.targetCharacterName) || bindings[command.interaction.targetCharacterName] !== command.interaction.targetPlayerId || (this.db.pendingActionInteractions?.(command.interaction.targetPlayerId) ?? 0) >= 8) throw new CommandFailure('INVALID_COMMAND', '无权发送交互或待处理交互已满')
@@ -836,7 +993,7 @@ export class RoomV2Commands {
       if (command.targetPlayerId === gmId) return { event: null, write: () => undefined }
       if (!this.db.updateMeta) throw new CommandFailure('PERSISTENCE_FAILED', 'GM 设置无法保存')
       const nextMeta = { ...roomMeta, gmId: command.targetPlayerId, gmNickname: online?.get(command.targetPlayerId) ?? (command.targetPlayerId === actor ? nickname : roomMeta.gmNickname) }
-      return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId, statuses: this.db.statuses?.() ?? [], enemies: this.db.enemies?.() ?? [] }, write: () => {
+      return { event: { type: 'room.gmChanged', requestId, seq, gmId: command.targetPlayerId, statuses: this.db.statuses?.() ?? [], enemies: this.db.enemies?.() ?? [], tokenLibrary: this.db.tokenAssets?.() ?? [] }, write: () => {
         this.db.updateMeta!(nextMeta)
         context.roomMeta = nextMeta
         context.gmId = command.targetPlayerId

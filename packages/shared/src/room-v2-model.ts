@@ -1,5 +1,5 @@
 import type { DiceRollRecord } from './dice-types'
-import type { RoomMap } from './room-map'
+import type { RoomMap, RoomMapEntry, RoomTokenAsset } from './room-map'
 import type { ActionScript, ActorStatus } from './action-dsl'
 import type { RoomStatusDef } from './status-dsl'
 import type { CharacterAttribute } from './character-panel'
@@ -58,6 +58,7 @@ export interface CharacterSummary {
   secondaryWeaponTrait: string | null
   secondaryWeaponRange: string | null
   secondaryWeaponDamage: string | null
+  avatar?: string | null
   experiences?: Array<{ name: string; bonus: string | null; kind: 'standard' | 'ancestry' }>
 }
 export interface RoomMember {
@@ -203,5 +204,8 @@ export interface RoomV2Model {
   roomLog?: RoomLogEntry[]
   xCard: { active: boolean; updatedAt: string | null }
   map?: RoomMap
+  maps?: RoomMapEntry[]
+  activeMapId?: string
+  tokenLibrary?: RoomTokenAsset[]
   enemies?: RoomEnemyTemplate[]
 }

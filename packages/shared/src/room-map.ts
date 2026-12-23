@@ -1,7 +1,10 @@
 import { VFX_BY_ID, isGroundPlaceableVfxId, isTokenLineVfxId, isValidHexColor } from './vfx-catalog'
 
 export const MAP_SIZE = 40
+export const MAX_ROOM_MAPS = 5
+export const MAX_ROOM_TOKEN_ASSETS = 48
 export const MAP_MESSAGE_BYTES = 16 * 1024
+export const TOKEN_ASSET_MESSAGE_BYTES = 64 * 1024
 export const MAP_OVERLAY_MESSAGE_BYTES = 256 * 1024
 export const MAP_OVERLAY_MAX_LENGTH = MAP_OVERLAY_MESSAGE_BYTES - 512
 export const MAP_DATA_BYTES = 512 * 1024
@@ -13,9 +16,24 @@ export const MAP_VFX_ITEM_BYTES = 512
 export const MAP_CLASS_IMAGES = ['bard', 'druid', 'guardian', 'ranger', 'rogue', 'seraph', 'sorcerer', 'warrior', 'wizard'] as const
 export const MAP_MONSTER_IMAGES = ['dragon', 'golem', 'ghost', 'dark-mage', 'demon'] as const
 export const MAP_IMAGES = [...MAP_CLASS_IMAGES, ...MAP_MONSTER_IMAGES] as const
-export const MAP_AVATAR_MAX_LENGTH = 12 * 1024
+export const TOKEN_ASSET_IMAGE_MAX_LENGTH = 32 * 1024
+export const MAP_AVATAR_MAX_LENGTH = TOKEN_ASSET_IMAGE_MAX_LENGTH
 export function isMapAvatar(value: string): boolean {
   return value.length <= MAP_AVATAR_MAX_LENGTH && /^avatar-(square|circle):data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+}
+export function isTokenAssetImage(value: string): boolean {
+  if (value.length > TOKEN_ASSET_IMAGE_MAX_LENGTH) return false
+  return isMapAvatar(value) || /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+}
+export const TOKEN_ASSET_CATEGORIES = ['player', 'enemy', 'npc'] as const
+export type TokenAssetCategory = (typeof TOKEN_ASSET_CATEGORIES)[number]
+export interface RoomTokenAsset {
+  id: string
+  name: string
+  category: TokenAssetCategory
+  image: string
+  createdAt: number
+  createdBy: string
 }
 export type MapTokenSize = 1 | 2 | 3
 export type MapTokenBinding =
@@ -33,7 +51,7 @@ export interface MapEnemyStatus {
   severeThreshold?: number
   attackModifier?: number
 }
-export interface MapToken { id: string; image: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
+export interface MapToken { id: string; image: string; assetId?: string; name: string; labelColor: string; x: number; y: number; size?: MapTokenSize; binding?: MapTokenBinding | null; enemyStatus?: MapEnemyStatus | null }
 export interface MapStroke { id: string; color: string; width: number; points: MapPoint[] }
 export type MapVfxGeometry =
   | { kind: 'point'; point: MapPoint }
@@ -41,7 +59,70 @@ export type MapVfxGeometry =
   | { kind: 'token_line'; fromTokenId: string; toTokenId: string }
 export interface MapGroundVfx { id: string; fxId: import('./vfx-catalog').VfxId; geometry: MapVfxGeometry; color?: string; scale?: number; speed?: number; createdBy: string }
 export interface RoomMap { tokens: MapToken[]; strokes: MapStroke[]; groundVfx?: MapGroundVfx[]; overlay?: string | null }
+export interface RoomMapEntry extends RoomMap {
+  id: string
+  name: string
+  spotlightTokenId?: string | null
+}
 export const EMPTY_MAP: RoomMap = { tokens: [], strokes: [], groundVfx: [] }
+
+export function resolveTokenImage(token: Pick<MapToken, 'image' | 'assetId'>, tokenLibrary?: readonly RoomTokenAsset[]): string {
+  if (token.assetId && tokenLibrary?.length) {
+    const asset = tokenLibrary.find(item => item.id === token.assetId)
+    if (asset?.image) return asset.image
+  }
+  return token.image
+}
+
+export function nextNumberedTokenName(baseName: string, existingNames: Iterable<string>): string {
+  const clean = baseName.trim().slice(0, 48) || 'Token'
+  const used = new Set<string>()
+  for (const item of existingNames) used.add(item.trim())
+  if (!used.has(clean)) return clean
+  for (let index = 2; index < 1000; index++) {
+    const suffix = ` #${index}`
+    const candidate = `${clean.slice(0, 48 - suffix.length)}${suffix}`
+    if (!used.has(candidate)) return candidate
+  }
+  return clean
+}
+
+export function nearestFreeMapCell(
+  center: MapPoint,
+  tokens: Iterable<Pick<MapToken, 'x' | 'y' | 'size'>>,
+  size: MapTokenSize = 1,
+): MapPoint | null {
+  const occupied = new Set<string>()
+  for (const item of tokens) {
+    const span = mapTokenSize(item)
+    for (let dx = 0; dx < span; dx++) {
+      for (let dy = 0; dy < span; dy++) {
+        occupied.add(`${item.x + dx},${item.y + dy}`)
+      }
+    }
+  }
+  const fits = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x + size > MAP_SIZE || y + size > MAP_SIZE) return false
+    for (let dx = 0; dx < size; dx++) {
+      for (let dy = 0; dy < size; dy++) {
+        if (occupied.has(`${x + dx},${y + dy}`)) return false
+      }
+    }
+    return true
+  }
+  const cx = Math.max(0, Math.min(MAP_SIZE - size, Math.round(center[0])))
+  const cy = Math.max(0, Math.min(MAP_SIZE - size, Math.round(center[1])))
+  if (fits(cx, cy)) return [cx, cy]
+  for (let radius = 1; radius < MAP_SIZE; radius++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dy = -radius; dy <= radius; dy++) {
+        if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue
+        if (fits(cx + dx, cy + dy)) return [cx + dx, cy + dy]
+      }
+    }
+  }
+  return null
+}
 
 export type MapOperation =
   | { type: 'map.overlay.set'; image: string | null }
@@ -106,8 +187,15 @@ export function mapTokenSize(token: Pick<MapToken, 'size'>): MapTokenSize { retu
 
 export function fitMapToken(token: MapToken): MapToken {
   const max = MAP_SIZE - mapTokenSize(token)
-  const { binding, enemyStatus, ...rest } = token
-  return { ...rest, ...(binding ? { binding } : {}), ...(enemyStatus ? { enemyStatus } : {}), x: Math.min(token.x, max), y: Math.min(token.y, max) }
+  const { binding, enemyStatus, assetId, ...rest } = token
+  return {
+    ...rest,
+    ...(assetId ? { assetId } : {}),
+    ...(binding ? { binding } : {}),
+    ...(enemyStatus ? { enemyStatus } : {}),
+    x: Math.min(token.x, max),
+    y: Math.min(token.y, max),
+  }
 }
 function enemyStatus(value: unknown): MapEnemyStatus | null {
   if (value === null) return null
@@ -154,7 +242,18 @@ function tokenSize(value: unknown): MapTokenSize {
 }
 function token(value: unknown): MapToken {
   const item = record(value)
-  return fitMapToken({ id: identifier(item.id), image: image(item.image), name: name(item.name), labelColor: color(item.labelColor), x: cell(item.x), y: cell(item.y), ...(item.size !== undefined ? { size: tokenSize(item.size) } : {}), ...(item.binding !== undefined ? { binding: binding(item.binding) } : {}), ...(item.enemyStatus !== undefined ? { enemyStatus: enemyStatus(item.enemyStatus) } : {}) })
+  return fitMapToken({
+    id: identifier(item.id),
+    image: image(item.image),
+    ...(item.assetId !== undefined && item.assetId !== null ? { assetId: identifier(item.assetId) } : {}),
+    name: name(item.name),
+    labelColor: color(item.labelColor),
+    x: cell(item.x),
+    y: cell(item.y),
+    ...(item.size !== undefined ? { size: tokenSize(item.size) } : {}),
+    ...(item.binding !== undefined ? { binding: binding(item.binding) } : {}),
+    ...(item.enemyStatus !== undefined ? { enemyStatus: enemyStatus(item.enemyStatus) } : {}),
+  })
 }
 function stroke(value: unknown): MapStroke {
   const item = record(value)
@@ -211,6 +310,7 @@ export function parseMapOperation(input: Record<string, unknown>): MapOperation 
       if (inputPatch.name !== undefined) patch.name = name(inputPatch.name)
       if (inputPatch.labelColor !== undefined) patch.labelColor = color(inputPatch.labelColor)
       if (inputPatch.image !== undefined) patch.image = image(inputPatch.image)
+      if (inputPatch.assetId !== undefined) patch.assetId = inputPatch.assetId === null ? undefined : identifier(inputPatch.assetId)
       if (inputPatch.binding !== undefined) patch.binding = binding(inputPatch.binding)
       if (inputPatch.enemyStatus !== undefined) patch.enemyStatus = enemyStatus(inputPatch.enemyStatus)
       if (!Object.keys(patch).length) invalid()
@@ -240,4 +340,45 @@ export function parseRoomMap(value: unknown): RoomMap {
   const bytes = [...tokens, ...strokes, ...groundVfxItems].reduce((total, item) => total + utf8Bytes(JSON.stringify(item)), 0)
   if (bytes > MAP_DATA_BYTES) invalid()
   return { tokens, strokes, groundVfx: groundVfxItems, ...(data.overlay === undefined ? {} : { overlay: overlayImage(data.overlay) }) }
+}
+
+export function parseMapName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 40) invalid()
+  return value.trim()
+}
+
+export function parseTokenAssetDraft(value: unknown): Omit<RoomTokenAsset, 'createdAt' | 'createdBy'> {
+  const item = record(value)
+  const category = item.category
+  if (typeof category !== 'string' || !TOKEN_ASSET_CATEGORIES.includes(category as TokenAssetCategory)) invalid()
+  const rawImage = item.image
+  if (typeof rawImage !== 'string' || !isTokenAssetImage(rawImage)) invalid()
+  return {
+    id: identifier(item.id),
+    name: name(item.name),
+    category: category as TokenAssetCategory,
+    image: rawImage,
+  }
+}
+
+export function parseRoomTokenAsset(value: unknown): RoomTokenAsset {
+  const item = record(value)
+  const draft = parseTokenAssetDraft(item)
+  const createdAt = typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
+  const createdBy = typeof item.createdBy === 'string' && item.createdBy.trim().length > 0 && item.createdBy.length <= 128 ? item.createdBy : 'unknown'
+  return { ...draft, createdAt, createdBy }
+}
+
+export function parseRoomMapEntry(value: unknown): RoomMapEntry {
+  const item = record(value)
+  const map = parseRoomMap(item)
+  const spotlightTokenId = item.spotlightTokenId === undefined || item.spotlightTokenId === null
+    ? null
+    : identifier(item.spotlightTokenId)
+  return {
+    id: identifier(item.id),
+    name: parseMapName(item.name),
+    ...map,
+    spotlightTokenId,
+  }
 }

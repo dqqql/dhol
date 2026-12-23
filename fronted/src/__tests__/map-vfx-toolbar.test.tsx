@@ -173,8 +173,8 @@ describe('MapPanel numbered tools, 1-4 shortcuts, and unified eraser', () => {
       )
     })
 
-    const headerActions = container.querySelector('.room-map-window-actions')
-    const sceneBtn = Array.from(headerActions?.querySelectorAll('button') ?? []).find(btn => btn.textContent?.includes('开始场景'))
+    const sidebar = container.querySelector('.room-map-sidebar')
+    const sceneBtn = Array.from(sidebar?.querySelectorAll('button') ?? []).find(btn => btn.textContent?.includes('开始场景'))
     expect(sceneBtn).toBeTruthy()
     await act(async () => { sceneBtn?.click() })
     expect(onToggleScene).toHaveBeenCalledTimes(1)

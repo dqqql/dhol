@@ -330,6 +330,8 @@ export async function runCommittedTriggers(previous: RoomV2Model, event: RoomEve
     }
     if (item.type === 'room.sceneChanged') {
       await run(item.sceneActive ? 'scene_start' : 'scene_end')
+    } else if ((item.type === 'map.switched' || item.type === 'map.deleted') && item.sceneEnded) {
+      await run('scene_end')
     } else if (item.type === 'room.restChanged' && item.activeRest) {
       await run(item.activeRest === 'short' ? 'short_rest' : 'long_rest')
       await run('any_rest')

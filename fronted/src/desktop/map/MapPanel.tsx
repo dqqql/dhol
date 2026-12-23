@@ -1,14 +1,14 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { BUILTIN_PROFESSIONS, MAP_IMAGES, MAP_CLASS_IMAGES, MAP_MONSTER_IMAGES, MAP_SIZE, VFX_BY_ID, mapTokenSize, fitMapToken, resolveActorStatusModifiers, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type RoomAutomationSettings, type RoomMap, type RoomStatusDef } from '@dhgc/shared/desktop'
+import { MAP_SIZE, MAX_ROOM_MAPS, VFX_BY_ID, mapTokenSize, fitMapToken, nearestFreeMapCell, nextNumberedTokenName, resolveActorStatusModifiers, resolveTokenImage, type ActionBlock, type ActionRange, type ActionScript, type ActorStatus, type CharacterSummary, type DiceModifierMode, type MapGroundVfx, type MapPoint, type MapStroke, type MapToken, type MapTokenBinding, type RoomAutomationSettings, type RoomEnemyTemplate, type RoomMap, type RoomMapEntry, type RoomStatusDef, type RoomTokenAsset, type TokenAssetCategory } from '@dhgc/shared/desktop'
 import type { EnemyHandCard } from '../combat/enemy-types'
 import { resolveAreaAroundSelfTokens, resolveAreaAroundTargetTokens } from '../actions/action-editor-helpers'
 import { resolveDynamicInt } from '../actions/action-runner'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
-import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenActorKey, tokenTouchesRange, nearestFreeTokenCell, type MapShape } from './map-geometry'
-import AvatarUpload from './AvatarUpload'
+import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenActorKey, tokenTouchesRange, type MapShape } from './map-geometry'
 import MapOverlayEditor from './MapOverlayEditor'
 import TokenIcon from './token-icons'
+import TokenLibraryPopover from './TokenLibraryPopover'
 import MapTokenEditor from './MapTokenEditor'
 import MapContextMenu, { type ContextMenuTarget } from './MapContextMenu'
 import MiniMap from './MiniMap'
@@ -38,15 +38,6 @@ const WIDTHS = [0.08, 0.16, 0.32]
 const PEN_COLORS = ['#111111', '#004BD6', '#E6332A', '#16A34A', '#E5A000', '#7C3AED', '#64748B']
 const IMPROVISED_HINT_TEXT = '此处的优劣势选项非「常规」时会覆盖行动预设的优劣势配置，调用经历则会叠加加值，用来保留即兴判定的能力。'
 
-const imageLabels: Record<typeof MAP_IMAGES[number], string> = {
-  ...(BUILTIN_PROFESSIONS as Record<typeof MAP_CLASS_IMAGES[number], string>),
-  dragon: '巨龙',
-  golem: '魔像',
-  ghost: '幽灵',
-  'dark-mage': '黑暗法师',
-  demon: '恶魔',
-}
-
 const TOOLS = [
   ['select', '选择', '1'],
   ['pen', '画笔', '2'],
@@ -54,7 +45,7 @@ const TOOLS = [
 ] as const
 
 type View = typeof DEFAULT_VIEW
-type Tool = typeof TOOLS[number][0] | 'place' | 'shape' | 'vfx_ground'
+type Tool = typeof TOOLS[number][0] | 'shape' | 'vfx_ground'
 type StrokeStatus = 'drawing' | 'confirmed' | 'pending' | 'failed' | 'erasing'
 type Gesture =
   | { type: 'pan'; pointer: number; from: MapPoint; view: View; button: number; startClient: MapPoint; tokenId: string | null; moved: boolean }
@@ -69,10 +60,6 @@ function moveView(view: View): View {
   const x = visibleW >= MAP_SIZE ? (MAP_SIZE - visibleW) / 2 : clamp(view.x, 0, MAP_SIZE - visibleW)
   const y = visibleH >= MAP_SIZE ? (MAP_SIZE - visibleH) / 2 : clamp(view.y, 0, MAP_SIZE - visibleH)
   return { ...view, x, y }
-}
-
-function cellIndex(value: number) {
-  return clamp(Math.floor(value), 0, MAP_SIZE - 1)
 }
 
 function groundVfxHitRadius(item: MapGroundVfx): number {
@@ -276,6 +263,10 @@ function RangeRings({
 
 export default function MapPanel({
   map,
+  maps,
+  activeMapId,
+  tokenLibrary = [],
+  enemies = [],
   sync,
   pending,
   connected,
@@ -304,6 +295,10 @@ export default function MapPanel({
   combatToast,
 }: {
   map: RoomMap
+  maps?: readonly RoomMapEntry[]
+  activeMapId?: string
+  tokenLibrary?: readonly RoomTokenAsset[]
+  enemies?: readonly RoomEnemyTemplate[]
   sync: RoomSync
   pending: PendingOperation[]
   connected: boolean
@@ -364,11 +359,13 @@ export default function MapPanel({
     return () => document.removeEventListener('pointerdown', closeOutside)
   }, [addMenuOpen])
   const [tool, setTool] = useState<Tool>('select')
+  const [mapListOpen, setMapListOpen] = useState(true)
+  const [renamingMapId, setRenamingMapId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
   const [vfxPickerOpen, setVfxPickerOpen] = useState(false)
   const [vfxSelection, setVfxSelection] = useState<VfxSelection | null>(null)
   const [hoverGroundVfxId, setHoverGroundVfxId] = useState<string | null>(null)
   const [shape, setShape] = useState<MapShape>('rectangle')
-  const [image, setImage] = useState<typeof MAP_IMAGES[number]>('bard')
   const [color, setColor] = useState('#111111')
   const [width, setWidth] = useState(WIDTHS[1])
   const [selectedId, setSelectedId] = useState('')
@@ -381,7 +378,6 @@ export default function MapPanel({
   const [notice, setNotice] = useState('')
   const [isSpaceHeld, setIsSpaceHeld] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
-  const [hoverCell, setHoverCell] = useState<MapPoint | null>(null)
   const [hoverStrokeId, setHoverStrokeId] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<(ContextMenuTarget & { closing: boolean }) | null>(null)
   const [aiming, setAiming] = useState<{ sourceId: string; enemyId: string; targetId: string | null; advantage: DiceModifierMode } | null>(null)
@@ -570,7 +566,6 @@ export default function MapPanel({
     setDragged(null)
     setIsPanning(false)
     setIsSpaceHeld(false)
-    setHoverCell(null)
     setHoverStrokeId(null)
     setHoverGroundVfxId(null)
     setAddMenuOpen(false)
@@ -753,25 +748,6 @@ export default function MapPanel({
       if (id && sync.mapFailures().has(id)) sync.clearMapFailure(id)
       else if (id) submit({ type: 'map.stroke.delete', id })
       else eraseGroundVfx(point)
-    } else if (tool === 'place') {
-      const id = crypto.randomUUID()
-      if (
-        submit({
-          type: 'map.token.create',
-          token: {
-            id,
-            image,
-            name: imageLabels[image],
-            labelColor: '#263950',
-            x: cellIndex(point[0]),
-            y: cellIndex(point[1]),
-            ...(automation.enabled && automation.mapCombatBinding && myBoundCharacterName ? { binding: { kind: 'character' as const, characterName: myBoundCharacterName } } : {}),
-          },
-        })
-      ) {
-        setSelectedId(id)
-        setTool('select')
-      }
     } else if (tool === 'pen') {
       const stroke = { id: crypto.randomUUID(), color, width, points: [mapPoint(point)] }
       gesture.current = { type: 'pen', pointer: event.pointerId, stroke }
@@ -831,9 +807,6 @@ export default function MapPanel({
     const point = pointAt(event)
     if (aiming) setAimPoint(point)
 
-    if (tool === 'place') {
-      setHoverCell([cellIndex(point[0]), cellIndex(point[1])])
-    }
     if (tool === 'eraser') {
       const strokeId = (event.target as Element).closest('[data-stroke-id]')?.getAttribute('data-stroke-id') ?? null
       setHoverStrokeId(strokeId)
@@ -941,7 +914,6 @@ export default function MapPanel({
           onPointerCancel={minimized ? undefined : event => pointerEnd(event, true)}
           onLostPointerCapture={minimized ? undefined : event => pointerEnd(event, true)}
           onPointerLeave={() => {
-            setHoverCell(null)
             setHoverStrokeId(null)
             setHoverGroundVfxId(null)
           }}
@@ -1052,30 +1024,6 @@ export default function MapPanel({
             </g>
           )}
 
-          {/* 新增 Token 模式下的实时预览虚影 */}
-          {tool === 'place' && hoverCell && (
-            <g className="room-map-place-ghost" transform={`translate(${hoverCell[0]} ${hoverCell[1]})`} pointerEvents="none">
-              <rect
-                x="0.05"
-                y="0.05"
-                width="0.9"
-                height="0.9"
-                fill="rgba(0, 75, 214, 0.14)"
-                stroke="var(--theme-mapHighlight)"
-                strokeWidth="0.05"
-                strokeDasharray="0.12 0.08"
-                rx="0.05"
-              />
-              <g opacity="0.8">
-                <TokenIcon image={image} x={0.06} y={0.06} size={0.88} />
-              </g>
-              <rect x="0.18" y="0.77" width="0.64" height="0.22" rx="0.04" fill="var(--semantic-hope)" />
-              <text x="0.5" y="0.93" fill="var(--on-color)" textAnchor="middle" fontSize="0.15" fontWeight="800">
-                放置
-              </text>
-            </g>
-          )}
-
           {/* Token 列表 */}
           <g className="room-map-tokens">
             {[...groups.values()].flatMap(group =>
@@ -1150,7 +1098,7 @@ export default function MapPanel({
                       </g>
                     )}
 
-                    <TokenIcon image={token.image} x={centerX - size / 2} y={centerY - size / 2} size={size} />
+                    <TokenIcon image={resolveTokenImage(token, tokenLibrary)} x={centerX - size / 2} y={centerY - size / 2} size={size} />
                     {!minimized && <TokenStatusBars token={token} automation={automation} isGm={isGm} characters={characters} enemyHand={enemyHand} geometry={{ centerX, centerY, size, labelY }} />}
                     {!minimized && tokenStatuses.length > 0 && (
                       <TokenStatusBadges token={token} statuses={tokenStatuses} />
@@ -1195,6 +1143,88 @@ export default function MapPanel({
           {aimingStart && aimingTip && <line x1={aimingStart[0]} y1={aimingStart[1]} x2={aimingTip[0]} y2={aimingTip[1]} stroke="var(--semantic-enemy)" strokeWidth="0.065" strokeLinecap="round" markerEnd="url(#room-map-attack-arrow)" pointerEvents="none" />}
         </svg>
   )
+
+  const effectiveMaps: readonly RoomMapEntry[] = useMemo(() => {
+    if (maps?.length) return maps
+    return [{ id: activeMapId ?? 'default', name: '默认地图', ...map, spotlightTokenId }]
+  }, [maps, activeMapId, map, spotlightTokenId])
+  const currentMapId = activeMapId ?? effectiveMaps[0]?.id ?? 'default'
+
+  const placeTokenFromLibrary = (opts: {
+    baseName: string
+    image: string
+    assetId?: string
+    category: TokenAssetCategory
+    explicitCharacterName?: string
+  }) => {
+    const position = nearestFreeMapCell(
+      [view.x + VIEW_WIDTH / view.zoom / 2, view.y + VIEW_HEIGHT / view.zoom / 2],
+      projected.tokens.values(),
+    )
+    if (!position) {
+      setNotice('地图上没有可用的空格')
+      return
+    }
+    const existingNames = Array.from(projected.tokens.values(), item => item.name)
+    const tokenName = nextNumberedTokenName(opts.baseName, existingNames)
+    let tokenBinding: MapTokenBinding | undefined
+    let enemyStatus: MapToken['enemyStatus'] | undefined
+    if (!isGm) {
+      if (myBoundCharacterName) {
+        tokenBinding = { kind: 'character', characterName: myBoundCharacterName }
+      }
+    } else if (opts.explicitCharacterName) {
+      tokenBinding = { kind: 'character', characterName: opts.explicitCharacterName }
+    } else if (opts.category === 'enemy') {
+      const matched = enemies.find(item => item.name.trim() === opts.baseName.trim())
+      if (matched) {
+        tokenBinding = { kind: 'enemy', enemyId: matched.id, enemyName: matched.name }
+        enemyStatus = {
+          hpMarked: 0,
+          hpMax: matched.hpMax,
+          stressMarked: 0,
+          stressMax: matched.stressMax,
+          difficulty: matched.difficulty,
+          majorThreshold: matched.majorThreshold,
+          severeThreshold: matched.severeThreshold,
+          attackModifier: matched.attackModifier,
+        }
+      }
+    } else if (opts.category === 'player') {
+      const matched = characters.find(item => item.name.trim() === opts.baseName.trim())
+      if (matched) {
+        tokenBinding = { kind: 'character', characterName: matched.name }
+      }
+    }
+    const id = crypto.randomUUID()
+    if (submit({
+      type: 'map.token.create',
+      token: {
+        id,
+        image: opts.image,
+        ...(opts.assetId ? { assetId: opts.assetId } : {}),
+        name: tokenName,
+        labelColor: '#263950',
+        x: position[0],
+        y: position[1],
+        ...(tokenBinding ? { binding: tokenBinding } : {}),
+        ...(enemyStatus ? { enemyStatus } : {}),
+      },
+    })) {
+      setSelectedId(id)
+      setTool('select')
+    }
+  }
+
+  const commitMapRename = (mapId: string) => {
+    const trimmed = renameDraft.trim()
+    setRenamingMapId(null)
+    if (!trimmed) return
+    const existing = effectiveMaps.find(item => item.id === mapId)
+    if (existing && existing.name !== trimmed) {
+      submit({ type: 'map.rename', id: mapId, name: trimmed })
+    }
+  }
 
   if (minimized) return <MiniMap mapWidth={miniBounds.width} mapHeight={miniBounds.height} from={transitionFrom}
     onExpand={rect => { setTransitionFrom(rect); setMinimized(false) }} onClose={onClose}>{mapBoard}{combatToast}</MiniMap>
@@ -1254,16 +1284,6 @@ export default function MapPanel({
           </p>
         </div>
         <div className="room-map-window-actions">
-          {isGm && onToggleScene && (
-            <button
-              type="button"
-              className={`room-map-close room-map-scene-btn ${sceneActive ? 'is-active' : ''}`}
-              disabled={!connected}
-              onClick={onToggleScene}
-            >
-              {sceneActive ? '结束场景' : '开始场景'}
-            </button>
-          )}
           <button type="button" className="room-map-close" onClick={minimizeMap}>最小化</button>
           <button type="button" className="room-map-close" onClick={closeMap}>关闭</button>
         </div>
@@ -1383,7 +1403,7 @@ export default function MapPanel({
           onApply={image => submit({ type: 'map.overlay.set', image })}
         />}
 
-        {/* 新增 Token 选项 */}
+        {/* Token 素材库入口 */}
         <div className="room-map-add" ref={addMenu} onKeyDown={event => {
           if (event.key === 'Escape' && addMenuOpen) {
             event.preventDefault()
@@ -1395,55 +1415,188 @@ export default function MapPanel({
           <button
             ref={addButton}
             type="button"
-            className={`room-map-btn ${tool === 'place' ? 'is-active' : ''}`}
+            className={`room-map-btn ${addMenuOpen ? 'is-active' : ''}`}
             aria-expanded={addMenuOpen}
-            aria-controls="room-map-add-menu"
+            aria-controls="room-map-token-library"
             onClick={() => setAddMenuOpen(open => !open)}
-            title="选择图案后在地图上放置新 Token"
+            title="打开 Token 素材库并一键放置棋子"
           >
-            <span>➕ 新增 Token</span>
+            <span>Token 库</span>
           </button>
           {addMenuOpen && (
-            <div id="room-map-add-menu" className="room-map-add-menu" role="group" aria-label="新增 Token 类型">
-              {([['职业', MAP_CLASS_IMAGES], ['怪物', MAP_MONSTER_IMAGES]] as const).map(([category, images]) => (
-                <div key={category} className="room-map-add-column" role="group" aria-label={category}>
-                  <span className="room-map-menu-heading">{category}</span>
-                  {images.map(id => (
-                    <button key={id} type="button" className="room-map-btn" onClick={() => {
-                      setImage(id)
-                      setTool('place')
-                      setAddMenuOpen(false)
-                      addButton.current?.focus()
-                    }}>
-                      <TokenIcon image={id} size={26} />
-                      <span>{imageLabels[id]}</span>
-                    </button>
-                  ))}
-                  {category === '怪物' && <AvatarUpload onConfirm={avatar => {
-                    const position = nearestFreeTokenCell([view.x + VIEW_WIDTH / view.zoom / 2, view.y + VIEW_HEIGHT / view.zoom / 2], projected.tokens.values())
-                    if (!position) { setNotice('地图上没有可用的空格'); return false }
-                    const id = crypto.randomUUID()
-                    if (!submit({ type: 'map.token.create', token: {
-                      id, image: avatar, name: '自选头像', labelColor: '#263950', x: position[0], y: position[1],
-                      ...(automation.enabled && automation.mapCombatBinding && myBoundCharacterName ? { binding: { kind: 'character' as const, characterName: myBoundCharacterName } } : {}),
-                    } })) return false
-                    setSelectedId(id)
-                    setTool('select')
-                    setAddMenuOpen(false)
-                    addButton.current?.focus()
-                    return true
-                  }} />}
-                </div>
-              ))}
-            </div>
+            <TokenLibraryPopover
+              isGm={isGm}
+              connected={connected}
+              assets={tokenLibrary}
+              characters={characters}
+              onUploadAsset={draft => submit({ type: 'map.tokenAsset.create', asset: draft })}
+              onDeleteAsset={id => submit({ type: 'map.tokenAsset.delete', id })}
+              onPlaceAsset={asset => placeTokenFromLibrary({
+                baseName: asset.name,
+                image: asset.category === 'enemy' ? 'dragon' : 'warrior',
+                assetId: asset.id,
+                category: asset.category,
+              })}
+              onPlaceCharacterPortrait={character => placeTokenFromLibrary({
+                baseName: character.name,
+                image: character.avatar!.startsWith('avatar-') ? character.avatar! : `avatar-circle:${character.avatar!}`,
+                category: 'player',
+                explicitCharacterName: character.name,
+              })}
+              onPlaceBuiltin={(spriteId, label, category) => placeTokenFromLibrary({
+                baseName: label,
+                image: spriteId,
+                category,
+              })}
+              onClose={() => {
+                setAddMenuOpen(false)
+                addButton.current?.focus()
+              }}
+            />
           )}
         </div>
       </div>
 
-      <div className="room-map-board-container">
-        <div className="room-map-vfx-stage">
-          {mapBoard}
-          {betaEnabled && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
+      <div className="room-map-workspace">
+        {mapListOpen ? (
+          <aside className="room-map-sidebar" aria-label="地图列表">
+            <div className="room-map-sidebar-header">
+              <strong className="room-map-sidebar-title">地图 ({effectiveMaps.length}/{MAX_ROOM_MAPS})</strong>
+              <button
+                type="button"
+                className="room-map-sidebar-toggle"
+                aria-label="收起地图列表"
+                title="收起地图列表"
+                onClick={() => setMapListOpen(false)}
+              >
+                «
+              </button>
+            </div>
+            <ul className="room-map-sidebar-list">
+              {effectiveMaps.map(entry => {
+                const isActive = entry.id === currentMapId
+                const isRenaming = renamingMapId === entry.id
+                return (
+                  <li key={entry.id} className={`room-map-sidebar-item ${isActive ? 'is-active' : ''}`}>
+                    {isRenaming && isGm ? (
+                      <form
+                        className="room-map-sidebar-rename-form"
+                        onSubmit={event => {
+                          event.preventDefault()
+                          commitMapRename(entry.id)
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="room-map-sidebar-rename-input"
+                          aria-label="地图名称"
+                          maxLength={40}
+                          autoFocus
+                          value={renameDraft}
+                          onChange={event => setRenameDraft(event.target.value)}
+                          onBlur={() => commitMapRename(entry.id)}
+                          onKeyDown={event => {
+                            if (event.key === 'Escape') {
+                              event.stopPropagation()
+                              setRenamingMapId(null)
+                            }
+                          }}
+                        />
+                      </form>
+                    ) : (
+                      <>
+                        {isGm ? (
+                          <button
+                            type="button"
+                            className="room-map-sidebar-name-btn"
+                            aria-current={isActive ? 'true' : undefined}
+                            disabled={!connected}
+                            onClick={() => {
+                              if (!isActive) submit({ type: 'map.switch', id: entry.id })
+                            }}
+                          >
+                            <span className="room-map-sidebar-name">{entry.name}</span>
+                          </button>
+                        ) : (
+                          <span className="room-map-sidebar-name is-readonly" aria-current={isActive ? 'true' : undefined}>
+                            {entry.name}
+                          </span>
+                        )}
+                        {isGm && (
+                          <span className="room-map-sidebar-actions">
+                            <button
+                              type="button"
+                              className="room-map-sidebar-icon-btn"
+                              aria-label={`重命名 ${entry.name}`}
+                              title="重命名地图"
+                              disabled={!connected}
+                              onClick={() => {
+                                setRenamingMapId(entry.id)
+                                setRenameDraft(entry.name)
+                              }}
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              className="room-map-sidebar-icon-btn is-danger"
+                              aria-label={`删除 ${entry.name}`}
+                              title={effectiveMaps.length <= 1 ? '至少保留 1 张地图' : '删除地图'}
+                              disabled={!connected || effectiveMaps.length <= 1}
+                              onClick={() => submit({ type: 'map.delete', id: entry.id })}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+            {isGm && (
+              <div className="room-map-sidebar-footer">
+                <button
+                  type="button"
+                  className="room-map-btn-sm room-map-sidebar-create-btn"
+                  disabled={!connected || effectiveMaps.length >= MAX_ROOM_MAPS}
+                  title={effectiveMaps.length >= MAX_ROOM_MAPS ? `已达上限（最多 ${MAX_ROOM_MAPS} 张）` : '新建一张空白地图'}
+                  onClick={() => submit({ type: 'map.create', id: crypto.randomUUID(), name: `地图 ${effectiveMaps.length + 1}` })}
+                >
+                  {effectiveMaps.length >= MAX_ROOM_MAPS ? `已达上限 (${MAX_ROOM_MAPS}/${MAX_ROOM_MAPS})` : '+ 新建地图'}
+                </button>
+                {onToggleScene && (
+                  <button
+                    type="button"
+                    className={`room-map-btn-sm room-map-scene-btn ${sceneActive ? 'is-active' : ''}`}
+                    disabled={!connected}
+                    onClick={onToggleScene}
+                  >
+                    {sceneActive ? '结束场景' : '开始场景'}
+                  </button>
+                )}
+              </div>
+            )}
+          </aside>
+        ) : (
+          <button
+            type="button"
+            className="room-map-sidebar-handle"
+            aria-label="展开地图列表"
+            title="展开地图列表"
+            onClick={() => setMapListOpen(true)}
+          >
+            <span>地图</span>
+            <span>»</span>
+          </button>
+        )}
+
+        <div className="room-map-board-container">
+          <div className="room-map-vfx-stage">
+            {mapBoard}
+            {betaEnabled && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
+          </div>
         </div>
       </div>
 
@@ -1568,6 +1721,7 @@ export default function MapPanel({
           <MapTokenEditor
             key={selected.id}
             token={selected}
+            resolvedImage={resolveTokenImage(selected, tokenLibrary)}
             rangeIndex={rangeIndex}
             onRangeChange={setRangeIndex}
             save={patch => submit({ type: 'map.token.update', id: selected.id, patch })}
@@ -1578,6 +1732,8 @@ export default function MapPanel({
             isGm={isGm}
             canUnbind={isGm || selected.binding?.kind === 'character' && selected.binding.characterName === myBoundCharacterName}
             enemyHand={enemyHand}
+            enemies={enemies}
+            characters={characters}
             tokenStatuses={(() => {
               const key = tokenActorKey(selected)
               return key ? statuses.filter(s => s.actorKey === key) : []

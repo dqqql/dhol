@@ -432,6 +432,26 @@ export function buildRoomActionLog(
         tag: '地图',
         notice: { kind: 'map.strokeChanged', actor, action: '擦除地图笔迹', category: '地图' },
       }
+    case 'map.created':
+      return {
+        text: `新建地图【${event.map.name}】`,
+        tag: '地图',
+      }
+    case 'map.renamed':
+      return {
+        text: `重命名地图为【${event.name}】`,
+        tag: '地图',
+      }
+    case 'map.switched':
+      return {
+        text: event.sceneEnded ? '切换地图并结束当前场景' : '切换地图',
+        tag: '地图',
+      }
+    case 'map.deleted':
+      return {
+        text: event.sceneEnded ? '删除地图并结束当前场景' : '删除地图',
+        tag: '地图',
+      }
     default:
       return null
   }

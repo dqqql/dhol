@@ -1162,3 +1162,443 @@
   .room-map-spotlight-float { animation: none; transform: translateY(-0.08px) scale(1.04); }
   .room-map-spotlight-shadow { animation: none; }
 }
+
+/* ── 左侧多地图列表栏 ── */
+.room-map-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.room-map-workspace > .room-map-board-container {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.room-map-sidebar {
+  width: 196px;
+  flex: 0 0 196px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-panel, var(--paper));
+  border-right: 2px solid var(--ink);
+  z-index: 4;
+}
+
+.room-map-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.room-map-sidebar-title {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.room-map-sidebar-toggle,
+.room-map-sidebar-handle {
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-map-sidebar-toggle {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 1;
+}
+
+.room-map-sidebar-handle {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.room-map-sidebar-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.room-map-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  padding: 3px 4px;
+}
+
+.room-map-sidebar-item.is-active {
+  border-color: var(--ink);
+  background: rgba(0, 75, 214, 0.1);
+}
+
+.room-map-sidebar-name-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.room-map-sidebar-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-map-sidebar-name.is-readonly {
+  flex: 1 1 auto;
+  padding: 2px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.room-map-sidebar-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.room-map-sidebar-icon-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted, var(--ink));
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.room-map-sidebar-icon-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.room-map-sidebar-icon-btn.is-danger:hover:not(:disabled) {
+  color: var(--semantic-enemy);
+  border-color: var(--semantic-enemy);
+}
+
+.room-map-sidebar-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.room-map-sidebar-rename-form {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.room-map-sidebar-rename-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1.5px solid var(--blue);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  padding: 2px 5px;
+}
+
+.room-map-sidebar-footer {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.room-map-sidebar-create-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+/* ── Token 素材库浮层 ── */
+.room-map-token-library {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(460px, 72vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+  z-index: 30;
+  overflow: hidden;
+}
+
+.room-map-token-library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-bottom: 1.5px solid var(--ink);
+  background: var(--surface-panel, var(--paper));
+}
+
+.room-map-token-library-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.room-map-token-library-tab {
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.room-map-token-library-tab.is-active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.room-map-token-library-close {
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.room-map-token-library-upload {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.room-map-token-library-name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  padding: 4px 6px;
+}
+
+.room-map-token-library-error {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--semantic-enemy);
+  border-bottom: 1px solid var(--line);
+}
+
+.room-map-token-library-grid {
+  padding: 8px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.room-map-token-library-grid.is-compact {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-top: 4px;
+}
+
+.room-map-token-asset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.room-map-token-asset-thumb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.room-map-token-asset-add {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  background: var(--blue);
+  color: var(--on-color);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.92;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.room-map-token-asset-card:hover .room-map-token-asset-add,
+.room-map-token-asset-add:focus-visible {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.room-map-token-asset-del {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.room-map-token-asset-card:hover .room-map-token-asset-del,
+.room-map-token-asset-del:focus-visible {
+  opacity: 1;
+}
+
+.room-map-token-asset-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-map-token-asset-badge {
+  font-size: 10px;
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.room-map-token-library-empty {
+  grid-column: 1 / -1;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--ink-muted, #666);
+  text-align: center;
+}
+
+.room-map-token-library-builtins {
+  border-top: 1px solid var(--line);
+  background: var(--surface-panel, var(--paper));
+}
+
+.room-map-token-library-builtin-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* ── GM 二级绑定菜单 ── */
+.room-map-binding-menu--two-level {
+  min-width: 180px;
+  max-width: 240px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.room-map-binding-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.room-map-binding-tabs > button {
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.room-map-binding-tabs > button.is-active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.room-map-binding-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.room-map-binding-empty {
+  font-size: 12px;
+  color: var(--ink-muted, #666);
+  padding: 4px;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .room-map-sidebar {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    box-shadow: 3px 0 0 var(--ink);
+  }
+  .room-map-token-library {
+    position: fixed;
+    top: auto;
+    right: 12px;
+  }
+}

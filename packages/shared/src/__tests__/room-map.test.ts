@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { fitMapToken, mapTokenSize, parseMapOperation, parseRoomMap, MAP_AVATAR_MAX_LENGTH, type MapToken } from '../room-map'
+import {
+  fitMapToken,
+  mapTokenSize,
+  nearestFreeMapCell,
+  nextNumberedTokenName,
+  parseMapOperation,
+  parseRoomMap,
+  parseRoomMapEntry,
+  parseRoomTokenAsset,
+  resolveTokenImage,
+  MAP_AVATAR_MAX_LENGTH,
+  MAX_ROOM_MAPS,
+  MAX_ROOM_TOKEN_ASSETS,
+  type MapToken,
+} from '../room-map'
+import { parseMutationCommand } from '../room-v2-protocol'
+import { summaryFromSheet } from '../character-panel'
 
 const token: MapToken = { id: 'token-1', image: 'dragon', name: '巨龙', labelColor: '#263950', x: 39, y: 39 }
 
@@ -90,5 +106,68 @@ describe('persistent token_line VFX geometry', () => {
     expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-2', fxId: 'fog', geometry: { kind: 'token_line', fromTokenId: 'tok-a', toTokenId: 'tok-b' } } })).toThrow()
     expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-3', fxId: 'tether', geometry: { kind: 'token_line', fromTokenId: 'tok-a', toTokenId: 'tok-a' } } })).toThrow()
     expect(() => parseMapOperation({ type: 'map.vfx.create', vfx: { id: 'bad-4', fxId: 'tether', geometry: { kind: 'line', from: [1, 1], to: [5, 5] } } })).toThrow()
+  })
+})
+
+describe('multi-map, token library, numbering, and free cell placement', () => {
+  it('validates multi-map entries, token assets, and assetId resolution', () => {
+    expect(MAX_ROOM_MAPS).toBe(5)
+    expect(MAX_ROOM_TOKEN_ASSETS).toBe(48)
+    const entry = parseRoomMapEntry({ id: 'map-1', name: ' 地牢一层 ', tokens: [], strokes: [], spotlightTokenId: null })
+    expect(entry).toMatchObject({ id: 'map-1', name: '地牢一层', tokens: [], strokes: [], spotlightTokenId: null })
+
+    const asset = parseRoomTokenAsset({
+      id: 'asset-1',
+      name: '哥布林',
+      category: 'enemy',
+      image: 'avatar-circle:data:image/webp;base64,UklGRg==',
+      createdAt: 1000,
+      createdBy: 'gm-1',
+    })
+    expect(asset.category).toBe('enemy')
+    expect(resolveTokenImage({ image: 'dragon', assetId: 'asset-1' }, [asset])).toBe(asset.image)
+    expect(resolveTokenImage({ image: 'dragon', assetId: 'missing' }, [asset])).toBe('dragon')
+    expect(parseMapOperation({ type: 'map.token.create', token: { ...token, assetId: 'asset-1' } })).toMatchObject({
+      token: { assetId: 'asset-1' },
+    })
+  })
+
+  it('parses multi-map and token library mutation commands', () => {
+    const base = { protocolVersion: 2 as const, requestId: 'req-1' }
+    expect(parseMutationCommand({ ...base, type: 'map.create', id: 'm2', name: ' 酒馆 ' })).toMatchObject({ type: 'map.create', id: 'm2', name: '酒馆' })
+    expect(parseMutationCommand({ ...base, type: 'map.rename', id: 'm2', name: '废墟' })).toMatchObject({ type: 'map.rename', id: 'm2', name: '废墟' })
+    expect(parseMutationCommand({ ...base, type: 'map.switch', id: 'm2' })).toMatchObject({ type: 'map.switch', id: 'm2' })
+    expect(parseMutationCommand({ ...base, type: 'map.delete', id: 'm2' })).toMatchObject({ type: 'map.delete', id: 'm2' })
+    expect(parseMutationCommand({
+      ...base,
+      type: 'map.tokenAsset.create',
+      asset: { id: 'a1', name: '守卫', category: 'npc', image: 'avatar-circle:data:image/webp;base64,UklGRg==' },
+    })).toMatchObject({ type: 'map.tokenAsset.create', asset: { id: 'a1', name: '守卫', category: 'npc' } })
+    expect(parseMutationCommand({ ...base, type: 'map.tokenAsset.delete', id: 'a1' })).toMatchObject({ type: 'map.tokenAsset.delete', id: 'a1' })
+  })
+
+  it('numbers duplicate token names starting at #2 (rule 2A)', () => {
+    expect(nextNumberedTokenName('哥布林', [])).toBe('哥布林')
+    expect(nextNumberedTokenName('哥布林', ['哥布林'])).toBe('哥布林 #2')
+    expect(nextNumberedTokenName('哥布林', ['哥布林', '哥布林 #2'])).toBe('哥布林 #3')
+    expect(nextNumberedTokenName('哥布林', ['哥布林', '哥布林 #3'])).toBe('哥布林 #2')
+  })
+
+  it('finds the nearest free cell around map center without overlapping existing tokens', () => {
+    expect(nearestFreeMapCell([10, 10], [])).toEqual([10, 10])
+    const cell = nearestFreeMapCell([10, 10], [{ x: 10, y: 10, size: 1 }])
+    expect(cell).not.toEqual([10, 10])
+    expect(cell).toBeTruthy()
+    expect(Math.max(Math.abs(cell![0] - 10), Math.abs(cell![1] - 10))).toBe(1)
+  })
+
+  it('exposes compact character portrait on CharacterSummary from characterImage', () => {
+    const summary = summaryFromSheet(
+      { ruleSetId: 'daggerheart', name: '阿岚', hope: 2, characterImage: 'data:image/webp;base64,UklGRg==' },
+      { hope: 2, hopeMax: 6, hp: [false], stress: [false], armor: [false] },
+      1,
+      0,
+    )
+    expect(summary.avatar).toBe('data:image/webp;base64,UklGRg==')
   })
 })

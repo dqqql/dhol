@@ -1479,6 +1479,10 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
 
     {mapOpen && automation.mapEnabled && room?.map && <MapPanel
       map={room.map}
+      maps={room.maps}
+      activeMapId={room.activeMapId}
+      tokenLibrary={room.tokenLibrary}
+      enemies={room.enemies}
       sync={sync}
       pending={sync.pending()}
       connected={ready}

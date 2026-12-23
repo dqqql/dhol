@@ -1,5 +1,6 @@
 import type { CharacterResources, CharacterSummary, RuleSetId } from './room-v2-model'
 import { ACTION_TRAIT_ZH } from './action-terms-zh'
+import { isTokenAssetImage } from './room-map'
 
 export const CHARACTER_ATTRIBUTES = ['agility', 'strength', 'finesse', 'instinct', 'presence', 'knowledge'] as const
 export type CharacterAttribute = typeof CHARACTER_ATTRIBUTES[number]
@@ -201,6 +202,12 @@ export function summaryFromSheet(sheet: CharacterSheetJson, resources: Character
   const shownAttribute = (key: CharacterAttribute) => sheet.desktopView ? display(sheet.desktopView.attributes[key]) : attribute(sheet[key])
   const primaryWeapon = weaponDisplay(sheet, 'primary')
   const secondaryWeapon = weaponDisplay(sheet, 'secondary')
+  const rawAvatar = typeof sheet.characterImage === 'string'
+    ? sheet.characterImage.trim()
+    : typeof sheet.avatar === 'string'
+      ? sheet.avatar.trim()
+      : ''
+  const avatar = rawAvatar && isTokenAssetImage(rawAvatar) ? rawAvatar : undefined
   return {
     name: characterNameKey(sheet.name), ruleSetId: sheet.ruleSetId, generation, position,
     resources, proficiency, spellcastTrait, level: display(sheet.level), profession: professionFromSheet(sheet),
@@ -219,6 +226,7 @@ export function summaryFromSheet(sheet: CharacterSheetJson, resources: Character
     secondaryWeaponTrait: secondaryWeapon.trait,
     secondaryWeaponRange: secondaryWeapon.range,
     secondaryWeaponDamage: display(sheet.secondaryWeaponDamage),
+    ...(avatar ? { avatar } : {}),
     experiences: [
       ...experienceRows(sheet.ancestryExperience, sheet.ancestryExperienceValues, 'ancestry'),
       ...experienceRows(sheet.experience, sheet.experienceValues, 'standard'),
