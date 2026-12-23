@@ -13,6 +13,8 @@ import CountdownTracker from './components/CountdownTracker'
 import XCard from './components/XCard'
 import DicePanel, { type DicePanelTab } from './components/DicePanel'
 import RoomToolbar from './components/RoomToolbar'
+import QuickDock from './components/QuickDock'
+import UserGuideDialog from './components/UserGuideDialog'
 import BackupDialog from './components/BackupDialog'
 import AutomationDialog from './components/AutomationDialog'
 import PermissionsDialog from './components/PermissionsDialog'
@@ -82,6 +84,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   const cardRectsRef = useRef(new Map<string, DOMRect>())
   const [combatDialogOpen, setCombatDialogOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [localEnemyLibrary, setLocalEnemyLibrary] = useState<EnemyTemplate[]>(() => loadEnemyLibrary(localStorage))
   const [enemyHand, setEnemyHand] = useState<EnemyHandCard[]>(() => loadEnemyHand(localStorage, session.roomId))
   const [inspectingEnemyId, setInspectingEnemyId] = useState<string | null>(null)
@@ -1306,6 +1309,10 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
       />
     </div>
 
+    <QuickDock isGm={isGm} enemyEnabled={automation.enemyEnabled} mapEnabled={automation.mapEnabled}
+      onEnemy={() => { setMapOpen(false); setCombatDialogOpen(true) }} onMap={() => setMapOpen(value => !value)} onGuide={() => setGuideOpen(true)} />
+    {guideOpen && <UserGuideDialog mapOpen={mapOpen} onClose={() => setGuideOpen(false)} />}
+
     <div className="desktop-workspace">
       {ui.notice && (
         <div className="notice" role="alert">
@@ -1478,6 +1485,8 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
     )}
 
     {mapOpen && automation.mapEnabled && room?.map && <MapPanel
+      quickDock={<QuickDock insideMap isGm={isGm} enemyEnabled={automation.enemyEnabled} mapEnabled={automation.mapEnabled}
+        onEnemy={() => { setMapOpen(false); setCombatDialogOpen(true) }} onMap={() => setMapOpen(false)} onGuide={() => setGuideOpen(true)} />}
       map={room.map}
       maps={room.maps}
       activeMapId={room.activeMapId}

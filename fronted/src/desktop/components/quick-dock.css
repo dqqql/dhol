@@ -1,0 +1,16 @@
+.quick-dock { position: fixed; z-index: 2500; width: 52px; height: 52px; touch-action: none; }
+.quick-dock--in-map { z-index: 100000; }
+body:has(.room-map-dialog[open]) .quick-dock--outside { display: none; }
+.quick-dock__button { display: grid; place-items: center; width: 52px; height: 52px; padding: 5px; border: 1.5px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--ink); box-shadow: 0 5px 16px rgb(0 0 0 / 18%), 0 1px 3px rgb(0 0 0 / 12%); cursor: grab; touch-action: none; user-select: none; }
+.quick-dock__button:active { cursor: grabbing; }
+.quick-dock__button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+.quick-dock__button svg { display: block; width: 39px; height: 39px; pointer-events: none; }
+.quick-dock__blade { fill: var(--ink); }
+.quick-dock__spark { fill: var(--yellow); stroke: var(--ink); stroke-width: 2; }
+.quick-dock__menu { position: absolute; display: grid; gap: 2px; width: min(180px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / 20%); }
+.quick-dock__menu.is-right { left: 0; }
+.quick-dock__menu.is-left { right: 0; }
+.quick-dock__menu.is-below { top: 60px; }
+.quick-dock__menu.is-above { bottom: 60px; }
+.quick-dock__menu button { width: 100%; padding: 9px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.quick-dock__menu button:hover, .quick-dock__menu button:focus-visible { background: var(--surface-subtle); outline: none; }
