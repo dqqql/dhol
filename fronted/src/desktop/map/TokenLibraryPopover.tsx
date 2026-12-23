@@ -1,14 +1,14 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   BUILTIN_PROFESSIONS,
   MAP_CLASS_IMAGES,
   MAP_MONSTER_IMAGES,
   MAX_ROOM_TOKEN_ASSETS,
-  TOKEN_ASSET_IMAGE_MAX_LENGTH,
   type CharacterSummary,
   type RoomTokenAsset,
   type TokenAssetCategory,
 } from '@dhgc/shared/desktop'
+import AvatarUpload from './AvatarUpload'
 import TokenIcon from './token-icons'
 
 const CATEGORY_LABELS: Record<TokenAssetCategory, string> = {
@@ -24,36 +24,6 @@ const BUILTIN_LABELS: Record<string, string> = {
   ghost: '幽灵',
   'dark-mage': '黑暗法师',
   demon: '恶魔',
-}
-
-async function compressTokenImageToWebp(file: File): Promise<string> {
-  const bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const url = URL.createObjectURL(file)
-    const img = new Image()
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img) }
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('无法读取该图片')) }
-    img.src = url
-  })
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('浏览器不支持图片压缩')
-
-  for (const dim of [256, 192, 128]) {
-    canvas.width = dim
-    canvas.height = dim
-    const side = Math.min(bitmap.naturalWidth, bitmap.naturalHeight)
-    const sx = (bitmap.naturalWidth - side) / 2
-    const sy = (bitmap.naturalHeight - side) / 2
-    ctx.clearRect(0, 0, dim, dim)
-    ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, dim, dim)
-    for (const quality of [0.82, 0.68, 0.52]) {
-      const encoded = `avatar-circle:${canvas.toDataURL('image/webp', quality)}`
-      if (encoded.length <= TOKEN_ASSET_IMAGE_MAX_LENGTH) return encoded
-    }
-  }
-  const fallback = `avatar-circle:${canvas.toDataURL('image/jpeg', 0.65)}`
-  if (fallback.length <= TOKEN_ASSET_IMAGE_MAX_LENGTH) return fallback
-  throw new Error('图片压缩后仍超出大小限制，请换用更小的图片')
 }
 
 export default function TokenLibraryPopover({
@@ -81,44 +51,15 @@ export default function TokenLibraryPopover({
 }) {
   const [tab, setTab] = useState<TokenAssetCategory>('player')
   const [uploadName, setUploadName] = useState('')
-  const [uploading, setUploading] = useState(false)
+  const [uploadOpen, setUploadOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showBuiltins, setShowBuiltins] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const activeTab: TokenAssetCategory = isGm ? tab : 'player'
   const visibleAssets = assets.filter(item => item.category === activeTab)
   const portraitCharacters = activeTab === 'player' ? characters.filter(item => Boolean(item.avatar)) : []
   const atLimit = assets.length >= MAX_ROOM_TOKEN_ASSETS
   const builtinList = activeTab === 'enemy' ? MAP_MONSTER_IMAGES : MAP_CLASS_IMAGES
-
-  async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    setError(null)
-    if (atLimit) {
-      setError(`素材库已达上限（最多 ${MAX_ROOM_TOKEN_ASSETS} 张）`)
-      return
-    }
-    setUploading(true)
-    try {
-      const image = await compressTokenImageToWebp(file)
-      const fallbackName = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 48) || '未命名素材'
-      const finalName = uploadName.trim().slice(0, 48) || fallbackName
-      const ok = onUploadAsset({
-        id: crypto.randomUUID(),
-        name: finalName,
-        category: activeTab,
-        image,
-      })
-      if (ok) setUploadName('')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '上传图片失败')
-    } finally {
-      setUploading(false)
-    }
-  }
 
   return (
     <div id="room-map-token-library" className="room-map-token-library" role="dialog" aria-label="Token 素材库">
@@ -149,24 +90,46 @@ export default function TokenLibraryPopover({
           value={uploadName}
           onChange={event => setUploadName(event.target.value)}
         />
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          aria-label="上传 Token 图片"
-          hidden
-          onChange={event => void handleFileChange(event)}
-        />
         <button
           type="button"
-          className="room-map-btn-sm button--primary"
-          disabled={!connected || uploading || atLimit}
-          onClick={() => fileInputRef.current?.click()}
-          title={atLimit ? `已达上限（${MAX_ROOM_TOKEN_ASSETS} 张）` : '上传图片并自动压缩为 WebP'}
+          className={`room-map-btn-sm ${uploadOpen ? '' : 'button--primary'}`}
+          aria-expanded={uploadOpen}
+          disabled={!connected || atLimit}
+          onClick={() => {
+            setError(null)
+            setUploadOpen(open => !open)
+          }}
+          title={atLimit ? `已达上限（${MAX_ROOM_TOKEN_ASSETS} 张）` : '上传并裁剪 Token 图片'}
         >
-          {uploading ? '压缩中…' : '上传图片'}
+          {uploadOpen ? '收起裁剪' : '上传图片'}
         </button>
       </div>
+      {uploadOpen && !atLimit && (
+        <div className="room-map-token-library-cropper">
+          <AvatarUpload
+            buttonLabel="点击或拖入图片进行裁剪"
+            confirmLabel="确认上传"
+            onFileSelected={fileName => {
+              const clean = fileName.replace(/\.[^.]+$/, '').trim().slice(0, 48)
+              if (clean) setUploadName(prev => prev.trim() ? prev : clean)
+            }}
+            onConfirm={croppedImage => {
+              const finalName = uploadName.trim().slice(0, 48) || '未命名素材'
+              const ok = onUploadAsset({
+                id: crypto.randomUUID(),
+                name: finalName,
+                category: activeTab,
+                image: croppedImage,
+              })
+              if (ok) {
+                setUploadName('')
+                setUploadOpen(false)
+              }
+              return ok
+            }}
+          />
+        </div>
+      )}
       {error && <p className="room-map-token-library-error" role="alert">{error}</p>}
 
       <div className="room-map-token-library-grid" role="list" aria-label={`${CATEGORY_LABELS[activeTab]}素材列表`}>

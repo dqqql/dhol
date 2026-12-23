@@ -6,7 +6,7 @@ import { resolveDynamicInt } from '../actions/action-runner'
 import type { RoomSync } from '../state/room-sync'
 import type { PendingOperation } from '../sync/room-outbox'
 import { clamp, miniMapBounds, mapPoint, simplifyStroke, shapePoints, MAP_SHAPES, MAP_RANGES, tokenActorKey, tokenTouchesRange, type MapShape } from './map-geometry'
-import MapOverlayEditor from './MapOverlayEditor'
+import MapOverlayEditor, { type MapOverlayEditorHandle } from './MapOverlayEditor'
 import TokenIcon from './token-icons'
 import TokenLibraryPopover from './TokenLibraryPopover'
 import MapTokenEditor from './MapTokenEditor'
@@ -35,7 +35,7 @@ const VIEW_HEIGHT = 10
 const MIN_ZOOM = 0.25
 const MAX_ZOOM = 4.0
 const WIDTHS = [0.08, 0.16, 0.32]
-const PEN_COLORS = ['#111111', '#004BD6', '#E6332A', '#16A34A', '#E5A000', '#7C3AED', '#64748B']
+const PEN_COLORS = ['#111111', '#E6332A', '#16A34A', '#004BD6', '#E5A000']
 const IMPROVISED_HINT_TEXT = '此处的优劣势选项非「常规」时会覆盖行动预设的优劣势配置，调用经历则会叠加加值，用来保留即兴判定的能力。'
 
 const TOOLS = [
@@ -344,6 +344,7 @@ export default function MapPanel({
   })
   const addMenu = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
+  const overlayEditorRef = useRef<MapOverlayEditorHandle>(null)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -1285,6 +1286,60 @@ export default function MapPanel({
           </p>
         </div>
         <div className="room-map-window-actions">
+          <div className="room-map-add" ref={addMenu} onKeyDown={event => {
+            if (event.key === 'Escape' && addMenuOpen) {
+              event.preventDefault()
+              event.stopPropagation()
+              setAddMenuOpen(false)
+              addButton.current?.focus()
+            }
+          }}>
+            <button
+              ref={addButton}
+              type="button"
+              className={`room-map-close room-map-library-trigger ${addMenuOpen ? 'is-active' : ''}`}
+              aria-expanded={addMenuOpen}
+              aria-controls="room-map-token-library"
+              onClick={() => {
+                setMapListOpen(false)
+                setAddMenuOpen(open => !open)
+              }}
+              title="打开 Token 素材库并一键放置棋子"
+            >
+              <span>Token 库</span>
+            </button>
+            {addMenuOpen && (
+              <TokenLibraryPopover
+                isGm={isGm}
+                connected={connected}
+                assets={tokenLibrary}
+                characters={characters}
+                onUploadAsset={draft => submit({ type: 'map.tokenAsset.create', asset: draft })}
+                onDeleteAsset={id => submit({ type: 'map.tokenAsset.delete', id })}
+                onPlaceAsset={asset => placeTokenFromLibrary({
+                  baseName: asset.name,
+                  image: asset.category === 'enemy' ? 'dragon' : 'warrior',
+                  assetId: asset.id,
+                  category: asset.category,
+                })}
+                onPlaceCharacterPortrait={character => placeTokenFromLibrary({
+                  baseName: character.name,
+                  image: character.avatar!.startsWith('avatar-') ? character.avatar! : `avatar-circle:${character.avatar!}`,
+                  category: 'player',
+                  explicitCharacterName: character.name,
+                })}
+                onPlaceBuiltin={(spriteId, label, category) => placeTokenFromLibrary({
+                  baseName: label,
+                  image: spriteId,
+                  category,
+                })}
+                onClose={() => {
+                  setAddMenuOpen(false)
+                  addButton.current?.focus()
+                }}
+              />
+            )}
+          </div>
           <button type="button" className="room-map-close" onClick={minimizeMap}>最小化</button>
           <button type="button" className="room-map-close" onClick={closeMap}>关闭</button>
         </div>
@@ -1383,24 +1438,22 @@ export default function MapPanel({
             <div className="room-map-divider-sm" />
 
             <span className="room-map-label-sm">粗细</span>
-            <div className="room-map-width-group" role="group" aria-label="画笔粗细">
+            <select
+              aria-label="画笔粗细"
+              className="room-map-btn room-map-width-select"
+              value={String(width)}
+              onChange={event => {
+                const next = Number(event.target.value)
+                if (Number.isFinite(next)) setWidth(next)
+                setTool(current => current === 'shape' ? current : 'pen')
+              }}
+            >
               {WIDTHS.map((val, idx) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={`room-map-width-btn ${width === val ? 'is-active' : ''}`}
-                  aria-pressed={width === val}
-                  onClick={() => {
-                    setWidth(val)
-                    setTool(current => current === 'shape' ? current : 'pen')
-                  }}
-                  title={['细 (0.08)', '中 (0.16)', '粗 (0.32)'][idx]}
-                >
-                  <span className="room-map-width-line" style={{ height: `${(idx + 1) * 2 + 1}px` }} />
-                  <span>{['细', '中', '粗'][idx]}</span>
-                </button>
+                <option key={val} value={String(val)}>
+                  {['细', '中', '粗'][idx]}
+                </option>
               ))}
-            </div>
+            </select>
             <select
               aria-label="绘制图形"
               className={`room-map-btn ${tool === 'shape' ? 'is-active' : ''}`}
@@ -1417,64 +1470,16 @@ export default function MapPanel({
           </div>
         </div>
 
-        {canEditOverlay && <MapOverlayEditor
-          overlay={projected.overlay}
-          onOpen={() => setAddMenuOpen(false)}
-          onApply={image => submit({ type: 'map.overlay.set', image })}
-        />}
-
-        {/* Token 素材库入口 */}
-        <div className="room-map-add" ref={addMenu} onKeyDown={event => {
-          if (event.key === 'Escape' && addMenuOpen) {
-            event.preventDefault()
-            event.stopPropagation()
-            setAddMenuOpen(false)
-            addButton.current?.focus()
-          }
-        }}>
+        {isGm && onToggleScene && (
           <button
-            ref={addButton}
             type="button"
-            className={`room-map-btn ${addMenuOpen ? 'is-active' : ''}`}
-            aria-expanded={addMenuOpen}
-            aria-controls="room-map-token-library"
-            onClick={() => setAddMenuOpen(open => !open)}
-            title="打开 Token 素材库并一键放置棋子"
+            className={`room-map-btn room-map-scene-btn ${sceneActive ? 'is-active' : ''}`}
+            disabled={!connected}
+            onClick={onToggleScene}
           >
-            <span>Token 库</span>
+            {sceneActive ? '结束场景' : '开始场景'}
           </button>
-          {addMenuOpen && (
-            <TokenLibraryPopover
-              isGm={isGm}
-              connected={connected}
-              assets={tokenLibrary}
-              characters={characters}
-              onUploadAsset={draft => submit({ type: 'map.tokenAsset.create', asset: draft })}
-              onDeleteAsset={id => submit({ type: 'map.tokenAsset.delete', id })}
-              onPlaceAsset={asset => placeTokenFromLibrary({
-                baseName: asset.name,
-                image: asset.category === 'enemy' ? 'dragon' : 'warrior',
-                assetId: asset.id,
-                category: asset.category,
-              })}
-              onPlaceCharacterPortrait={character => placeTokenFromLibrary({
-                baseName: character.name,
-                image: character.avatar!.startsWith('avatar-') ? character.avatar! : `avatar-circle:${character.avatar!}`,
-                category: 'player',
-                explicitCharacterName: character.name,
-              })}
-              onPlaceBuiltin={(spriteId, label, category) => placeTokenFromLibrary({
-                baseName: label,
-                image: spriteId,
-                category,
-              })}
-              onClose={() => {
-                setAddMenuOpen(false)
-                addButton.current?.focus()
-              }}
-            />
-          )}
-        </div>
+        )}
       </div>
 
       <div className="room-map-workspace">
@@ -1542,31 +1547,54 @@ export default function MapPanel({
                             {entry.name}
                           </span>
                         )}
-                        {isGm && (
+                        {(isGm || (canEditOverlay && isActive)) && (
                           <span className="room-map-sidebar-actions">
-                            <button
-                              type="button"
-                              className="room-map-sidebar-icon-btn"
-                              aria-label={`重命名 ${entry.name}`}
-                              title="重命名地图"
-                              disabled={!connected}
-                              onClick={() => {
-                                setRenamingMapId(entry.id)
-                                setRenameDraft(entry.name)
-                              }}
-                            >
-                              ✎
-                            </button>
-                            <button
-                              type="button"
-                              className="room-map-sidebar-icon-btn is-danger"
-                              aria-label={`删除 ${entry.name}`}
-                              title={effectiveMaps.length <= 1 ? '至少保留 1 张地图' : '删除地图'}
-                              disabled={!connected || effectiveMaps.length <= 1}
-                              onClick={() => submit({ type: 'map.delete', id: entry.id })}
-                            >
-                              ×
-                            </button>
+                            {canEditOverlay && (isGm || isActive) && (
+                              <button
+                                type="button"
+                                className={`room-map-sidebar-icon-btn ${entry.overlay ? 'has-overlay' : ''}`}
+                                aria-label={`覆盖地图 ${entry.name}`}
+                                title={entry.overlay ? '覆盖地图（已设置底图）' : '覆盖地图'}
+                                disabled={!connected}
+                                onClick={() => {
+                                  if (isGm && !isActive) submit({ type: 'map.switch', id: entry.id })
+                                  overlayEditorRef.current?.open()
+                                }}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                  <rect x="1.5" y="2.5" width="13" height="11" stroke="currentColor" strokeWidth="1.5" />
+                                  <circle cx="5.5" cy="6" r="1.2" fill="currentColor" />
+                                  <path d="M2.5 11.5L6.2 8.2L8.8 10.6L11 8.6L13.5 11.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                                </svg>
+                              </button>
+                            )}
+                            {isGm && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="room-map-sidebar-icon-btn"
+                                  aria-label={`重命名 ${entry.name}`}
+                                  title="重命名地图"
+                                  disabled={!connected}
+                                  onClick={() => {
+                                    setRenamingMapId(entry.id)
+                                    setRenameDraft(entry.name)
+                                  }}
+                                >
+                                  ✎
+                                </button>
+                                <button
+                                  type="button"
+                                  className="room-map-sidebar-icon-btn is-danger"
+                                  aria-label={`删除 ${entry.name}`}
+                                  title={effectiveMaps.length <= 1 ? '至少保留 1 张地图' : '删除地图'}
+                                  disabled={!connected || effectiveMaps.length <= 1}
+                                  onClick={() => submit({ type: 'map.delete', id: entry.id })}
+                                >
+                                  ×
+                                </button>
+                              </>
+                            )}
                           </span>
                         )}
                       </>
@@ -1586,19 +1614,19 @@ export default function MapPanel({
                 >
                   {effectiveMaps.length >= MAX_ROOM_MAPS ? `已达上限 (${MAX_ROOM_MAPS}/${MAX_ROOM_MAPS})` : '+ 新建地图'}
                 </button>
-                {onToggleScene && (
-                  <button
-                    type="button"
-                    className={`room-map-btn-sm room-map-scene-btn ${sceneActive ? 'is-active' : ''}`}
-                    disabled={!connected}
-                    onClick={onToggleScene}
-                  >
-                    {sceneActive ? '结束场景' : '开始场景'}
-                  </button>
-                )}
               </div>
             )}
           </aside>
+        )}
+
+        {canEditOverlay && (
+          <MapOverlayEditor
+            ref={overlayEditorRef}
+            hideTrigger
+            overlay={projected.overlay}
+            onOpen={() => setAddMenuOpen(false)}
+            onApply={image => submit({ type: 'map.overlay.set', image })}
+          />
         )}
 
         <div className="room-map-board-container">

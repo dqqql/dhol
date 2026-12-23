@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { MAP_OVERLAY_MAX_LENGTH, MAP_SIZE, type MapPoint } from '@dhgc/shared/desktop'
 import { clamp } from './map-geometry'
+
+export interface MapOverlayEditorHandle {
+  open(): void
+}
 
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 4
@@ -35,11 +39,12 @@ function encodeOverlay(image: HTMLImageElement, frame: ReturnType<typeof imageFr
   throw new Error('图片压缩后仍然过大，请换一张图片')
 }
 
-export default function MapOverlayEditor({ overlay, onApply, onOpen }: {
+const MapOverlayEditor = forwardRef<MapOverlayEditorHandle, {
   overlay?: string | null
   onApply(image: string | null): boolean
   onOpen(): void
-}) {
+  hideTrigger?: boolean
+}>(function MapOverlayEditor({ overlay, onApply, onOpen, hideTrigger = false }, ref) {
   const container = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -68,6 +73,13 @@ export default function MapOverlayEditor({ overlay, onApply, onOpen }: {
     setLoading(false)
     setError('')
   }, [])
+
+  useImperativeHandle(ref, () => ({
+    open() {
+      onOpen()
+      setMenuOpen(true)
+    },
+  }), [onOpen])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -153,21 +165,23 @@ export default function MapOverlayEditor({ overlay, onApply, onOpen }: {
   }
 
   return (
-    <div ref={container} className="room-map-overlay" onKeyDown={event => {
+    <div ref={container} className={`room-map-overlay ${hideTrigger ? 'is-headless' : ''}`} onKeyDown={event => {
       if (!menuOpen || event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
       closeMenu()
       trigger.current?.focus()
     }}>
-      <button ref={trigger} type="button" className="room-map-btn" aria-expanded={menuOpen}
-        aria-controls={menuId} onClick={() => {
-          if (menuOpen) closeMenu()
-          else {
-            onOpen()
-            setMenuOpen(true)
-          }
-        }}>覆盖地图</button>
+      {!hideTrigger && (
+        <button ref={trigger} type="button" className="room-map-btn" aria-expanded={menuOpen}
+          aria-controls={menuId} onClick={() => {
+            if (menuOpen) closeMenu()
+            else {
+              onOpen()
+              setMenuOpen(true)
+            }
+          }}>覆盖地图</button>
+      )}
       {menuOpen && (
         <div id={menuId} className="room-map-overlay-menu" role="group" aria-label="覆盖地图上传">
           <input ref={fileInput} type="file" accept="image/*" aria-label="上传地图图片" hidden onChange={event => {
@@ -267,4 +281,6 @@ export default function MapOverlayEditor({ overlay, onApply, onOpen }: {
       </dialog>}
     </div>
   )
-}
+})
+
+export default MapOverlayEditor

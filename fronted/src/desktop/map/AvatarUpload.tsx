@@ -4,7 +4,17 @@ import { clamp } from './map-geometry'
 
 type Crop = { zoom: number; x: number; y: number }
 
-export default function AvatarUpload({ onConfirm }: { onConfirm: (image: string) => boolean }) {
+export default function AvatarUpload({
+  onConfirm,
+  onFileSelected,
+  buttonLabel = '拖动至此上传',
+  confirmLabel = '确定',
+}: {
+  onConfirm: (image: string) => boolean
+  onFileSelected?: (fileName: string) => void
+  buttonLabel?: string
+  confirmLabel?: string
+}) {
   const input = useRef<HTMLInputElement>(null)
   const request = useRef(0)
   const drag = useRef<{ pointer: number; x: number; y: number; crop: Crop } | null>(null)
@@ -31,6 +41,7 @@ export default function AvatarUpload({ onConfirm }: { onConfirm: (image: string)
     setLoading(false)
     if (!file.type.startsWith('image/')) { setError('请选择图片文件'); return }
     if (file.size > 20 * 1024 * 1024) { setError('图片不能超过 20 MB'); return }
+    onFileSelected?.(file.name)
     setLoading(true)
     const url = URL.createObjectURL(file)
     try {
@@ -126,7 +137,7 @@ export default function AvatarUpload({ onConfirm }: { onConfirm: (image: string)
           <input className="room-map-avatar-zoom" aria-label="头像缩放" title="缩放头像" type="range" min="1" max="5" step="0.01" value={crop.zoom}
             onChange={event => setCrop(current => constrain({ ...current, zoom: Number(event.target.value) }))} />
         </> : <button type="button" className="room-map-avatar-empty" disabled={loading} onClick={() => input.current?.click()}>
-          {loading ? '读取中…' : '拖动至此上传'}
+          {loading ? '读取中…' : buttonLabel}
         </button>}
       </div>
       {source && <div className="room-map-avatar-actions">
@@ -135,7 +146,7 @@ export default function AvatarUpload({ onConfirm }: { onConfirm: (image: string)
           <button type="button" aria-pressed={shape === 'circle'} onClick={() => setShape('circle')}>圆</button>
         </div>
         <div>
-          <button type="button" disabled={loading} onClick={confirm}>确定</button>
+          <button type="button" disabled={loading} onClick={confirm}>{confirmLabel}</button>
           <button type="button" onClick={cancel}>取消</button>
         </div>
       </div>}

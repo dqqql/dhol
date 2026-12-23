@@ -106,6 +106,8 @@
 
 /* 顶部栏 */
 .room-map-header {
+  position: relative;
+  z-index: 35;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -1316,6 +1318,9 @@
 }
 
 .room-map-sidebar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--border-subtle, var(--line));
   background: var(--surface);
   color: var(--ink-secondary, var(--ink));
@@ -1324,6 +1329,11 @@
   padding: 0;
   font-size: 12px;
   cursor: pointer;
+}
+
+.room-map-sidebar-icon-btn.has-overlay {
+  color: var(--blue);
+  border-color: var(--blue);
 }
 
 .room-map-sidebar-icon-btn:hover:not(:disabled) {
@@ -1658,7 +1668,51 @@
   text-align: center;
 }
 
+.room-map-library-trigger.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on-color);
+}
+
+.room-map-width-select {
+  min-width: 60px;
+}
+
+.room-map-overlay.is-headless {
+  position: absolute;
+  left: 236px;
+  top: 12px;
+  z-index: 42;
+}
+
+.room-map-overlay.is-headless .room-map-overlay-menu {
+  position: static;
+  margin-top: 0;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  box-shadow: 5px 5px 0 var(--border), 0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+.room-map-token-library-cropper {
+  padding: 10px;
+  background: var(--surface-subtle);
+  border-bottom: 1.5px solid var(--border);
+}
+
+.room-map-token-library-cropper .room-map-avatar {
+  width: 100%;
+  margin: 0;
+}
+
+.room-map-token-library-cropper .room-map-avatar-upload {
+  min-height: 112px;
+}
+
 @media (max-width: 768px) {
+  .room-map-overlay.is-headless {
+    left: 12px;
+    top: 12px;
+  }
   .room-map-token-library {
     position: fixed;
     top: auto;

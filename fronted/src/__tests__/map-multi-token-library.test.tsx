@@ -125,6 +125,30 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     await act(async () => { map2Btn?.click() })
     expect(submit).toHaveBeenCalledWith({ type: 'map.switch', id: 'm-2' })
 
+    // Overlay icon button sits to the left of rename button in sidebar and opens overlay upload menu
+    const overlayBtn = sidebar?.querySelector('button[aria-label="覆盖地图 地图 1"]') as HTMLButtonElement | null
+    const renameBtn = sidebar?.querySelector('button[aria-label="重命名 地图 1"]') as HTMLButtonElement | null
+    expect(overlayBtn).toBeTruthy()
+    expect(renameBtn).toBeTruthy()
+    expect(overlayBtn!.compareDocumentPosition(renameBtn!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await act(async () => { overlayBtn?.click() })
+    expect(container.querySelector('.room-map-overlay-menu')).toBeTruthy()
+
+    // Brush toolbar has 5 pen color swatches and a width <select> dropdown (细/中/粗)
+    const penSwatches = container.querySelectorAll('.room-map-brush .room-map-color-swatch')
+    expect(penSwatches).toHaveLength(5)
+    const widthSelect = container.querySelector('select[aria-label="画笔粗细"]') as HTMLSelectElement | null
+    expect(widthSelect).toBeTruthy()
+    expect(Array.from(widthSelect!.options).map(o => o.text)).toEqual(['细', '中', '粗'])
+
+    // Token 库 button sits to the left of 最小化 in the map header window actions
+    const headerActions = container.querySelector('.room-map-window-actions')
+    const tokenLibTrigger = headerActions?.querySelector('.room-map-library-trigger')
+    const minimizeBtn = Array.from(headerActions?.querySelectorAll('button') ?? []).find(b => b.textContent?.trim() === '最小化')
+    expect(tokenLibTrigger).toBeTruthy()
+    expect(minimizeBtn).toBeTruthy()
+    expect(tokenLibTrigger!.compareDocumentPosition(minimizeBtn!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
     // Close and re-open floating drawer via close button and toolbar switcher
     const closeBtn = sidebar?.querySelector('button[aria-label="关闭地图列表"]') as HTMLButtonElement | null
     await act(async () => { closeBtn?.click() })
@@ -132,7 +156,7 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
     await act(async () => { switcherBtn?.click() })
     expect(container.querySelector('.room-map-sidebar')).toBeTruthy()
 
-    // PL sees read-only list without create/rename/delete buttons
+    // PL sees read-only list without create/rename/delete buttons (and no overlay icon when canEditOverlay is false)
     await act(async () => {
       root.render(
         <MapPanel
@@ -145,6 +169,7 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
           onClose={vi.fn()}
           automation={normalizeRoomAutomation({ mapEnabled: true })}
           isGm={false}
+          canEditOverlay={false}
           enemyHand={[]}
           characters={[]}
           onMapAttack={vi.fn()}
@@ -194,6 +219,11 @@ describe('multi-map sidebar, token library, and GM two-level binding', () => {
 
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map(el => el.textContent?.trim())
     expect(tabs).toEqual(['玩家', '敌人', 'NPC'])
+    // Clicking 上传图片 opens the reused AvatarUpload cropper UI
+    const uploadToggle = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '上传图片') as HTMLButtonElement | undefined
+    expect(uploadToggle).toBeTruthy()
+    await act(async () => { uploadToggle?.click() })
+    expect(container.querySelector('.room-map-token-library-cropper .room-map-avatar')).toBeTruthy()
     // Character portrait virtual item appears automatically
     expect(container.textContent).toContain('角色头像')
     expect(container.textContent).toContain('阿岚')
