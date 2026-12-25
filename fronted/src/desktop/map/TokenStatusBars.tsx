@@ -22,10 +22,10 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
     if (!character) return []
     const r = character.resources
     const values: Record<Resource, { total: number; filled: number }> = {
-      hope: { total: r.hopeMax, filled: r.hope },
-      armor: { total: r.armor.length, filled: r.armor.filter(mark => !mark).length },
+      hope: { total: r.hopeMax, filled: Math.max(0, Math.min(r.hopeMax, r.hope)) },
+      armor: { total: r.armor.length, filled: r.armor.filter(Boolean).length },
       stress: { total: r.stress.length, filled: r.stress.filter(Boolean).length },
-      hp: { total: r.hp.length, filled: r.hp.filter(mark => !mark).length },
+      hp: { total: r.hp.length, filled: r.hp.filter(Boolean).length },
     }
     for (const resource of ORDER) {
       const config = automation.playerTokenStatus[resource]
@@ -39,7 +39,8 @@ export function tokenStatusBars(token: MapToken, automation: RoomAutomationSetti
     for (const resource of ['hp', 'stress'] as const) {
       const config = automation.enemyTokenStatus[resource]
       const total = resource === 'hp' ? status.hpMax : status.stressMax
-      const filled = resource === 'hp' ? Math.max(0, total - status.hpMarked) : status.stressMarked
+      const rawMarked = resource === 'hp' ? status.hpMarked : status.stressMarked
+      const filled = Math.max(0, Math.min(total, rawMarked))
       if (config.enabled && total > 0) bars.push({ resource, side: config.side, total, filled })
     }
   }

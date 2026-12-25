@@ -79,11 +79,32 @@ it('renders and toggles non-contiguous PC resource marks by slot index', async (
   expect(onMark).toHaveBeenNthCalledWith(2, sparse, 'hp', 2, false)
 })
 
-it('shows two enemy resources to GM but none to PL', async () => {
-  render(true, [enemy])
+it('shows two enemy resources to GM as marked counts, toggles enemy marks, and hides popover for PL', async () => {
+  const markedEnemy: MapToken = {
+    ...enemy,
+    enemyStatus: { ...enemy.enemyStatus!, hpMarked: 1, hpMax: 4, stressMarked: 1, stressMax: 2 },
+  }
+  const submitSpy = vi.mocked(sync.submit)
+  submitSpy.mockClear()
+  render(true, [markedEnemy])
   await press('enemy')
-  expect(host.querySelectorAll('.room-map-resource__row')).toHaveLength(2)
-  render(false, [enemy])
+  const rows = host.querySelectorAll('.room-map-resource__row')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].querySelector('small')?.textContent).toBe('1/4')
+  expect(rows[1].querySelector('small')?.textContent).toBe('1/2')
+  const hp1 = host.querySelector<HTMLButtonElement>('button[aria-label="生命 1"]')!
+  const hp3 = host.querySelector<HTMLButtonElement>('button[aria-label="生命 3"]')!
+  expect(hp1.classList.contains('is-marked')).toBe(true)
+  expect(hp3.classList.contains('is-marked')).toBe(false)
+  act(() => { hp3.click() })
+  expect(submitSpy).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'map.token.update',
+    id: 'enemy',
+    patch: expect.objectContaining({
+      enemyStatus: expect.objectContaining({ hpMarked: 3, hpMax: 4, stressMarked: 1, stressMax: 2 }),
+    }),
+  }))
+  render(false, [markedEnemy])
   await press('enemy')
   expect(host.querySelector('.room-map-resource')).toBeNull()
 })

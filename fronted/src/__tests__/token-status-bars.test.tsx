@@ -9,11 +9,11 @@ const token: MapToken = { id: 't', image: 'dragon', name: 'Token', labelColor: '
 const room = createRoomV2Fixture()
 
 describe('token status geometry', () => {
-  it('uses available Hope and remaining HP/Armor, but accumulated Stress', () => {
-    const character = { ...room.characters[0], resources: { hope: 2, hopeMax: 5, hp: [true, false, false], armor: [true, false], stress: [true, true, false] } }
+  it('uses current Hope and marked HP/Armor/Stress', () => {
+    const character = { ...room.characters[0], resources: { hope: 2, hopeMax: 5, hp: [true, false, false], armor: [true, false, false], stress: [true, true, false] } }
     const settings = normalizeRoomAutomation({ enabled: true, playerTokenStatus: { enabled: true } })
     const bars = tokenStatusBars({ ...token, binding: { kind: 'character', characterName: character.name } }, settings, false, [character], [])
-    expect(bars.map(bar => [bar.resource, bar.total, bar.filled])).toEqual([['hope', 5, 2], ['armor', 2, 1], ['stress', 3, 2], ['hp', 3, 2]])
+    expect(bars.map(bar => [bar.resource, bar.total, bar.filled])).toEqual([['hope', 5, 2], ['armor', 3, 1], ['stress', 3, 2], ['hp', 3, 1]])
     expect(bars.every(bar => bar.polygons.length === bar.total)).toBe(true)
   })
   it('stacks same-side bars without overlapping', () => {
@@ -30,9 +30,9 @@ describe('token status geometry', () => {
     const settings = normalizeRoomAutomation({ enabled: true, enemyTokenStatus: { enabled: true } })
     expect(tokenStatusBars(enemyToken, settings, false, [], [])).toEqual([])
     const visible = normalizeRoomAutomation({ ...settings, enemyTokenStatus: { ...settings.enemyTokenStatus, visibleToPlayers: true } })
-    expect(tokenStatusBars(enemyToken, visible, false, [], [])[0].filled).toBe(4)
+    expect(tokenStatusBars(enemyToken, visible, false, [], []).map(bar => [bar.resource, bar.total, bar.filled])).toEqual([['hp', 5, 1], ['stress', 3, 1]])
     const live = { instanceId: 'e', hpMarked: 3, hpMax: 5, stressMarked: 2, stressMax: 3 }
-    expect(tokenStatusBars(enemyToken, settings, true, [], [live as never]).map(bar => bar.filled)).toEqual([2, 2])
+    expect(tokenStatusBars(enemyToken, settings, true, [], [live as never]).map(bar => bar.filled)).toEqual([3, 2])
   })
   it('uses rendered icon geometry and keeps large bars positive', () => {
     const enemyToken = { ...token, binding: { kind: 'enemy' as const, enemyId: 'boss', enemyName: 'Boss' }, enemyStatus: { hpMarked: 1, hpMax: 99, stressMarked: 0, stressMax: 0 } }
