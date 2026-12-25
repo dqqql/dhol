@@ -83,6 +83,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
   const cardRectsRef = useRef(new Map<string, DOMRect>())
   const [combatDialogOpen, setCombatDialogOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
+  const [mapDialogEl, setMapDialogEl] = useState<HTMLDialogElement | null>(null)
   const [localEnemyLibrary, setLocalEnemyLibrary] = useState<EnemyTemplate[]>(() => loadEnemyLibrary(localStorage))
   const [enemyHand, setEnemyHand] = useState<EnemyHandCard[]>(() => loadEnemyHand(localStorage, session.roomId))
   const [inspectingEnemyId, setInspectingEnemyId] = useState<string | null>(null)
@@ -1518,6 +1519,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
       onApplyStatus={applyStatusWithTriggers}
       onRemoveStatus={(status: ActorStatus) => submit({ type: 'status.remove', actorKey: status.actorKey, id: status.id })}
       combatToast={activeToastVisible && <div className={`combat-toast ${betaEnabled ? 'combat-toast--v2' : ''} ${activeToastTone ? `is-${activeToastTone}` : ''}`} role="status" aria-live="polite">{toastContent}</div>}
+      onDialogChange={setMapDialogEl}
     />}
     {awaitingInteractionId && isGm && (
       <div className="notice" role="status" style={{ position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 1200 }}>
@@ -1625,7 +1627,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
         />
       )
     })()}
-    {room?.activePoll && <RoomPollModal poll={room.activePoll} playerId={session.playerId} canClose={isGm || room.activePoll.createdById === session.playerId} mapOpen={mapOpen} onVote={(pollId, optionId) => submit({ type: 'room.pollVote', pollId, optionId })} onClose={pollId => submit({ type: 'room.pollClose', pollId })} />}
+    {room?.activePoll && <RoomPollModal poll={room.activePoll} playerId={session.playerId} canClose={isGm || room.activePoll.createdById === session.playerId} mapOpen={mapOpen} waitingContainer={mapDialogEl} onVote={(pollId, optionId) => submit({ type: 'room.pollVote', pollId, optionId })} onClose={pollId => submit({ type: 'room.pollClose', pollId })} />}
 
     {combatDialogOpen && automation.enemyEnabled && (
       <EnemyLibraryDialog

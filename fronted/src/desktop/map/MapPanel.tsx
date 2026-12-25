@@ -297,6 +297,7 @@ export default function MapPanel({
   onApplyStatus,
   onRemoveStatus,
   combatToast,
+  onDialogChange,
 }: {
   map: RoomMap
   maps?: readonly RoomMapEntry[]
@@ -332,9 +333,15 @@ export default function MapPanel({
   onApplyStatus?: (status: Omit<ActorStatus, 'createdAt'>) => void
   onRemoveStatus?: (status: ActorStatus) => void
   combatToast?: ReactNode
+  onDialogChange?: (node: HTMLDialogElement | null) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [minimized, setMinimized] = useState(false)
+  useEffect(() => {
+    if (minimized) { onDialogChange?.(null); return }
+    onDialogChange?.(dialog.current)
+    return () => { onDialogChange?.(null) }
+  }, [minimized, onDialogChange])
   const [transitionFrom, setTransitionFrom] = useState<DOMRect | undefined>(undefined)
   const closing = useRef(false)
   const board = useRef<SVGSVGElement>(null)

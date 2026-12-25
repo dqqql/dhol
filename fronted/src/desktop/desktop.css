@@ -2054,7 +2054,7 @@ input, select, textarea {
 .room-poll-popover button, .room-poll-modal button { cursor: pointer; color: var(--ink); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 .room-poll-modal { position: fixed; margin: 12px auto auto; width: min(380px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 16px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 14px 45px #0008; }
 .room-poll-modal::backdrop { background: #0007; }
-.room-poll-modal.is-waiting { inset: 12px 0 auto 0; margin: 0 auto; pointer-events: auto; }
+.room-poll-modal.is-waiting { position: fixed; inset: 12px 0 auto 0; z-index: 100001; margin: 0 auto; pointer-events: auto; }
 .room-poll-modal__head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .room-poll-modal__head span { white-space: nowrap; font-size: 12px; }
 .room-poll-modal__options { display: grid; gap: 8px; margin-top: 14px; }
