@@ -2044,3 +2044,19 @@ input, select, textarea {
   background: var(--red);
   color: var(--on-color);
 }
+.room-poll-trigger { position: relative; }
+.room-poll-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 1100; width: 280px; max-height: min(70vh, 560px); overflow: auto; padding: 14px; display: grid; gap: 9px; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px #0005; }
+.room-poll-popover label { display: grid; gap: 3px; font-size: 12px; }
+.room-poll-popover input:not([type=checkbox]) { width: 100%; min-width: 0; padding: 6px; background: var(--surface-subtle); color: var(--ink); border: 1px solid var(--border); border-radius: 6px; }
+.room-poll-option-input { display: flex; gap: 4px; }
+.room-poll-check { display: flex !important; align-items: center; }
+.room-poll-duration { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 12px; }
+.room-poll-popover button, .room-poll-modal button { cursor: pointer; color: var(--ink); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.room-poll-modal { position: fixed; margin: 12px auto auto; width: min(380px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 16px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 14px 45px #0008; }
+.room-poll-modal::backdrop { background: #0007; }
+.room-poll-modal.is-waiting::backdrop { background: transparent; pointer-events: none; }
+.room-poll-modal__head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.room-poll-modal__head span { white-space: nowrap; font-size: 12px; }
+.room-poll-modal__options { display: grid; gap: 8px; margin-top: 14px; }
+.room-poll-modal__options button { text-align: left; padding: 10px; }
+.room-poll-modal__waiting { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 13px; }

@@ -20,6 +20,7 @@ export const ROOM_NOTICE_KINDS = [
   'room.automationChanged',
   'room.gmChanged',
   'room.xcardChanged',
+  'room.pollResolved',
   'room.sceneChanged',
   'room.restChanged',
   'clock.changed',
@@ -154,6 +155,7 @@ export const ROOM_NOTICE_REGISTRY: Record<RoomNoticeKind, RoomNoticeRegistryEntr
   'room.automationChanged': { category: '房间', defaultTone: 'info', toast: false },
   'room.gmChanged': { category: '房间', defaultTone: 'info', toast: false },
   'room.xcardChanged': { category: '房间', defaultTone: 'warn', toast: false },
+  'room.pollResolved': { category: '房间', defaultTone: 'info', toast: false },
   'room.sceneChanged': { category: '房间', defaultTone: 'info', toast: false },
   'room.restChanged': {
     category: '房间',

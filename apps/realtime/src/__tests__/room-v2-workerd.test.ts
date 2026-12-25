@@ -122,6 +122,79 @@ function nextMessage<T extends RoomServerMessage['type']>(socket: WebSocket, typ
 }
 
 describe('Room V2 workerd integration', () => {
+  it('lets PL start an anonymous poll and resolves it after every online member votes', async () => {
+    const { stub, room } = await createRoom('WPOL01')
+    const gm = await socketFor(stub, room, room.players[0])
+    const pl = await socketFor(stub, room, room.players[1])
+    try {
+      const started = nextMessage(gm, 'room.pollStarted')
+      pl.send(JSON.stringify({ type: 'room.pollStart', protocolVersion: 2, requestId: 'poll-start', title: '去哪？', options: ['森林', '港口'], anonymous: true, durationSeconds: 30 }))
+      const poll = (await started).poll
+      expect(poll.eligibleCount).toBe(2)
+      expect(poll.options[0].voters).toBeUndefined()
+      const concurrent = nextMessage(pl, 'operation.error', 'poll-second')
+      pl.send(JSON.stringify({ type: 'room.pollStart', protocolVersion: 2, requestId: 'poll-second', title: '重复', options: ['一', '二'], anonymous: false, durationSeconds: 10 }))
+      expect((await concurrent).message).toContain('已有投票')
+      const updated = nextMessage(gm, 'room.pollUpdated')
+      pl.send(JSON.stringify({ type: 'room.pollVote', protocolVersion: 2, requestId: 'poll-vote-pl', pollId: poll.id, optionId: poll.options[0].id }))
+      expect((await updated).poll).toMatchObject({ votedCount: 1, votedPlayerIds: [] })
+      const duplicate = nextMessage(pl, 'operation.error', 'poll-duplicate')
+      pl.send(JSON.stringify({ type: 'room.pollVote', protocolVersion: 2, requestId: 'poll-duplicate', pollId: poll.id, optionId: poll.options[1].id }))
+      expect((await duplicate).message).toContain('已投过票')
+      const resolved = nextMessage(pl, 'room.pollResolved')
+      gm.send(JSON.stringify({ type: 'room.pollVote', protocolVersion: 2, requestId: 'poll-vote-gm', pollId: poll.id, optionId: poll.options[1].id }))
+      const result = await resolved
+      expect(result.log?.notice?.kind).toBe('room.pollResolved')
+      expect(JSON.stringify(result)).not.toContain('voters')
+      expect(result.log?.notice?.result).toContain('2/2')
+      const token = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: room.players[0].id, nickname: room.players[0].nickname })
+      const response = await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${token}` } }))
+      const snapshot = await response.json() as { room: { activePoll: unknown; roomLog: Array<{ notice?: { kind: string } }> } }
+      expect(snapshot.room.activePoll).toBeNull()
+      expect(snapshot.room.roomLog.at(-1)?.notice?.kind).toBe('room.pollResolved')
+    } finally { gm.close(); pl.close() }
+  })
+  it('lets GM start a poll and resolves an expired poll from the alarm', async () => {
+    const { stub, room } = await createRoom('WPOL02')
+    const gm = await socketFor(stub, room, room.players[0])
+    try {
+      const started = nextMessage(gm, 'room.pollStarted')
+      gm.send(JSON.stringify({ type: 'room.pollStart', protocolVersion: 2, requestId: 'poll-gm-start', title: '路线', options: ['东', '西'], anonymous: false, durationSeconds: 10 }))
+      await started
+      const resolved = nextMessage(gm, 'room.pollResolved')
+      await runInDurableObject(stub, async (instance, state) => {
+        const active = (await state.storage.get('room-v2-active-poll')) as { poll: { expiresAt: number }; votes: Record<string, string> }
+        active.poll.expiresAt = Date.now() - 1
+        await state.storage.put('room-v2-active-poll', active)
+        ;(instance as unknown as { activePoll: typeof active }).activePoll = active
+        await instance.alarm()
+      })
+      expect((await resolved).log?.notice?.result).toContain('0/1')
+    } finally { gm.close() }
+  })
+  it('shows voter names in public polls and restricts early close to creator or GM', async () => {
+    const { stub, room } = await createRoom('WPOL03')
+    const gm = await socketFor(stub, room, room.players[0])
+    const pl = await socketFor(stub, room, room.players[1])
+    try {
+      const started = nextMessage(pl, 'room.pollStarted')
+      gm.send(JSON.stringify({ type: 'room.pollStart', protocolVersion: 2, requestId: 'poll-pub-start', title: '休整', options: ['短休', '长休'], anonymous: false, durationSeconds: 20 }))
+      const startEvent = await started
+      expect(startEvent.requestId).toBe('poll-pub-start')
+      const poll = startEvent.poll
+      const forbidden = nextMessage(pl, 'operation.error', 'poll-close-pl')
+      pl.send(JSON.stringify({ type: 'room.pollClose', protocolVersion: 2, requestId: 'poll-close-pl', pollId: poll.id }))
+      expect((await forbidden).code).toBe('FORBIDDEN')
+      const updated = nextMessage(gm, 'room.pollUpdated')
+      pl.send(JSON.stringify({ type: 'room.pollVote', protocolVersion: 2, requestId: 'poll-pub-vote', pollId: poll.id, optionId: poll.options[0].id }))
+      expect((await updated).poll.options[0].voters).toEqual([room.players[1].nickname])
+      const resolved = nextMessage(pl, 'room.pollResolved')
+      gm.send(JSON.stringify({ type: 'room.pollClose', protocolVersion: 2, requestId: 'poll-close-gm', pollId: poll.id }))
+      const result = await resolved
+      expect(result.requestId).toBe('poll-close-gm')
+      expect(result.log?.notice?.steps?.[0].value).toContain(room.players[1].nickname)
+    } finally { gm.close(); pl.close() }
+  })
   it('gates transient and ground VFX, broadcasts without a sequence, and restores ground backup', async () => {
     const hub = env.ADMIN_HUB!.getByName('global')
     await hub.fetch(new Request('https://admin.internal/internal/admin-hub/beta-gate/rooms', { method: 'POST', body: JSON.stringify({ inviteCode: 'WRKVFX', note: 'vfx-test' }) }))

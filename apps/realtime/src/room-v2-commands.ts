@@ -1129,6 +1129,7 @@ export class RoomV2Commands {
     if (command.type === 'dice.clearHistory') {
       return { event: { type: 'dice.historyCleared', requestId, seq }, write: () => this.db.clearDice() }
     }
+    if (command.type === 'room.pollStart' || command.type === 'room.pollVote' || command.type === 'room.pollClose') throw new CommandFailure('INVALID_COMMAND', '投票命令由房间连接处理')
     const rolled = rollDicePool(command.payload, { nextInt: this.options.randomInt ?? randomInt })
     const roll: DiceRollRecord = {
       id: crypto.randomUUID(), created_at: new Date().toISOString(), actor_player_id: actor, actor_name: nickname,

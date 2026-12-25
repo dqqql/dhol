@@ -276,6 +276,9 @@ export default function MapPanel({
   isGm,
   canEditOverlay = true,
   myBoundCharacterName,
+  canOperateUnbound = true,
+  onHope,
+  onMark,
   enemyHand,
   characters,
   characterActions = {},
@@ -308,6 +311,9 @@ export default function MapPanel({
   isGm: boolean
   canEditOverlay?: boolean
   myBoundCharacterName?: string
+  canOperateUnbound?: boolean
+  onHope?: (character: CharacterSummary, delta: 1 | -1) => void
+  onMark?: (character: CharacterSummary, resource: 'hp' | 'stress' | 'armor', index: number, marked: boolean) => void
   enemyHand: EnemyHandCard[]
   characters: CharacterSummary[]
   characterActions?: Record<string, ActionScript[]>
@@ -371,6 +377,24 @@ export default function MapPanel({
   const [color, setColor] = useState('#111111')
   const [width, setWidth] = useState(WIDTHS[1])
   const [selectedId, setSelectedId] = useState('')
+  const [quickResource, setQuickResource] = useState<{ tokenId: string; x: number; y: number } | null>(null)
+  const longPress = useRef<{ timer: number; pointer: number; x: number; y: number } | null>(null)
+  const resourceRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const cancelLongPress = () => { if (longPress.current) { window.clearTimeout(longPress.current.timer); longPress.current = null } }
+  useEffect(() => () => cancelLongPress(), [])
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setQuickResource(null); cancelLongPress() }, 0)
+    return () => window.clearTimeout(timer)
+  }, [activeMapId, minimized])
+  useEffect(() => {
+    if (!quickResource) return
+    const outside = (event: PointerEvent) => { if (!resourceRef.current?.contains(event.target as Node)) setQuickResource(null) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setQuickResource(null) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+  }, [quickResource])
   const [rangeIndex, setRangeIndex] = useState(0)
   const [draft, setDraft] = useState<MapStroke | null>(null)
   const [dragged, setDragged] = useState<{ id: string; position: MapPoint; anchor: MapPoint } | null>(null)
@@ -601,6 +625,7 @@ export default function MapPanel({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (quickResource) { e.preventDefault(); setQuickResource(null); return }
         if (vfxPickerOpen) { e.preventDefault(); setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { e.preventDefault(); setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         if (tool === 'vfx_ground' || tool === 'eraser') { e.preventDefault(); setTool('select'); setHoverGroundVfxId(null); return }
@@ -640,7 +665,7 @@ export default function MapPanel({
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
     }
-  }, [minimized, aiming, actionAiming, contextMenu, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection])
+  }, [minimized, aiming, actionAiming, contextMenu, quickResource, dismissContextMenu, cancelActionAiming, vfxPickerOpen, tool, betaEnabled, automation.mapVfxEnabled, vfxSelection])
 
   useEffect(() => {
     if (minimized) return
@@ -700,6 +725,7 @@ export default function MapPanel({
   }
 
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+    cancelLongPress()
     if (gesture.current) return
     if (aiming && event.button === 0) {
       event.preventDefault()
@@ -765,6 +791,32 @@ export default function MapPanel({
       const token = projected.tokens.get(id)
       setSelectedId(id)
       if (token) {
+        const binding = token.binding
+        const canAdjust = binding?.kind === 'enemy' ? isGm : binding?.kind === 'character' && characters.some(item => item.name === binding.characterName) && (isGm || binding.characterName === myBoundCharacterName || canOperateUnbound)
+        if (canAdjust && node && event.button === 0) {
+          const rect = node.getBoundingClientRect()
+          const stage = stageRef.current?.getBoundingClientRect()
+          if (stage) {
+            const panelWidth = 270
+            const panelHeight = binding?.kind === 'enemy' ? 110 : 200
+            const rightX = rect.right - stage.left + 8
+            const leftX = rect.left - stage.left - panelWidth - 8
+            const preferredX = rightX + panelWidth <= stage.width - 8 ? rightX : leftX
+            const x = Math.max(8, Math.min(Math.max(8, stage.width - panelWidth - 8), preferredX))
+            const rawY = rect.top - stage.top
+            const preferredY = rawY + panelHeight <= stage.height - 8 ? rawY : rect.bottom - stage.top - panelHeight
+            const y = Math.max(8, Math.min(Math.max(8, stage.height - panelHeight - 8), preferredY))
+            const pointer = event.pointerId
+            const timer = window.setTimeout(() => {
+              if (longPress.current?.pointer !== pointer) return
+              longPress.current = null
+              gesture.current = null
+              setDragged(null)
+              setQuickResource({ tokenId: id, x, y })
+            }, 320)
+            longPress.current = { timer, pointer, x: event.clientX, y: event.clientY }
+          }
+        }
         const key = tokenActorKey(token)
         if (automation.statusAutomationEnabled && key && resolveActorStatusModifiers(key, statuses, true, statusDefs).flags.preventMovement) {
           sync.ui.setNotice(`「${token.name}」处于禁止移动状态，无法拖动`)
@@ -806,6 +858,7 @@ export default function MapPanel({
   }
 
   function pointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+    if (longPress.current?.pointer === event.pointerId && Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) >= 5) cancelLongPress()
     const point = pointAt(event)
     if (aiming) setAimPoint(point)
 
@@ -848,6 +901,7 @@ export default function MapPanel({
   }
 
   function pointerEnd(event: ReactPointerEvent<SVGSVGElement>, cancelled = false) {
+    cancelLongPress()
     setIsPanning(false)
     const active = gesture.current
     if (!active || active.pointer !== event.pointerId) return
@@ -1240,6 +1294,7 @@ export default function MapPanel({
       aria-labelledby="room-map-heading"
       onCancel={event => {
         event.preventDefault()
+        if (quickResource) { setQuickResource(null); return }
         if (vfxPickerOpen) { setVfxPickerOpen(false); return }
         if (aiming || actionAiming || contextMenu) { setAiming(null); cancelActionAiming(); dismissContextMenu(); return }
         if (tool === 'vfx_ground' || tool === 'eraser') { setTool('select'); setHoverGroundVfxId(null); return }
@@ -1280,7 +1335,7 @@ export default function MapPanel({
                   : '点击地图放置地面特效（Esc 退出）'
                 : tool === 'eraser'
                   ? '点击笔迹或地面特效直接擦除（Esc 退出）'
-                  : '右键移动 左键选中 滚轮缩放'}
+                  : '右键移动 左键选中 长按调整资源 滚轮缩放'}
           </p>
         </div>
         <div className="room-map-status-bar">
@@ -1633,8 +1688,45 @@ export default function MapPanel({
         )}
 
         <div className="room-map-board-container">
-          <div className="room-map-vfx-stage">
+          <div className="room-map-vfx-stage" ref={stageRef}>
             {mapBoard}
+            {quickResource && (() => {
+              const token = projected.tokens.get(quickResource.tokenId)
+              if (!token?.binding) return null
+              const binding = token.binding
+              const character = binding.kind === 'character' ? characters.find(item => item.name === binding.characterName) : null
+              const enemy = binding.kind === 'enemy' ? enemyHand.find(item => item.instanceId === binding.enemyId) : null
+              const status = enemy ?? token.enemyStatus
+              const rows = character ? [
+                { key: 'hope', label: '希望', total: Math.min(6, character.resources.hopeMax), marked: character.resources.hope, color: 'var(--semantic-hope)' },
+                { key: 'hp', label: '生命', total: character.resources.hp.length, marked: character.resources.hp.filter(Boolean).length, color: 'var(--red)' },
+                { key: 'stress', label: '压力', total: character.resources.stress.length, marked: character.resources.stress.filter(Boolean).length, color: 'var(--yellow)' },
+                { key: 'armor', label: '护甲', total: character.resources.armor.length, marked: character.resources.armor.filter(Boolean).length, color: 'var(--status-armor)' },
+              ] : token.binding.kind === 'enemy' && status ? [
+                { key: 'hp', label: '生命', total: status.hpMax, marked: status.hpMarked, color: 'var(--red)' },
+                { key: 'stress', label: '压力', total: status.stressMax, marked: status.stressMarked, color: 'var(--yellow)' },
+              ] : []
+              return <div className="room-map-resource" ref={resourceRef} style={{ left: quickResource.x, top: quickResource.y }} onPointerDown={event => event.stopPropagation()}>
+                {rows.map(row => <div className="room-map-resource__row" key={row.key}><span>{row.label}</span><div className="room-map-resource__segments">{row.key === 'hope' && character && <button type="button" aria-label="希望 0" className="room-map-resource__zero" onClick={() => { for (let n = 0; n < row.marked; n++) onHope?.(character, -1) }}>0</button>}{Array.from({ length: row.total }, (_, index) => <button key={index} type="button" aria-label={`${row.label} ${index + 1}`} style={{ '--resource-color': row.color } as React.CSSProperties} className={index < row.marked ? 'is-marked' : ''} onClick={() => {
+                  if (character) {
+                    if (row.key === 'hope') { const target = row.marked === index + 1 ? index : index + 1; for (let n = 0; n < Math.abs(target - row.marked); n++) onHope?.(character, target > row.marked ? 1 : -1) }
+                    else onMark?.(character, row.key as 'hp' | 'stress' | 'armor', index, !character.resources[row.key as 'hp' | 'stress' | 'armor'][index])
+                  } else if (token.binding?.kind === 'enemy' && status) {
+                    const next = row.marked === index + 1 ? index : index + 1
+                    submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: {
+                      hpMarked: row.key === 'hp' ? next : status.hpMarked,
+                      hpMax: status.hpMax,
+                      stressMarked: row.key === 'stress' ? next : status.stressMarked,
+                      stressMax: status.stressMax,
+                      ...(status.difficulty !== undefined ? { difficulty: status.difficulty } : {}),
+                      ...(status.majorThreshold !== undefined ? { majorThreshold: status.majorThreshold } : {}),
+                      ...(status.severeThreshold !== undefined ? { severeThreshold: status.severeThreshold } : {}),
+                      ...(status.attackModifier !== undefined ? { attackModifier: status.attackModifier } : {}),
+                    } } })
+                  }
+                }} />)}</div><small>{row.marked}/{row.total}</small></div>)}
+              </div>
+            })()}
             {betaEnabled && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
           </div>
         </div>

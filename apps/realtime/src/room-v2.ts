@@ -1,6 +1,6 @@
 import { parseRoomSeatId, type RoomSeatId, type RoomSeatsResponse } from '@dhgc/shared/desktop'
 import { DurableObject } from 'cloudflare:workers'
-import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, TOKEN_ASSET_MESSAGE_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomSnapshot, type RoomSynced, type RoomTokenAsset, type VfxPlayMessage } from '@dhgc/shared/desktop'
+import { MAP_MESSAGE_BYTES, MAP_OVERLAY_MESSAGE_BYTES, MAX_ACTION_PACK_BYTES, TOKEN_ASSET_MESSAGE_BYTES, normalizeRoomAutomation, parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, utf8Bytes, type CharacterSheetJson, type MutationError, type NormalizedEnemyDelivery, type RoomEvent, type RoomPoll, type RoomSnapshot, type RoomSynced, type RoomTokenAsset, type VfxPlayMessage } from '@dhgc/shared/desktop'
 import { CommandFailure, payloadHash, RoomV2Commands } from './room-v2-commands'
 import { secretMatches, verifyRoomV2Session, type RoomV2Session } from './room-v2-session'
 import { roomOwnerKeyHash } from './room-owner-key'
@@ -74,6 +74,86 @@ function eventForPlayers(event: RoomEvent, assetsById?: ReadonlyMap<string, Room
 }
 
 export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
+  private activePoll: { poll: RoomPoll; votes: Record<string, string> } | null = null
+  private pollLoaded = false
+  private pollTail: Promise<void> = Promise.resolve()
+
+  private async loadPoll(): Promise<void> {
+    if (this.pollLoaded) return
+    this.pollLoaded = true
+    if (typeof this.ctx?.storage?.get === 'function') this.activePoll = await this.ctx.storage.get<{ poll: RoomPoll; votes: Record<string, string> }>('room-v2-active-poll') ?? null
+  }
+
+  private pollFor(playerId: string): RoomPoll | null {
+    if (!this.activePoll) return null
+    const { poll, votes } = this.activePoll
+    return { ...poll, votedPlayerIds: votes[playerId] ? [playerId] : [] }
+  }
+
+  private broadcastPoll(type: 'room.pollStarted' | 'room.pollUpdated' | 'room.pollResolved', pollId: string, log?: import('@dhgc/shared/desktop').RoomLogEntry, requestId?: string): void {
+    const seq = this.db.metaRow()?.seq ?? 0
+    const eventRequestId = requestId ?? `poll-${seq}`
+    for (const socket of this.ctx.getWebSockets()) {
+      const session = socket.deserializeAttachment() as RoomV2Session | null
+      if (!session) continue
+      const event = type === 'room.pollResolved' ? { type, pollId, seq, requestId: eventRequestId, ...(log ? { log } : {}) } : { type, poll: this.pollFor(session.playerId), seq, requestId: eventRequestId }
+      try { socket.send(JSON.stringify(event)) } catch { /* closed socket */ }
+    }
+  }
+
+  private async resolvePoll(reuseCurrentSeq = false, requestId?: string): Promise<void> {
+    if (!this.activePoll) return
+    const { poll } = this.activePoll
+    const notice: import('@dhgc/shared/desktop').RoomNoticePayload = { kind: 'room.pollResolved', actor: poll.createdByName, action: '投票结束', target: poll.title, result: `${poll.votedCount}/${poll.eligibleCount} 人参与${poll.anonymous ? ' · 匿名' : ''}`, steps: poll.options.map(option => ({ label: option.label, value: `${option.votes} 票${option.voters?.length ? ` · ${option.voters.join('、')}` : ''}` })) }
+    const seq = (this.db.metaRow()?.seq ?? 0) + (reuseCurrentSeq ? 0 : 1)
+    const log = { id: crypto.randomUUID(), text: `${poll.title}：${poll.votedCount}/${poll.eligibleCount} 人参与`, createdAt: new Date().toISOString(), actorId: poll.createdById, actorName: poll.createdByName, notice }
+    this.db.transaction(() => { if (!reuseCurrentSeq) this.db.advance(seq); this.db.saveRoomLog(seq, log) })
+    this.activePoll = null
+    await this.ctx.storage.delete('room-v2-active-poll')
+    await this.ctx.storage.deleteAlarm()
+    this.broadcastPoll('room.pollResolved', poll.id, log, requestId)
+  }
+
+  private async expirePoll(): Promise<void> {
+    await this.loadPoll()
+    if (this.activePoll && Date.now() >= this.activePoll.poll.expiresAt) await this.resolvePoll()
+  }
+
+  private async mutatePoll(socket: WebSocket, session: RoomV2Session, command: Extract<import('@dhgc/shared/desktop').MutationCommand, { type: 'room.pollStart' | 'room.pollVote' | 'room.pollClose' }>): Promise<void> {
+    await this.expirePoll()
+    const hash = await payloadHash(command)
+    const prior = this.db.receipt(session.playerId, command.requestId)
+    if (prior) {
+      if (prior.payload_hash !== hash) throw new CommandFailure('REQUEST_ID_REUSED', '请求 ID 已用于另一操作')
+      this.send(socket, { type: 'operation.ack', requestId: command.requestId, seq: prior.seq }); return
+    }
+    if (command.type === 'room.pollStart') {
+      if (this.activePoll) throw new CommandFailure('INVALID_COMMAND', '已有投票进行中，请等待结束')
+      const now = Date.now()
+      const poll: RoomPoll = { id: crypto.randomUUID(), title: command.title, anonymous: command.anonymous, durationSeconds: command.durationSeconds, createdAt: now, expiresAt: now + command.durationSeconds * 1000, createdById: session.playerId, createdByName: session.nickname, eligibleCount: Math.max(1, this.onlineMembers().size), votedCount: 0, options: command.options.map((label, index) => ({ id: `option-${index + 1}`, label, votes: 0 })) }
+      this.activePoll = { poll, votes: {} }
+      await this.ctx.storage.put('room-v2-active-poll', this.activePoll)
+      await this.ctx.storage.setAlarm(poll.expiresAt)
+    } else {
+      if (!this.activePoll || this.activePoll.poll.id !== command.pollId) throw new CommandFailure('INVALID_COMMAND', '投票已结束')
+      if (command.type === 'room.pollVote') {
+        if (this.activePoll.votes[session.playerId]) throw new CommandFailure('INVALID_COMMAND', '你已投过票')
+        const option = this.activePoll.poll.options.find(item => item.id === command.optionId)
+        if (!option) throw new CommandFailure('INVALID_COMMAND', '选项无效')
+        this.activePoll.votes[session.playerId] = option.id
+        option.votes++
+        if (!this.activePoll.poll.anonymous) (option.voters ??= []).push(session.nickname)
+        this.activePoll.poll.votedCount++
+        await this.ctx.storage.put('room-v2-active-poll', this.activePoll)
+      } else if (this.activePoll.poll.createdById !== session.playerId && session.seat !== 'gm' && (!this.db.meta() || effectiveGmId(this.db.meta()!) !== session.playerId)) throw new CommandFailure('FORBIDDEN', '仅发起者或 GM 可以结束投票')
+    }
+    const seq = (this.db.metaRow()?.seq ?? 0) + 1
+    const ack = { type: 'operation.ack' as const, requestId: command.requestId, seq }
+    this.db.transaction(() => { this.db.advance(seq); this.db.saveReceipt(session.playerId, command.requestId, hash, seq, { ack, event: null, duplicate: false }) })
+    this.send(socket, ack)
+    if (command.type === 'room.pollClose' || this.activePoll && this.activePoll.poll.votedCount >= this.activePoll.poll.eligibleCount) await this.resolvePoll(true, command.requestId)
+    else this.broadcastPoll(command.type === 'room.pollStart' ? 'room.pollStarted' : 'room.pollUpdated', this.activePoll!.poll.id, undefined, command.requestId)
+  }
   private lastVfxSweep = 0
   private readonly vfxRate = new Map<string, { windowStart: number; count: number }>()
   private readonly db: RoomV2Storage
@@ -218,7 +298,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
 
   private snapshot(actor: string, pendingRequestIds: string[]): ReturnType<RoomV2Storage['snapshot']> {
     const data = this.db.snapshot(actor, pendingRequestIds)
-    if (data) data.room.members = this.members() ?? []
+    if (data) { data.room.members = this.members() ?? []; data.room.activePoll = this.pollFor(actor) }
     return data
   }
 
@@ -270,6 +350,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    await this.expirePoll()
     const url = new URL(request.url)
     if (url.pathname === '/internal/v2/create' && request.method === 'POST') {
       const meta = await request.json() as StoredMeta
@@ -508,6 +589,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    await this.expirePoll()
     if (data === 'ping') { socket.send('pong'); return }
     const receivedAtMs = performance.now()
     const session = socket.deserializeAttachment() as RoomV2Session | null
@@ -579,6 +661,12 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     }
     try {
       const command = parseMutationCommand(input)
+      if (command.type === 'room.pollStart' || command.type === 'room.pollVote' || command.type === 'room.pollClose') {
+        const result = this.pollTail.then(() => this.mutatePoll(socket, session, command))
+        this.pollTail = result.catch(() => undefined)
+        await result
+        return
+      }
       const legacy = (item: { type: string }) => item.type === 'room.setGm' || item.type === 'character.bindOwner' || item.type === 'room.evictSeat'
       if ((command.type === 'room.setGm' || command.type === 'character.bindOwner' || command.type === 'room.batch' && command.commands.some(legacy)) && (session.seat || this.seatSockets().length > 0)) throw new CommandFailure('FORBIDDEN', '请通过切换身份选择席位')
       if (command.type === 'room.evictSeat') {
@@ -624,7 +712,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
   }
 
   async alarm(): Promise<void> {
-    // Existing rooms may still have an alarm from the old three-day policy.
-    await this.ctx.storage.deleteAlarm()
+    await this.expirePoll()
+    if (!this.activePoll) await this.ctx.storage.deleteAlarm()
   }
 }

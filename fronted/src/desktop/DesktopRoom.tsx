@@ -13,6 +13,7 @@ import CountdownTracker from './components/CountdownTracker'
 import XCard from './components/XCard'
 import DicePanel, { type DicePanelTab } from './components/DicePanel'
 import RoomToolbar from './components/RoomToolbar'
+import RoomPollModal from './components/RoomPollModal'
 import BackupDialog from './components/BackupDialog'
 import AutomationDialog from './components/AutomationDialog'
 import PermissionsDialog from './components/PermissionsDialog'
@@ -1298,6 +1299,9 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
           if (name) submit({ type: 'room.evictSeat', seat: `character:${name}` })
         }}
         xCardNode={<XCard active={Boolean(room?.xCard.active)} ready={ready} onChange={handleXCardChange} />}
+        activePoll={room?.activePoll}
+        onPollStart={(title, options, anonymous, durationSeconds) => submit({ type: 'room.pollStart', title, options, anonymous, durationSeconds })}
+        onPollClose={pollId => submit({ type: 'room.pollClose', pollId })}
         automation={automation}
         onStatusEditor={room && room.betaFeaturesEnabled && canOpenStatusEditor ? () => setStatusEditorOpen(true) : undefined}
         onAutomation={isGm ? () => setAutomationOpen(true) : undefined}
@@ -1493,6 +1497,9 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
       isGm={isGm}
       canEditOverlay={canEditMapOverlay}
       myBoundCharacterName={myBoundCharacterName}
+      canOperateUnbound={permissions.playerUnboundCharacter}
+      onHope={handleHopeChange}
+      onMark={mark}
       enemyHand={enemyHand}
       characters={room.characters}
       characterActions={room.characterActions}
@@ -1618,6 +1625,7 @@ function ConnectedRoom({ session, onLeave, onEntryResult }: {
         />
       )
     })()}
+    {room?.activePoll && <RoomPollModal poll={room.activePoll} playerId={session.playerId} canClose={isGm || room.activePoll.createdById === session.playerId} mapOpen={mapOpen} onVote={(pollId, optionId) => submit({ type: 'room.pollVote', pollId, optionId })} onClose={pollId => submit({ type: 'room.pollClose', pollId })} />}
 
     {combatDialogOpen && automation.enemyEnabled && (
       <EnemyLibraryDialog

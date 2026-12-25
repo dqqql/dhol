@@ -66,6 +66,13 @@ export interface RoomMember {
   nickname: string
   online: boolean
 }
+export interface RoomPollOption { id: string; label: string; votes: number; voters?: string[] }
+export interface RoomPoll {
+  id: string; title: string; anonymous: boolean; durationSeconds: number
+  createdAt: number; expiresAt: number; createdById: string; createdByName: string
+  eligibleCount: number; votedCount: number; votedPlayerIds?: string[]
+  options: RoomPollOption[]
+}
 export interface CountdownClock { id: string; name: string; value: number; max: number }
 export interface RoomLogEntry { id: string; text: string; createdAt: string; actorId: string; actorName: string; tag?: string; notice?: RoomNoticePayload }
 export type TokenStatusSide = 'top' | 'bottom' | 'left' | 'right'
@@ -179,6 +186,7 @@ export interface BetaGateRoomEntry { inviteCode: string; note?: string; createdA
 export interface BetaGateConfig { mode: BetaGateMode; rooms: BetaGateRoomEntry[]; releases?: import('./app-release').ReleaseChannels }
 
 export interface RoomV2Model {
+  activePoll?: RoomPoll | null
   statuses?: ActorStatus[]
   statusDefs?: RoomStatusDef[]
   sceneActive?: boolean

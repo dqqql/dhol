@@ -1807,3 +1807,11 @@
     right: 12px;
   }
 }
+.room-map-resource { position: absolute; z-index: 20; width: 270px; padding: 10px; display: grid; gap: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px #0006; }
+.room-map-resource__row { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.room-map-resource__row > span { width: 30px; flex: none; }
+.room-map-resource__row small { min-width: 34px; text-align: right; }
+.room-map-resource__segments { display: flex; flex: 1; gap: 3px; min-width: 0; }
+.room-map-resource__segments button { flex: 1; height: 18px; min-width: 6px; padding: 0; cursor: pointer; border: 1px solid var(--resource-color); border-radius: 3px; background: var(--surface-subtle); }
+.room-map-resource__segments button.is-marked { background: var(--resource-color); }
+.room-map-resource__segments button.room-map-resource__zero { flex: none; min-width: 18px; color: var(--ink); background: var(--surface-subtle); border-color: var(--border); font-size: 11px; }

@@ -3,6 +3,13 @@ import { parseMutationCommand, parseSyncRequest, parseVfxPlayRequest, ROOM_V2_SE
 import { DEFAULT_ROOM_AUTOMATION, mergeRoomAutomation, normalizeRoomAutomation } from '../room-v2-model'
 
 describe('v2 protocol', () => {
+  it('validates room poll options and 10-second duration steps', () => {
+    const base = { type: 'room.pollStart', protocolVersion: 2, requestId: 'poll-1', title: '今晚去哪？', options: ['海港', '森林'], anonymous: true, durationSeconds: 30 }
+    expect(parseMutationCommand(base)).toMatchObject(base)
+    for (const options of [[], ['一'], Array(7).fill('七'), ['一', '']]) expect(() => parseMutationCommand({ ...base, options })).toThrow('INVALID_COMMAND')
+    for (const durationSeconds of [0, 9, 15, 301]) expect(() => parseMutationCommand({ ...base, durationSeconds })).toThrow('INVALID_COMMAND')
+    expect(parseMutationCommand({ ...base, options: Array(6).fill('可选'), durationSeconds: 300 })).toMatchObject({ durationSeconds: 300 })
+  })
   it('keeps transient VFX outside mutation commands and validates anchors', () => {
     const play = { type: 'vfx.play', protocolVersion: 2, playId: 'play-1', fxId: 'fireball', anchors: { end: { kind: 'point', point: [5, 6] } }, speed: 1.5 }
     expect(parseVfxPlayRequest(play)).toMatchObject(play)

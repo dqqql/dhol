@@ -23,6 +23,11 @@ function makeEntry(overrides: Partial<RoomLogEntry> = {}): RoomLogEntry {
 }
 
 describe('room-notice-registry', () => {
+  it('formats poll results without a top toast', () => {
+    const entry = makeEntry({ notice: { kind: 'room.pollResolved', actor: '阿岚', action: '投票结束', target: '去哪？', result: '3/4 人参与 · 匿名', steps: [{ label: '森林', value: '2 票' }] } })
+    expect(formatRoomLogEntry(entry)).toMatchObject({ structured: true, target: '去哪？', result: '3/4 人参与 · 匿名', steps: [{ label: '森林', value: '2 票' }] })
+    expect(resolveTopToast(entry)).toBeNull()
+  })
   it('formats structured room log entries (Template A)', () => {
     const entry = makeEntry({
       text: '哥布林 攻击 阿岚：1d20[18] + 2 = 20 ≥ 闪避 12（命中）→ 伤害 1d8[6] + 2 = 8',

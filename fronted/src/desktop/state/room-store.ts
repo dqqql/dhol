@@ -165,6 +165,9 @@ export function applyRoomEvent(room: RoomV2Model, event: RoomEvent): RoomV2Model
       ...(event.characterResources ? { characters: room.characters.map(character => character.name === event.characterResources?.name && character.generation === event.characterResources.generation ? { ...character, resources: event.characterResources.resources } : character) } : {}), ...(event.statuses ? { statuses: event.statuses } : {}) }
     case 'dice.historyCleared': return { ...base, dice: [] }
     case 'xcard.changed': return { ...base, xCard: event.xCard }
+    case 'room.pollStarted':
+    case 'room.pollUpdated': return { ...base, activePoll: event.poll }
+    case 'room.pollResolved': return { ...base, activePoll: null }
     case 'clock.changed': return { ...base, clocks: room.clocks.some(clock => clock.id === event.clock.id) ? room.clocks.map(clock => clock.id === event.clock.id ? event.clock : clock) : [...room.clocks, event.clock] }
     case 'clock.deleted': return { ...base, clocks: room.clocks.filter(clock => clock.id !== event.id) }
     case 'map.overlay.changed': return { ...base, ...syncActiveMapEntry(room, { ...map, overlay: event.image }) }

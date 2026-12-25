@@ -5,7 +5,7 @@ import { characterNameKey } from './character-panel'
 import { parseMapName, parseMapOperation, parseTokenAssetDraft, type MapChange, type MapOperation, type MapToken, type RoomMap, type RoomMapEntry, type RoomTokenAsset, type TokenAssetCategory } from './room-map'
 import { MAP_SIZE, type MapPoint } from './room-map'
 import { VFX_BY_ID, isOneShotVfxId, isValidHexColor, type VfxId } from './vfx-catalog'
-import { CHARACTER_REST_ACTIONS, DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterRestAction, type CharacterSummary, type CountdownClock, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomPermissions, type RoomPermissionsPatch, type RoomRestMode, type RoomV2Model, type TrackResource } from './room-v2-model'
+import { CHARACTER_REST_ACTIONS, DEFAULT_ROOM_AUTOMATION, DEFAULT_ROOM_PERMISSIONS, TOKEN_STATUS_SIDES, type CharacterResources, type CharacterRestAction, type CharacterSummary, type CountdownClock, type RoomPoll, type RoomAutomationPatch, type RoomAutomationSettings, type RoomLogEntry, type RoomMember, type RoomPermissions, type RoomPermissionsPatch, type RoomRestMode, type RoomV2Model, type TrackResource } from './room-v2-model'
 import { validateActionPackJson, validateActorStatus, type ActionScript, type ActorKey, type ActorStatus, type StatusClearOn, type StatusPolarity } from './action-dsl'
 import { BUILTIN_STATUS_ID_SET, STATUS_CLEAR_ON_VALUES, validateRoomStatusDef, type RoomStatusDef } from './status-dsl'
 import { formatNoticeFallbackText, validateRoomNoticePayload, type RoomNoticePayload } from './room-notice-registry'
@@ -40,6 +40,9 @@ export type ResourceCommand = MutationEnvelope & CharacterIdentity & (
   | { type: 'character.adjustIndicator'; id: string; delta: 1 | -1 }
 )
 export type RoomCommand = MutationEnvelope & (
+  | { type: 'room.pollStart'; title: string; options: string[]; anonymous: boolean; durationSeconds: number }
+  | { type: 'room.pollVote'; pollId: string; optionId: string }
+  | { type: 'room.pollClose'; pollId: string }
   | { type: 'room.evictSeat'; seat: RoomSeatId }
   | { type: 'room.adjustFear'; delta: 1 | -1 }
   | { type: 'room.updateAutomation'; patch: RoomAutomationPatch }
@@ -92,6 +95,9 @@ export interface MutationError {
 // Set on one live socket only. Never part of a receipt or snapshot.
 type EventBase = { statusExecutor?: 'all' | 'hidden'; seq: number; requestId: string; log?: RoomLogEntry }
 export type RoomEvent = EventBase & (
+  | { type: 'room.pollStarted'; poll: RoomPoll }
+  | { type: 'room.pollUpdated'; poll: RoomPoll }
+  | { type: 'room.pollResolved'; pollId: string }
   | { type: 'character.replaced'; name: string; generation: number; summary: CharacterSummary }
   | { type: 'character.resourcesChanged'; name: string; generation: number; resources: CharacterResources; statuses?: ActorStatus[] }
   | { type: 'character.deleted'; name: string; generation: number }
@@ -189,6 +195,18 @@ export function parseMutationCommand(value: unknown): MutationCommand {
     try { command.name = characterNameKey(command.name) } catch { throw new Error('INVALID_COMMAND') }
   }
   switch (command.type) {
+    case 'room.pollStart': {
+      const title = typeof command.title === 'string' ? command.title.trim() : ''
+      const options = Array.isArray(command.options) ? command.options.map(item => typeof item === 'string' ? item.trim() : '') : []
+      if (title.length > 0 && title.length <= 120 && options.length >= 2 && options.length <= 6 && options.every(item => item.length > 0 && item.length <= 80) && typeof command.anonymous === 'boolean' && Number.isSafeInteger(command.durationSeconds) && (command.durationSeconds as number) >= 10 && (command.durationSeconds as number) <= 300 && (command.durationSeconds as number) % 10 === 0) return { type: command.type, protocolVersion: 2, requestId: command.requestId, title, options, anonymous: command.anonymous, durationSeconds: command.durationSeconds as number }
+      break
+    }
+    case 'room.pollVote':
+      if (typeof command.pollId === 'string' && /^[\w-]{1,128}$/.test(command.pollId) && typeof command.optionId === 'string' && /^[\w-]{1,128}$/.test(command.optionId)) return { type: command.type, protocolVersion: 2, requestId: command.requestId, pollId: command.pollId, optionId: command.optionId }
+      break
+    case 'room.pollClose':
+      if (typeof command.pollId === 'string' && /^[\w-]{1,128}$/.test(command.pollId)) return { type: command.type, protocolVersion: 2, requestId: command.requestId, pollId: command.pollId }
+      break
     case 'room.evictSeat':
       return { type: command.type, protocolVersion: 2, requestId: command.requestId, seat: parseRoomSeatId(command.seat) }
     case 'character.saveActions':

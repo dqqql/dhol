@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { buildRoomLink } from '../room-links'
-import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings, type RoomMember } from '@dhgc/shared/desktop'
+import { DEFAULT_ROOM_AUTOMATION, type RoomAutomationSettings, type RoomMember, type RoomPoll } from '@dhgc/shared/desktop'
 import UserGuideDialog from './UserGuideDialog'
 import ThemeControl, { type ThemeControlHandle } from './ThemeControl'
 
@@ -14,6 +14,9 @@ export default function RoomToolbar({
   gmId,
   onEvictMember,
   xCardNode,
+  activePoll,
+  onPollStart,
+  onPollClose,
   automation = DEFAULT_ROOM_AUTOMATION,
   onStatusEditor,
   onAutomation,
@@ -31,6 +34,9 @@ export default function RoomToolbar({
   gmId?: string | null
   onEvictMember?: (playerId: string) => void
   xCardNode?: ReactNode
+  activePoll?: RoomPoll | null
+  onPollStart?: (title: string, options: string[], anonymous: boolean, durationSeconds: number) => void
+  onPollClose?: (pollId: string) => void
   automation?: RoomAutomationSettings
   onStatusEditor?: () => void
   onAutomation?: () => void
@@ -45,10 +51,24 @@ export default function RoomToolbar({
   const [membersOpen, setMembersOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [pollOpen, setPollOpen] = useState(false)
+  const [pollTitle, setPollTitle] = useState('')
+  const [pollOptions, setPollOptions] = useState(['', ''])
+  const [pollAnonymous, setPollAnonymous] = useState(true)
+  const [pollDuration, setPollDuration] = useState(30)
+  const pollRef = useRef<HTMLDivElement>(null)
   const membersRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
   const themeRef = useRef<ThemeControlHandle>(null)
   const isGm = Boolean(gmId && gmId === currentPlayerId)
+  useEffect(() => {
+    if (!pollOpen) return
+    const outside = (event: PointerEvent) => { if (!pollRef.current?.contains(event.target as Node)) setPollOpen(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setPollOpen(false) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+  }, [pollOpen])
   useEffect(() => {
     if (!membersOpen) return
     const outside = (event: PointerEvent) => { if (!membersRef.current?.contains(event.target as Node)) setMembersOpen(false) }
@@ -109,6 +129,19 @@ export default function RoomToolbar({
     </div>
     <div className="room-toolbar__actions">
       {xCardNode}
+      <div className="room-poll-trigger" ref={pollRef}>
+        <button type="button" className="button button--ghost" aria-expanded={pollOpen} onClick={() => setPollOpen(open => !open)}>投票</button>
+        {pollOpen && <div className="room-poll-popover" role="group" aria-label="发起投票">
+          {activePoll ? <><strong>{activePoll.title}</strong><p>已投票 {activePoll.votedCount} / {activePoll.eligibleCount} 人</p>{(activePoll.createdById === currentPlayerId || isGm) && <button type="button" onClick={() => { onPollClose?.(activePoll.id); setPollOpen(false) }}>结束投票</button>}</> : <>
+            <label>投票标题<input value={pollTitle} maxLength={120} onChange={event => setPollTitle(event.target.value)} /></label>
+            {pollOptions.map((option, index) => <label key={index}>选项 {index + 1}<span className="room-poll-option-input"><input value={option} maxLength={80} onChange={event => setPollOptions(items => items.map((item, i) => i === index ? event.target.value : item))} />{pollOptions.length > 2 && <button type="button" aria-label={`删除选项 ${index + 1}`} onClick={() => setPollOptions(items => items.filter((_, i) => i !== index))}>×</button>}</span></label>)}
+            {pollOptions.length < 6 && <button type="button" onClick={() => setPollOptions(items => [...items, ''])}>+ 增加选项</button>}
+            <label className="room-poll-check"><input type="checkbox" checked={pollAnonymous} onChange={event => setPollAnonymous(event.target.checked)} /> 匿名投票</label>
+            <div className="room-poll-duration">限时 <button type="button" disabled={pollDuration <= 10} onClick={() => setPollDuration(value => value - 10)}>−10s</button><span>{pollDuration}s</span><button type="button" disabled={pollDuration >= 300} onClick={() => setPollDuration(value => value + 10)}>+10s</button></div>
+            <button type="button" className="button" disabled={!pollTitle.trim() || pollOptions.some(item => !item.trim())} onClick={() => { onPollStart?.(pollTitle.trim(), pollOptions.map(item => item.trim()), pollAnonymous, pollDuration); setPollTitle(''); setPollOptions(['', '']); setPollOpen(false) }}>发起投票</button>
+          </>}
+        </div>}
+      </div>
       <div className="room-share">
         <button type="button" className="button button--ghost" aria-expanded={Boolean(shareLink)} onClick={() => void share()}>分享链接</button>
         {shareLink && <div className="room-share__popover" role="group" aria-label="房间分享链接">
