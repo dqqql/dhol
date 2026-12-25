@@ -44,7 +44,8 @@ Browser character delivery uses the six-character Room V2 code. Configure its
 comma-separated browser origin allowlist with `CHARACTER_INGEST_ORIGINS`; this
 CORS setting is separate from `ALLOWED_ORIGIN` and is not an authentication
 mechanism. The production configuration includes the hosted character builders
-at `https://dhsheet.top` and `https://daggerheart.cn`.
+at `https://dhsheet.top`, `https://daggerheart.cn`, `https://www.daggerheart.cn`,
+`https://pbdh.top`, and `https://www.pbdh.top`.
 
 ## Production deployment
 
@@ -62,7 +63,9 @@ Check the active Worker and Pages proxy with an `OPTIONS` request to
 `Access-Control-Request-Method: POST`, and
 `Access-Control-Request-Headers: content-type,idempotency-key`. Both endpoints
 should return 204 with the matching `Access-Control-Allow-Origin`, and allow
-`POST`, `Content-Type`, and `Idempotency-Key`. Repeat for `https://dhsheet.top`.
+`POST`, `Content-Type`, and `Idempotency-Key`. Repeat for `https://dhsheet.top`
+and the PbDH origins (`https://daggerheart.cn`, `https://pbdh.top`, and their
+`www` aliases).
 
 The candidate keeps only the `ROOMS_V2` binding. Wrangler migration history is
 append-only: `v1` created the legacy class, `v2-json-desktop` created Room V2,

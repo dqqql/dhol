@@ -38,7 +38,7 @@ new_sqlite_classes = ["TableDashboardDurableObject"]
 [vars]
 RELEASE_ROUTING_ENABLED = "true"
 ALLOWED_ORIGIN = "https://screenol.pages.dev"
-CHARACTER_INGEST_ORIGINS = "https://dhsheet.top,https://daggerheart.cn"
+CHARACTER_INGEST_ORIGINS = "https://dhsheet.top,https://daggerheart.cn,https://www.daggerheart.cn,https://pbdh.top,https://www.pbdh.top"
 
 [[r2_buckets]]
 binding = "RELEASE_ASSETS"
