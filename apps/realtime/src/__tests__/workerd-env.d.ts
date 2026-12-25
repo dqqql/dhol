@@ -8,5 +8,6 @@ declare module 'cloudflare:test' {
     ADMIN_HUB: DurableObjectNamespace<AdminHubDurableObject>
     ADMIN_SECRET: string
     SESSION_SECRET: string
+    CHARACTER_INGEST_ORIGINS: string
   }
 }
