@@ -240,3 +240,90 @@ describe('room broadcast routing', () => {
     expect([...rate.keys()]).toEqual(['active', 'p'])
   })
 })
+
+describe('room poll concurrency safety', () => {
+  it('deduplicates concurrent cold-start loadPoll calls and preserves an active poll alarm', async () => {
+    let releaseGet!: () => void
+    const getGate = new Promise<void>(resolve => { releaseGet = resolve })
+    let getCalls = 0
+    let deletedAlarms = 0
+    const storedPoll = {
+      poll: {
+        id: 'p-cold', title: '冷启动投票', anonymous: true, durationSeconds: 30,
+        createdAt: Date.now(), expiresAt: Date.now() + 30_000,
+        createdById: 'gm', createdByName: 'GM', eligibleCount: 2, votedCount: 0,
+        options: [{ id: 'option-1', label: 'A', votes: 0 }, { id: 'option-2', label: 'B', votes: 0 }],
+      },
+      votes: {},
+    }
+    const room = Object.assign(Object.create(RoomV2DurableObject.prototype), {
+      activePoll: null,
+      pollLoaded: false,
+      pollLoadPromise: null,
+      ctx: {
+        storage: {
+          get: async () => { getCalls++; await getGate; return storedPoll },
+          deleteAlarm: async () => { deletedAlarms++ },
+        },
+      },
+    }) as unknown as { activePoll: typeof storedPoll | null; loadPoll(): Promise<void>; alarm(): Promise<void> }
+
+    const first = room.loadPoll()
+    const second = room.alarm()
+    await Promise.resolve()
+    releaseGet()
+    await Promise.all([first, second])
+
+    expect(getCalls).toBe(1)
+    expect(room.activePoll?.poll.id).toBe('p-cold')
+    expect(deletedAlarms).toBe(0)
+  })
+
+  it('reads and advances seq synchronously after storage cleanup in resolvePoll', async () => {
+    let seq = 5
+    const sent: Array<{ type: string; seq: number }> = []
+    const savedLogs: number[] = []
+    let releaseDelete!: () => void
+    const deleteGate = new Promise<void>(resolve => { releaseDelete = resolve })
+    const room = Object.assign(Object.create(RoomV2DurableObject.prototype), {
+      activePoll: {
+        poll: {
+          id: 'p-seq', title: '序号测试', anonymous: true, durationSeconds: 10,
+          createdAt: Date.now() - 20_000, expiresAt: Date.now() - 1,
+          createdById: 'gm', createdByName: 'GM', eligibleCount: 1, votedCount: 0,
+          options: [{ id: 'option-1', label: 'A', votes: 0 }, { id: 'option-2', label: 'B', votes: 0 }],
+        },
+        votes: {},
+      },
+      pollLoaded: true,
+      pollLoadPromise: null,
+      ctx: {
+        storage: {
+          delete: async () => { await deleteGate },
+          deleteAlarm: async () => undefined,
+        },
+        getWebSockets: () => [{
+          deserializeAttachment: () => ({ playerId: 'gm' }),
+          send: (value: string) => sent.push(JSON.parse(value)),
+        }],
+      },
+      db: {
+        metaRow: () => ({ seq }),
+        transaction: (fn: () => void) => fn(),
+        advance: (next: number) => { seq = next },
+        saveRoomLog: (logSeq: number) => { savedLogs.push(logSeq) },
+      },
+    }) as unknown as { resolvePoll(): Promise<void> }
+
+    const resolving = room.resolvePoll()
+    await Promise.resolve()
+    // Simulate another room mutation advancing seq while storage.delete is pending.
+    seq = 6
+    releaseDelete()
+    await resolving
+
+    expect(seq).toBe(7)
+    expect(savedLogs).toEqual([7])
+    expect(sent).toEqual([expect.objectContaining({ type: 'room.pollResolved', seq: 7 })])
+  })
+})

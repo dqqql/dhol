@@ -28,8 +28,8 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks() })
 
-function render(isGm: boolean, tokens: MapToken[]) {
-  act(() => root.render(<MapPanel key={isGm ? 'gm' : 'pl'} map={{ tokens, strokes: [] }} sync={sync} pending={[]} connected onClose={() => undefined} automation={normalizeRoomAutomation({ enabled: true, mapEnabled: true })} isGm={isGm} myBoundCharacterName={character.name} canOperateUnbound={false} enemyHand={[]} characters={[character]} onMapAttack={async () => undefined} onHope={vi.fn()} onMark={vi.fn()} />))
+function render(isGm: boolean, tokens: MapToken[], targetCharacter = character, onMark = vi.fn()) {
+  act(() => root.render(<MapPanel key={isGm ? 'gm' : 'pl'} map={{ tokens, strokes: [] }} sync={sync} pending={[]} connected onClose={() => undefined} automation={normalizeRoomAutomation({ enabled: true, mapEnabled: true })} isGm={isGm} myBoundCharacterName={targetCharacter.name} canOperateUnbound={false} enemyHand={[]} characters={[targetCharacter]} onMapAttack={async () => undefined} onHope={vi.fn()} onMark={onMark} />))
 }
 async function press(id: string, move = false) {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
@@ -53,6 +53,30 @@ it('opens all four PC resources, closes outside, and ignores dragging and NPC to
   expect(host.querySelector('.room-map-resource')).toBeNull()
   await press('npc')
   expect(host.querySelector('.room-map-resource')).toBeNull()
+})
+
+it('renders and toggles non-contiguous PC resource marks by slot index', async () => {
+  const onMark = vi.fn()
+  const sparse = {
+    ...character,
+    resources: {
+      ...character.resources,
+      hp: [false, false, true, false],
+      stress: [false, true, false],
+      armor: [false, false, true],
+    },
+  }
+  render(false, [pc], sparse, onMark)
+  await press('pc')
+  const hp1 = host.querySelector<HTMLButtonElement>('button[aria-label="生命 1"]')!
+  const hp3 = host.querySelector<HTMLButtonElement>('button[aria-label="生命 3"]')!
+  expect(hp1.classList.contains('is-marked')).toBe(false)
+  expect(hp1.getAttribute('aria-pressed')).toBe('false')
+  expect(hp3.classList.contains('is-marked')).toBe(true)
+  expect(hp3.getAttribute('aria-pressed')).toBe('true')
+  act(() => { hp1.click(); hp3.click() })
+  expect(onMark).toHaveBeenNthCalledWith(1, sparse, 'hp', 0, true)
+  expect(onMark).toHaveBeenNthCalledWith(2, sparse, 'hp', 2, false)
 })
 
 it('shows two enemy resources to GM but none to PL', async () => {

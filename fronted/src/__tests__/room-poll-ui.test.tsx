@@ -38,18 +38,46 @@ it('places a poll trigger beside X card for both GM and PL and submits 10-second
   }
 })
 
-it('shows a vote then compact waiting state and closes on resolution', () => {
-  HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', '') })
-  HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open') })
+it('uses modal dialog while unvoted, then non-inert manual popover waiting state above dialogs, and closes on resolution', async () => {
+  const showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', '') })
+  const closeDialog = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open') })
+  const showPopover = vi.fn(function (this: HTMLElement) { this.setAttribute('data-popover-open', 'true') })
+  const hidePopover = vi.fn(function (this: HTMLElement) { this.removeAttribute('data-popover-open') })
+  HTMLDialogElement.prototype.showModal = showModal
+  HTMLDialogElement.prototype.close = closeDialog
+  Object.defineProperty(HTMLElement.prototype, 'showPopover', { configurable: true, writable: true, value: showPopover })
+  Object.defineProperty(HTMLElement.prototype, 'hidePopover', { configurable: true, writable: true, value: hidePopover })
   const poll: RoomPoll = { id: 'p1', title: '去哪？', anonymous: true, durationSeconds: 30, createdAt: 100, expiresAt: Date.now() + 30_000, createdById: 'gm', createdByName: 'GM', eligibleCount: 2, votedCount: 0, options: [{ id: 'a', label: '森林', votes: 0 }, { id: 'b', label: '港口', votes: 0 }] }
   const onVote = vi.fn()
   const view = mount(<RoomPollModal poll={poll} playerId="pl" canClose={false} mapOpen={false} onVote={onVote} onClose={() => undefined} />)
   expect(view.host.querySelector('dialog')?.hasAttribute('open')).toBe(true)
+  expect(showModal).toHaveBeenCalledTimes(1)
+  expect(showPopover).not.toHaveBeenCalled()
+
   act(() => { [...view.host.querySelectorAll('button')].find(button => button.textContent === '森林')!.click() })
   expect(onVote).toHaveBeenCalledWith('p1', 'a')
+  expect(closeDialog).toHaveBeenCalledTimes(1)
+  expect(view.host.querySelector('dialog')).toBeNull()
+  const waiting = view.host.querySelector('[popover="manual"]')
+  expect(waiting).not.toBeNull()
+  expect(showPopover).toHaveBeenCalledTimes(1)
   expect(view.host.textContent).toContain('已投票 0 / 2 人')
+
   view.rerender(<RoomPollModal poll={{ ...poll, votedCount: 1, votedPlayerIds: ['pl'] }} playerId="pl" canClose={false} mapOpen={true} onVote={onVote} onClose={() => undefined} />)
+  expect(showModal).toHaveBeenCalledTimes(1)
+  expect(showPopover).toHaveBeenCalledTimes(2)
   expect(view.host.textContent).toContain('已投票 1 / 2 人')
+
+  const otherDialog = document.createElement('dialog')
+  document.body.appendChild(otherDialog)
+  await act(async () => {
+    otherDialog.setAttribute('open', '')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  expect(showPopover).toHaveBeenCalledTimes(3)
+  otherDialog.remove()
+
   view.unmount()
+  expect(hidePopover).toHaveBeenCalled()
   expect(document.querySelector('.room-poll-modal')).toBeNull()
 })

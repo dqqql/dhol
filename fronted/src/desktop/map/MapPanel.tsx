@@ -1697,34 +1697,37 @@ export default function MapPanel({
               const character = binding.kind === 'character' ? characters.find(item => item.name === binding.characterName) : null
               const enemy = binding.kind === 'enemy' ? enemyHand.find(item => item.instanceId === binding.enemyId) : null
               const status = enemy ?? token.enemyStatus
-              const rows = character ? [
+              const rows: Array<{ key: 'hope' | 'hp' | 'stress' | 'armor'; label: string; total: number; marked: number; marks?: boolean[]; color: string }> = character ? [
                 { key: 'hope', label: '希望', total: Math.min(6, character.resources.hopeMax), marked: character.resources.hope, color: 'var(--semantic-hope)' },
-                { key: 'hp', label: '生命', total: character.resources.hp.length, marked: character.resources.hp.filter(Boolean).length, color: 'var(--red)' },
-                { key: 'stress', label: '压力', total: character.resources.stress.length, marked: character.resources.stress.filter(Boolean).length, color: 'var(--yellow)' },
-                { key: 'armor', label: '护甲', total: character.resources.armor.length, marked: character.resources.armor.filter(Boolean).length, color: 'var(--status-armor)' },
+                { key: 'hp', label: '生命', total: character.resources.hp.length, marked: character.resources.hp.filter(Boolean).length, marks: character.resources.hp, color: 'var(--red)' },
+                { key: 'stress', label: '压力', total: character.resources.stress.length, marked: character.resources.stress.filter(Boolean).length, marks: character.resources.stress, color: 'var(--yellow)' },
+                { key: 'armor', label: '护甲', total: character.resources.armor.length, marked: character.resources.armor.filter(Boolean).length, marks: character.resources.armor, color: 'var(--status-armor)' },
               ] : token.binding.kind === 'enemy' && status ? [
                 { key: 'hp', label: '生命', total: status.hpMax, marked: status.hpMarked, color: 'var(--red)' },
                 { key: 'stress', label: '压力', total: status.stressMax, marked: status.stressMarked, color: 'var(--yellow)' },
               ] : []
               return <div className="room-map-resource" ref={resourceRef} style={{ left: quickResource.x, top: quickResource.y }} onPointerDown={event => event.stopPropagation()}>
-                {rows.map(row => <div className="room-map-resource__row" key={row.key}><span>{row.label}</span><div className="room-map-resource__segments">{row.key === 'hope' && character && <button type="button" aria-label="希望 0" className="room-map-resource__zero" onClick={() => { for (let n = 0; n < row.marked; n++) onHope?.(character, -1) }}>0</button>}{Array.from({ length: row.total }, (_, index) => <button key={index} type="button" aria-label={`${row.label} ${index + 1}`} style={{ '--resource-color': row.color } as React.CSSProperties} className={index < row.marked ? 'is-marked' : ''} onClick={() => {
-                  if (character) {
-                    if (row.key === 'hope') { const target = row.marked === index + 1 ? index : index + 1; for (let n = 0; n < Math.abs(target - row.marked); n++) onHope?.(character, target > row.marked ? 1 : -1) }
-                    else onMark?.(character, row.key as 'hp' | 'stress' | 'armor', index, !character.resources[row.key as 'hp' | 'stress' | 'armor'][index])
-                  } else if (token.binding?.kind === 'enemy' && status) {
-                    const next = row.marked === index + 1 ? index : index + 1
-                    submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: {
-                      hpMarked: row.key === 'hp' ? next : status.hpMarked,
-                      hpMax: status.hpMax,
-                      stressMarked: row.key === 'stress' ? next : status.stressMarked,
-                      stressMax: status.stressMax,
-                      ...(status.difficulty !== undefined ? { difficulty: status.difficulty } : {}),
-                      ...(status.majorThreshold !== undefined ? { majorThreshold: status.majorThreshold } : {}),
-                      ...(status.severeThreshold !== undefined ? { severeThreshold: status.severeThreshold } : {}),
-                      ...(status.attackModifier !== undefined ? { attackModifier: status.attackModifier } : {}),
-                    } } })
-                  }
-                }} />)}</div><small>{row.marked}/{row.total}</small></div>)}
+                {rows.map(row => <div className="room-map-resource__row" key={row.key}><span>{row.label}</span><div className="room-map-resource__segments">{row.key === 'hope' && character && <button type="button" aria-label="希望 0" className="room-map-resource__zero" onClick={() => { for (let n = 0; n < row.marked; n++) onHope?.(character, -1) }}>0</button>}{Array.from({ length: row.total }, (_, index) => {
+                  const isMarked = row.marks ? Boolean(row.marks[index]) : index < row.marked
+                  return <button key={index} type="button" aria-label={`${row.label} ${index + 1}`} aria-pressed={isMarked} style={{ '--resource-color': row.color } as React.CSSProperties} className={isMarked ? 'is-marked' : ''} onClick={() => {
+                    if (character) {
+                      if (row.key === 'hope') { const target = row.marked === index + 1 ? index : index + 1; for (let n = 0; n < Math.abs(target - row.marked); n++) onHope?.(character, target > row.marked ? 1 : -1) }
+                      else onMark?.(character, row.key, index, !isMarked)
+                    } else if (token.binding?.kind === 'enemy' && status) {
+                      const next = row.marked === index + 1 ? index : index + 1
+                      submit({ type: 'map.token.update', id: token.id, patch: { enemyStatus: {
+                        hpMarked: row.key === 'hp' ? next : status.hpMarked,
+                        hpMax: status.hpMax,
+                        stressMarked: row.key === 'stress' ? next : status.stressMarked,
+                        stressMax: status.stressMax,
+                        ...(status.difficulty !== undefined ? { difficulty: status.difficulty } : {}),
+                        ...(status.majorThreshold !== undefined ? { majorThreshold: status.majorThreshold } : {}),
+                        ...(status.severeThreshold !== undefined ? { severeThreshold: status.severeThreshold } : {}),
+                        ...(status.attackModifier !== undefined ? { attackModifier: status.attackModifier } : {}),
+                      } } })
+                    }
+                  }} />
+                })}</div><small>{row.marked}/{row.total}</small></div>)}
               </div>
             })()}
             {betaEnabled && automation.mapVfxEnabled && <MapVfxLayer map={map} sync={sync} view={view} statuses={statuses} statusDefs={statusDefs} />}
