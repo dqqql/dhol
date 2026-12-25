@@ -2,9 +2,11 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import type { RoomPoll } from '@dhgc/shared/desktop'
+import { resolveTopToast, type RoomLogEntry, type RoomPoll, type RoomV2Model } from '@dhgc/shared/desktop'
 import RoomToolbar from '../desktop/components/RoomToolbar'
 import RoomPollModal from '../desktop/components/RoomPollModal'
+import DicePanel from '../desktop/components/DicePanel'
+import { applyRoomEvent } from '../desktop/state/room-store'
 
 function mount(node: React.ReactNode) {
   const host = document.createElement('div')
@@ -106,4 +108,101 @@ it('uses modal dialog while unvoted, portals waiting bar into map dialog when op
   expect(mapDialog.querySelector('.room-poll-modal')).toBeNull()
   expect(document.querySelector('.room-poll-modal')).toBeNull()
   mapDialog.remove()
+})
+
+it('renders resolved poll results (counts, percentages, public voters, no anonymous voters, no toast) in DicePanel Room Log even when betaEnabled is false', () => {
+  const publicLog: RoomLogEntry = {
+    id: 'log-poll-public',
+    text: '投票「下一步去哪？」结束（2/2 人参与）：森林 2 票 (100%) · 甲、乙；港口 0 票 (0%)',
+    createdAt: '2026-12-25T04:00:00.000Z',
+    actorId: 'gm',
+    actorName: 'GM',
+    tag: '投票',
+    notice: {
+      kind: 'room.pollResolved',
+      actor: 'GM',
+      action: '投票结束',
+      target: '下一步去哪？',
+      result: '2/2 人参与',
+      category: '房间',
+      steps: [
+        { label: '森林', value: '2 票 (100%) · 甲、乙' },
+        { label: '港口', value: '0 票 (0%)' },
+      ],
+    },
+  }
+  const anonymousLog: RoomLogEntry = {
+    id: 'log-poll-anon',
+    text: '投票「是否休息？」结束（1/2 人参与 · 匿名）：短休 1 票 (100%)；继续 0 票 (0%)',
+    createdAt: '2026-12-25T04:01:00.000Z',
+    actorId: 'gm',
+    actorName: 'GM',
+    tag: '投票',
+    notice: {
+      kind: 'room.pollResolved',
+      actor: 'GM',
+      action: '投票结束',
+      target: '是否休息？',
+      result: '1/2 人参与 · 匿名',
+      category: '房间',
+      steps: [
+        { label: '短休', value: '1 票 (100%)' },
+        { label: '继续', value: '0 票 (0%)' },
+      ],
+    },
+  }
+  expect(resolveTopToast(publicLog)).toBeNull()
+  expect(resolveTopToast(anonymousLog)).toBeNull()
+
+  const baseRoom: RoomV2Model = {
+    protocolVersion: 2,
+    roomId: 'r1',
+    name: '测试',
+    inviteCode: 'ABC123',
+    expiresAt: '9999-12-31T00:00:00.000Z',
+    seq: 1,
+    members: [],
+    characters: [],
+    fear: { value: 0, max: 12 },
+    clocks: [],
+    dice: [],
+    roomLog: [],
+    xCard: { active: false, updatedAt: null },
+  }
+  const afterPublic = applyRoomEvent(baseRoom, { type: 'room.pollResolved', pollId: 'p1', seq: 2, requestId: 'req-1', log: publicLog })
+  const afterAnon = applyRoomEvent(afterPublic, { type: 'room.pollResolved', pollId: 'p2', seq: 3, requestId: 'req-2', log: anonymousLog })
+  expect(afterAnon.activePoll).toBeNull()
+  expect(afterAnon.roomLog).toHaveLength(2)
+
+  const roomLogItems = (afterAnon.roomLog ?? []).slice().reverse().map(entry => ({
+    id: entry.id,
+    text: entry.text,
+    time: '12:00:00',
+    tag: entry.tag,
+    entry,
+  }))
+
+  // Render with betaEnabled=false (e.g. non-beta or local dev room) -> poll results must still render in full!
+  const view = mount(
+    <DicePanel
+      dice={[]}
+      ready
+      pending={false}
+      activeTab="dual"
+      onActiveTabChange={() => undefined}
+      onRoll={() => undefined}
+      onClear={() => undefined}
+      roomLog={roomLogItems}
+      betaEnabled={false}
+    />,
+  )
+  const text = view.host.textContent ?? ''
+  expect(text).toContain('下一步去哪？')
+  expect(text).toContain('2 票 (100%) · 甲、乙')
+  expect(text).toContain('0 票 (0%)')
+  expect(text).toContain('是否休息？')
+  expect(text).toContain('1/2 人参与 · 匿名')
+  expect(text).toContain('短休')
+  expect(text).toContain('1 票 (100%)')
+  view.unmount()
 })

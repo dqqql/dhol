@@ -130,16 +130,91 @@ export default function RoomToolbar({
     <div className="room-toolbar__actions">
       {xCardNode}
       <div className="room-poll-trigger" ref={pollRef}>
-        <button type="button" className="button button--ghost" aria-expanded={pollOpen} onClick={() => setPollOpen(open => !open)}>投票</button>
+        <button type="button" className={`button button--ghost ${activePoll ? 'is-poll-active' : ''}`} aria-expanded={pollOpen} onClick={() => setPollOpen(open => !open)}>投票</button>
         {pollOpen && <div className="room-poll-popover" role="group" aria-label="发起投票">
-          {activePoll ? <><strong>{activePoll.title}</strong><p>已投票 {activePoll.votedCount} / {activePoll.eligibleCount} 人</p>{(activePoll.createdById === currentPlayerId || isGm) && <button type="button" onClick={() => { onPollClose?.(activePoll.id); setPollOpen(false) }}>结束投票</button>}</> : <>
-            <label>投票标题<input value={pollTitle} maxLength={120} onChange={event => setPollTitle(event.target.value)} /></label>
-            {pollOptions.map((option, index) => <label key={index}>选项 {index + 1}<span className="room-poll-option-input"><input value={option} maxLength={80} onChange={event => setPollOptions(items => items.map((item, i) => i === index ? event.target.value : item))} />{pollOptions.length > 2 && <button type="button" aria-label={`删除选项 ${index + 1}`} onClick={() => setPollOptions(items => items.filter((_, i) => i !== index))}>×</button>}</span></label>)}
-            {pollOptions.length < 6 && <button type="button" onClick={() => setPollOptions(items => [...items, ''])}>+ 增加选项</button>}
-            <label className="room-poll-check"><input type="checkbox" checked={pollAnonymous} onChange={event => setPollAnonymous(event.target.checked)} /> 匿名投票</label>
-            <div className="room-poll-duration">限时 <button type="button" disabled={pollDuration <= 10} onClick={() => setPollDuration(value => value - 10)}>−10s</button><span>{pollDuration}s</span><button type="button" disabled={pollDuration >= 300} onClick={() => setPollDuration(value => value + 10)}>+10s</button></div>
-            <button type="button" className="button" disabled={!pollTitle.trim() || pollOptions.some(item => !item.trim())} onClick={() => { onPollStart?.(pollTitle.trim(), pollOptions.map(item => item.trim()), pollAnonymous, pollDuration); setPollTitle(''); setPollOptions(['', '']); setPollOpen(false) }}>发起投票</button>
-          </>}
+          <div className="room-poll-popover__head">
+            <strong>{activePoll ? '进行中的投票' : '发起房间投票'}</strong>
+            <button type="button" className="room-poll-popover__close" aria-label="关闭投票面板" onClick={() => setPollOpen(false)}>×</button>
+          </div>
+          {activePoll ? (
+            <div className="room-poll-popover__body">
+              <div className="room-poll-active-title">{activePoll.title}</div>
+              <p className="room-poll-active-meta">已投票 {activePoll.votedCount} / {activePoll.eligibleCount} 人 · {activePoll.anonymous ? '匿名' : '公开'}</p>
+              {(activePoll.createdById === currentPlayerId || isGm) && (
+                <button type="button" className="room-poll-btn-danger" onClick={() => { onPollClose?.(activePoll.id); setPollOpen(false) }}>结束投票</button>
+              )}
+            </div>
+          ) : (
+            <div className="room-poll-popover__body">
+              <label className="room-poll-field">
+                <span className="room-poll-field__label">投票标题</span>
+                <input
+                  className="room-poll-input"
+                  placeholder="例如：接下来去酒馆还是森林？"
+                  value={pollTitle}
+                  maxLength={120}
+                  onChange={event => setPollTitle(event.target.value)}
+                />
+              </label>
+              <div className="room-poll-options">
+                {pollOptions.map((option, index) => (
+                  <label className="room-poll-field" key={index}>
+                    <span className="room-poll-field__label">选项 {index + 1}</span>
+                    <span className="room-poll-option-input">
+                      <input
+                        className="room-poll-input"
+                        placeholder={`输入选项 ${index + 1}`}
+                        value={option}
+                        maxLength={80}
+                        onChange={event => setPollOptions(items => items.map((item, i) => i === index ? event.target.value : item))}
+                      />
+                      {pollOptions.length > 2 && (
+                        <button
+                          type="button"
+                          className="room-poll-option-remove"
+                          aria-label={`删除选项 ${index + 1}`}
+                          title="删除选项"
+                          onClick={() => setPollOptions(items => items.filter((_, i) => i !== index))}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  </label>
+                ))}
+                {pollOptions.length < 6 && (
+                  <button type="button" className="room-poll-add-option" onClick={() => setPollOptions(items => [...items, ''])}>+ 增加选项</button>
+                )}
+              </div>
+              <div className="room-poll-settings">
+                <label className="room-poll-check">
+                  <input type="checkbox" checked={pollAnonymous} onChange={event => setPollAnonymous(event.target.checked)} />
+                  <span>匿名投票</span>
+                </label>
+                <div className="room-poll-duration">
+                  <span className="room-poll-duration__label">限时</span>
+                  <div className="room-poll-stepper">
+                    <button type="button" disabled={pollDuration <= 10} onClick={() => setPollDuration(value => value - 10)}>−10s</button>
+                    <span className="room-poll-stepper__val">{pollDuration}s</span>
+                    <button type="button" disabled={pollDuration >= 300} onClick={() => setPollDuration(value => value + 10)}>+10s</button>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="room-poll-submit"
+                disabled={!pollTitle.trim() || pollOptions.some(item => !item.trim())}
+                onClick={() => {
+                  onPollStart?.(pollTitle.trim(), pollOptions.map(item => item.trim()), pollAnonymous, pollDuration)
+                  setPollTitle('')
+                  setPollOptions(['', ''])
+                  setPollOpen(false)
+                }}
+              >
+                发起投票
+              </button>
+            </div>
+          )}
         </div>}
       </div>
       <div className="room-share">

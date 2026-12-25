@@ -115,9 +115,32 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     }
   }
 
-  private buildPollResolvedLog(poll: RoomPoll): { id: string; text: string; createdAt: string; actorId: string; actorName: string; notice: import('@dhgc/shared/desktop').RoomNoticePayload } {
-    const notice: import('@dhgc/shared/desktop').RoomNoticePayload = { kind: 'room.pollResolved', actor: poll.createdByName, action: '投票结束', target: poll.title, result: `${poll.votedCount}/${poll.eligibleCount} 人参与${poll.anonymous ? ' · 匿名' : ''}`, steps: poll.options.map(option => ({ label: option.label, value: `${option.votes} 票${option.voters?.length ? ` · ${option.voters.join('、')}` : ''}` })) }
-    return { id: crypto.randomUUID(), text: `${poll.title}：${poll.votedCount}/${poll.eligibleCount} 人参与`, createdAt: new Date().toISOString(), actorId: poll.createdById, actorName: poll.createdByName, notice }
+  private buildPollResolvedLog(poll: RoomPoll): { id: string; text: string; createdAt: string; actorId: string; actorName: string; tag: string; notice: import('@dhgc/shared/desktop').RoomNoticePayload } {
+    const totalVotes = poll.options.reduce((sum, option) => sum + option.votes, 0)
+    const steps = poll.options.map(option => {
+      const pct = totalVotes > 0 ? Math.round((option.votes / totalVotes) * 100) : 0
+      const voters = !poll.anonymous && option.voters?.length ? ` · ${option.voters.join('、')}` : ''
+      return { label: option.label, value: `${option.votes} 票 (${pct}%)${voters}` }
+    })
+    const summaryText = steps.map(step => `${step.label} ${step.value}`).join('；')
+    const notice: import('@dhgc/shared/desktop').RoomNoticePayload = {
+      kind: 'room.pollResolved',
+      actor: poll.createdByName,
+      action: '投票结束',
+      target: poll.title,
+      result: `${poll.votedCount}/${poll.eligibleCount} 人参与${poll.anonymous ? ' · 匿名' : ''}`,
+      category: '房间',
+      steps,
+    }
+    return {
+      id: crypto.randomUUID(),
+      text: `投票「${poll.title}」结束（${poll.votedCount}/${poll.eligibleCount} 人参与${poll.anonymous ? ' · 匿名' : ''}）：${summaryText}`,
+      createdAt: new Date().toISOString(),
+      actorId: poll.createdById,
+      actorName: poll.createdByName,
+      tag: '投票',
+      notice,
+    }
   }
 
   private async resolvePoll(requestId?: string): Promise<void> {
@@ -514,6 +537,7 @@ export class RoomV2DurableObject extends DurableObject<RoomV2Env> {
     }
     if ((session.seatProtocol === 1 || session.seat) && !this.seatSockets().some(item => item.session.playerId === session.playerId && item.session.seat === session.seat)) return json({ code: 'SEAT_REQUIRED', message: '请先选择身份进入房间' }, 403)
     if (url.pathname === '/internal/v2/snapshot' && request.method === 'GET') {
+      await this.expirePoll()
       const data = this.snapshot(session.playerId, [])
       if (!data) return json(null)
       const betaFeaturesEnabled = await this.resolveBetaEnabled(session.inviteCode, true)

@@ -62,16 +62,55 @@ export default function RoomPollModal({ poll, playerId, canClose, mapOpen, waiti
     }
   }, [poll.id, hasVoted, waitingTarget])
   const seconds = Math.max(0, Math.ceil((poll.expiresAt - (now || poll.createdAt)) / 1000))
-  const head = <div className="room-poll-modal__head"><strong>{poll.title}</strong><span>{poll.anonymous ? '匿名投票' : '公开投票'} · {seconds}s</span></div>
-  if (hasVoted) {
-    const waitingNode = <div ref={waitingRef} popover={waitingTarget ? undefined : 'manual'} className="room-poll-modal is-waiting" role="status" aria-live="polite">
-      {head}
-      <div className="room-poll-modal__waiting">已投票 {poll.votedCount} / {poll.eligibleCount} 人{canClose && <button type="button" onClick={() => onClose(poll.id)}>提前结束</button>}</div>
+  const progressPct = poll.eligibleCount > 0 ? Math.min(100, Math.round((poll.votedCount / poll.eligibleCount) * 100)) : 0
+  const head = (
+    <div className="room-poll-modal__head">
+      <strong className="room-poll-modal__title">{poll.title}</strong>
+      <div className="room-poll-modal__meta">
+        <span className="room-poll-modal__tag">{poll.anonymous ? '匿名投票' : '公开投票'}</span>
+        <span className="room-poll-modal__timer">{seconds}s</span>
+      </div>
     </div>
+  )
+  if (hasVoted) {
+    const waitingNode = (
+      <div ref={waitingRef} popover={waitingTarget ? undefined : 'manual'} className="room-poll-modal is-waiting" role="status" aria-live="polite">
+        {head}
+        <div className="room-poll-modal__waiting-body">
+          <div className="room-poll-modal__progress" aria-hidden="true">
+            <span className="room-poll-modal__progress-bar" style={{ width: `${progressPct}%` }} />
+          </div>
+          <div className="room-poll-modal__waiting">
+            <span>已投票 {poll.votedCount} / {poll.eligibleCount} 人</span>
+            {canClose && <button type="button" className="room-poll-modal__close-btn" onClick={() => onClose(poll.id)}>提前结束</button>}
+          </div>
+        </div>
+      </div>
+    )
     return waitingTarget ? createPortal(waitingNode, waitingTarget) : waitingNode
   }
-  return <dialog ref={dialog} className="room-poll-modal" onCancel={event => event.preventDefault()}>
-    {head}
-    <div className="room-poll-modal__options">{poll.options.map(option => <button type="button" key={option.id} onClick={() => { setPendingPollId(poll.id); onVote(poll.id, option.id) }}>{option.label}</button>)}</div>
-  </dialog>
+  return (
+    <dialog ref={dialog} className="room-poll-modal" onCancel={event => event.preventDefault()}>
+      {head}
+      <div className="room-poll-modal__options">
+        {poll.options.map(option => (
+          <button
+            type="button"
+            key={option.id}
+            className="room-poll-modal__option"
+            onClick={() => {
+              setPendingPollId(poll.id)
+              onVote(poll.id, option.id)
+            }}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <div className="room-poll-modal__foot">
+        <span>已投票 {poll.votedCount} / {poll.eligibleCount} 人</span>
+        <span>点击选项即可投票</span>
+      </div>
+    </dialog>
+  )
 }

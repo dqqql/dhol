@@ -166,7 +166,7 @@ const DicePanel = forwardRef<HTMLElement, {
             <div style={{ color: 'var(--ink-muted)', textAlign: 'center', padding: '20px' }}>暂无记录</div>
           ) : (
             roomLog.map((item, i) => {
-              if (!betaEnabled) {
+              if (!betaEnabled && item.entry?.notice?.kind !== 'room.pollResolved') {
                 return (
                   <div key={item.id ?? i} className="history-item">
                     <div className="hist-top">

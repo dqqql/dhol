@@ -1502,4 +1502,69 @@ describe('Room V2 workerd integration', () => {
     gmSocket.close()
     playerSocket.close()
   })
+
+  it('persists full poll results (counts, percentages, public voters, no anonymous voters) to roomLog across refresh', async () => {
+    const { stub, room } = await createRoom('POL123')
+    const gmSocket = await socketFor(stub, room, room.players[0])
+    const plSocket = await socketFor(stub, room, room.players[1])
+    const gmToken = await signRoomV2Session(env.SESSION_SECRET, { roomId: room.roomId, inviteCode: room.inviteCode, playerId: 'player-a', nickname: '甲' })
+    const sendAs = async (socket: WebSocket, requestId: string, command: Record<string, unknown>) => {
+      const ack = nextMessage(socket, 'operation.ack', requestId)
+      socket.send(JSON.stringify({ ...command, protocolVersion: 2, requestId }))
+      return ack
+    }
+
+    // 1. Public poll: both vote -> resolves automatically with counts, percentages, and voter names
+    const startedP1 = nextMessage(gmSocket, 'room.pollStarted')
+    await sendAs(gmSocket, 'poll-start-1', {
+      type: 'room.pollStart',
+      title: '去哪里？',
+      options: ['森林', '港口'],
+      anonymous: false,
+      durationSeconds: 30,
+    })
+    const poll1 = (await startedP1 as { poll: { id: string; options: Array<{ id: string }> } }).poll
+    const resolvedP1 = nextMessage(gmSocket, 'room.pollResolved')
+    await sendAs(gmSocket, 'poll-vote-1a', { type: 'room.pollVote', pollId: poll1.id, optionId: poll1.options[0].id })
+    await sendAs(plSocket, 'poll-vote-1b', { type: 'room.pollVote', pollId: poll1.id, optionId: poll1.options[1].id })
+    const resolvedEvent1 = await resolvedP1 as { log: { text: string; tag?: string; notice?: { steps?: Array<{ label?: string; value: string }> } } }
+    expect(resolvedEvent1.log.tag).toBe('投票')
+    expect(resolvedEvent1.log.text).toContain('森林 1 票 (50%) · 甲')
+    expect(resolvedEvent1.log.text).toContain('港口 1 票 (50%) · 乙')
+    expect(resolvedEvent1.log.notice?.steps).toEqual([
+      { label: '森林', value: '1 票 (50%) · 甲' },
+      { label: '港口', value: '1 票 (50%) · 乙' },
+    ])
+
+    // 2. Anonymous poll closed early: strictly omits voter names
+    const startedP2 = nextMessage(gmSocket, 'room.pollStarted')
+    await sendAs(gmSocket, 'poll-start-2', {
+      type: 'room.pollStart',
+      title: '是否休整？',
+      options: ['短休', '继续'],
+      anonymous: true,
+      durationSeconds: 30,
+    })
+    const poll2 = (await startedP2 as { poll: { id: string; options: Array<{ id: string }> } }).poll
+    const resolvedP2 = nextMessage(gmSocket, 'room.pollResolved')
+    await sendAs(gmSocket, 'poll-vote-2a', { type: 'room.pollVote', pollId: poll2.id, optionId: poll2.options[0].id })
+    await sendAs(gmSocket, 'poll-close-2', { type: 'room.pollClose', pollId: poll2.id })
+    const resolvedEvent2 = await resolvedP2 as { log: { text: string; notice?: { steps?: Array<{ label?: string; value: string }> } } }
+    expect(resolvedEvent2.log.text).toContain('短休 1 票 (100%)')
+    expect(resolvedEvent2.log.text).not.toContain('甲')
+    expect(resolvedEvent2.log.notice?.steps).toEqual([
+      { label: '短休', value: '1 票 (100%)' },
+      { label: '继续', value: '0 票 (0%)' },
+    ])
+
+    // 3. Snapshot after refresh still contains both poll logs
+    const snap = await (await stub.fetch(new Request('https://room-v2.internal/internal/v2/snapshot', { headers: { Authorization: `Bearer ${gmToken}` } }))).json() as {
+      room: { roomLog?: Array<{ text: string }> }
+    }
+    expect(snap.room.roomLog?.some(entry => entry.text.includes('去哪里？') && entry.text.includes('森林 1 票 (50%) · 甲'))).toBe(true)
+    expect(snap.room.roomLog?.some(entry => entry.text.includes('是否休整？') && entry.text.includes('短休 1 票 (100%)'))).toBe(true)
+
+    gmSocket.close()
+    plSocket.close()
+  })
 })
